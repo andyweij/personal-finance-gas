@@ -74,6 +74,9 @@
       <button type="button" class="icon-btn" id="lockNowBtn" title="立即上鎖" aria-label="立即上鎖" style="display:none">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
       </button>
+      <button type="button" class="icon-btn" id="simpleMoreBtn" title="更多：固定收支、攤提、設定" aria-label="更多">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+      </button>
       <button type="button" class="icon-btn" id="securityBtn" title="帳號、配色、Passkey 與備份設定" aria-label="帳號、配色與安全設定">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
       </button>
@@ -618,13 +621,7 @@
 
     <!-- ==================== TAB 4: 持股與損益 ==================== -->
     <section class="tab-view" id="tab-stocks">
-      <div class="simple-subhead">
-        <button type="button" class="simple-back" data-simple-back aria-label="返回">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
-          <span data-simple-back-label>返回</span>
-        </button>
-        <span class="simple-subhead-title">台股持股</span>
-      </div>
+      <div class="simple-page-title">持股</div>
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
           <div style="display:flex;align-items:center;gap:6px">
@@ -661,7 +658,13 @@
           <span id="stocksRecoveryPctText">整體配息回本：0.0%</span>
           <span id="stocksUnrecoveredText">--</span>
         </div>
-        <div class="stocks-updated-bar tnum" id="stocksQuoteUpdatedBar">報價更新：尚未同步</div>
+        <div class="stocks-updated-bar tnum">
+          <span id="stocksQuoteUpdatedBar">報價更新：尚未同步</span>
+          <button type="button" class="stocks-refresh-btn" id="stocksHeroRefreshBtn" aria-label="更新股價與匯率">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+            <span id="stocksHeroRefreshLabel">更新報價</span>
+          </button>
+        </div>
       </div>
 
       <div class="card" id="stocksChartCard" style="display:none"></div>
@@ -952,7 +955,7 @@
     </button>
   </nav>
 
-  <!-- v2.2.0 簡潔版底部導覽：首頁／明細／＋記一筆／資產／更多 -->
+  <!-- 簡潔版底部導覽：首頁／明細／＋記一筆／持股／資產（v2.3.0 起「更多」移到右上角） -->
   <nav class="simple-nav" id="simpleNav" aria-label="主要導覽">
     <button type="button" class="nav-btn" data-simple-tab="home">
       <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 22V12h6v10"/></svg>
@@ -965,13 +968,13 @@
     <button type="button" class="simple-nav-add" id="simpleAddBtn" aria-label="記一筆">
       <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
     </button>
+    <button type="button" class="nav-btn" data-simple-tab="stocks">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+      <span>持股</span>
+    </button>
     <button type="button" class="nav-btn" data-simple-tab="assets">
       <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>
       <span>資產</span>
-    </button>
-    <button type="button" class="nav-btn" data-simple-tab="more">
-      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>
-      <span>更多</span>
     </button>
   </nav>
 

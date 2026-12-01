@@ -92,7 +92,7 @@ export const FEATURE_ENTRIES = [
     id: 'stocks',
     label: '台股持股',
     classic: { tab: 'stocks', elementId: 'stocksPortfolioList' },
-    simple: { kind: 'element', tab: 'assets', elementId: 'simpleStocksRow' },
+    simple: { kind: 'nav', tab: 'stocks' },
   },
   {
     id: 'recurring',
@@ -217,6 +217,13 @@ export const FEATURE_ENTRIES = [
       icon: '<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/>',
       outcome: { kind: 'modal' },
     },
+  },
+  {
+    id: 'more_page',
+    label: '更多（固定收支、攤提、設定等入口）',
+    // 經典版沒有「更多」頁，這些功能分散在工具分頁與頂列設定
+    classic: { tab: 'tools', elementId: 'toolsSubtabBar' },
+    simple: { kind: 'element', tab: 'more', elementId: 'moreEntries' },
   },
   {
     id: 'ui_variant',

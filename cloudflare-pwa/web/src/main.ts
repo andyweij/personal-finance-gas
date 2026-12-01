@@ -3,7 +3,7 @@ import { getDatePartsInTimeZone } from '../../shared/dates';
 import './styles.css';
 import { DEFAULT_LEDGER_ID } from '../../shared/constants';
 import { CURRENCY_META, SUPPORTED_CURRENCY_CODES, isValidFxRateForCurrency, resolveFxRate } from '../../shared/currency';
-import { computeAllSavingsSummary } from '../../shared/calculations';
+import { computeAllSavingsSummary, computeStockPortfolioSummary } from '../../shared/calculations';
 import { computeAllCreditCardsSummary } from '../../shared/creditCard';
 import type { PnlColorScheme } from '../../shared/types';
 import { normalizeEnabledCurrencies, normalizePnlColorScheme } from '../../shared/validation';
@@ -71,6 +71,7 @@ import { initBottomNavScrub } from './ui/tabBarScrub';
 import { openConflictsModal } from './ui/conflictUi';
 import { openHelpGuideModal } from './ui/helpGuideUi';
 import { initFloatingCalculator, openCalculatorFor } from './ui/calculatorUi';
+import { readLastAutoRefresh, shouldAutoRefreshQuotes, writeLastAutoRefresh } from './ui/quoteRefresh';
 import { renderHomeTab, renderSimpleStocksRow } from './ui/homeTab';
 import { bindMoreTabEvents, renderMoreTab } from './ui/moreTab';
 import { renderLedgerSwitcherBar, resolveActiveLedger } from './ui/ledgerUi';
@@ -185,6 +186,8 @@ function registerServiceWorker(): void {
 }
 
 type AppTab = AppUiState['activeTab'];
+/** v2.3.0: set in bindEvents; runs when the 持股 tab is shown */
+let maybeAutoRefreshQuotes: () => void = () => {};
 // v2.2.0: apply the stored 介面版本 before anything renders, so the 經典版 layout never flashes first
 document.documentElement.dataset.ui = readUiVariant(localStorage);
 const ALL_TABS: AppTab[] = ['home', 'log', 'overview', 'assets', 'stocks', 'tools', 'more'];
@@ -682,7 +685,7 @@ function bindEvents(ctx: UiContext): void {
   const navButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#bottomNav .nav-btn'));
   const simpleNavButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#simpleNav [data-simple-tab]'));
   const tabOrder: Array<AppUiState['activeTab']> = CLASSIC_TABS;
-  const TAB_LABELS: Partial<Record<AppTab, string>> = { home: '首頁', log: '明細', assets: '資產', more: '更多' };
+  const TAB_LABELS: Partial<Record<AppTab, string>> = { home: '首頁', log: '明細', stocks: '持股', assets: '資產', more: '更多' };
   // v2.2.0 簡潔版：從哪一頁點進總覽／持股／工具，返回鍵就回到那一頁
   let simpleReturnTab: AppTab | null = null;
 
@@ -692,9 +695,11 @@ function bindEvents(ctx: UiContext): void {
     }
     ctx.state.activeTab = tab;
     renderTabIfDirty(tab); // v1.8.15: tabs are rendered lazily
+    if (tab === 'stocks') maybeAutoRefreshQuotes();
     navButtons.forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
     const highlighted = simpleNavHighlight(tab);
     simpleNavButtons.forEach((b) => b.classList.toggle('active', b.dataset.simpleTab === highlighted));
+    el('simpleMoreBtn').classList.toggle('active', highlighted === 'more');
     document.querySelectorAll('.tab-view').forEach((v) => v.classList.toggle('active', v.id === 'tab-' + tab));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -745,6 +750,8 @@ function bindEvents(ctx: UiContext): void {
   simpleNavButtons.forEach((btn) => {
     btn.addEventListener('click', () => ctx.navigateToTab(btn.dataset.simpleTab as AppTab));
   });
+  // v2.3.0: 「更多」moved from the bottom nav to the top bar (the bottom nav now has 持股)
+  el('simpleMoreBtn').addEventListener('click', () => ctx.navigateToTab('more'));
   document.querySelectorAll<HTMLButtonElement>('[data-simple-back]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const current = ctx.state.activeTab;
@@ -1408,8 +1415,20 @@ function bindEvents(ctx: UiContext): void {
     }
   });
 
-  const refreshMarketAction = async () => {
-    setLoading(true);
+  // v2.3.0: one refresh at a time; `silent` is the automatic refresh when the 持股 tab opens with stale quotes
+  // (no loading overlay and no toast unless something was updated)
+  let marketRefreshing = false;
+  const setHeroRefreshState = (busy: boolean) => {
+    const btn = el<HTMLButtonElement>('stocksHeroRefreshBtn');
+    btn.disabled = busy;
+    btn.classList.toggle('spinning', busy);
+    el('stocksHeroRefreshLabel').textContent = busy ? '更新中…' : '更新報價';
+  };
+  const refreshMarketAction = async (opts: { silent?: boolean } = {}) => {
+    if (marketRefreshing) return;
+    marketRefreshing = true;
+    if (!opts.silent) setLoading(true);
+    setHeroRefreshState(true);
     try {
       const headers: Record<string, string> = {};
       if (ctx.state.currentUser?.id) headers['x-expected-user'] = ctx.state.currentUser.id;
@@ -1428,7 +1447,9 @@ function bindEvents(ctx: UiContext): void {
       await ctx.engine.syncNow();
       const updatedCount = json.updatedTickers?.length || 0;
       const failed = Array.isArray(json.failedTickers) ? json.failedTickers : [];
-      if (failed.length > 0) {
+      if (opts.silent) {
+        if (updatedCount > 0) showToast(`已自動更新 ${updatedCount} 檔報價`, 'success');
+      } else if (failed.length > 0) {
         showToast(
           `匯率 ${json.usdTwdRate}｜已更新 ${updatedCount} 檔（未取得：${failed.join('、')}）`,
           updatedCount > 0 ? 'success' : 'error'
@@ -1437,11 +1458,30 @@ function bindEvents(ctx: UiContext): void {
         showToast(`匯率 ${json.usdTwdRate}｜已更新 ${updatedCount} 檔台美股價`, 'success');
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '行情更新需要網路連線', 'error');
+      if (!opts.silent) showToast(err instanceof Error ? err.message : '行情更新需要網路連線', 'error');
     } finally {
-      setLoading(false);
+      marketRefreshing = false;
+      setHeroRefreshState(false);
+      if (!opts.silent) setLoading(false);
     }
   };
+  maybeAutoRefreshQuotes = () => {
+    if (!ctx.state.authenticated) return;
+    const snap = ctx.engine.getSnapshot();
+    const portfolio = computeStockPortfolioSummary(snap.assetItems, snap.stockTransactions || [], snap.settings);
+    const nowMs = Date.now();
+    const due = shouldAutoRefreshQuotes({
+      nowMs,
+      latestQuoteIso: portfolio.latestPriceUpdatedAt,
+      lastAttemptMs: readLastAutoRefresh(localStorage),
+      hasPositions: portfolio.positions.length > 0,
+      online: navigator.onLine,
+    });
+    if (!due) return;
+    writeLastAutoRefresh(localStorage, nowMs);
+    void refreshMarketAction({ silent: true });
+  };
+  el('stocksHeroRefreshBtn').addEventListener('click', () => void refreshMarketAction());
 
   // Tab 3 Assets events
   document.querySelectorAll<HTMLButtonElement>('#allocModeToggle .mini-seg-btn').forEach((btn) => {

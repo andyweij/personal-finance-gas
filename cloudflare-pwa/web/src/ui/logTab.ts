@@ -21,6 +21,7 @@ import {
 } from '../../../shared/ledgerSearch';
 import type { AssetItem, CashFlowLog, Ledger } from '../../../shared/types';
 import { openAccountTransferModal, openSavingsAccountModal } from './assetsTab';
+import { openCashFlowEditModal } from './cashflowEditUi';
 import { downloadTextFile, el, fmtMoney, fmtNum, showToast, TRASH_SVG, fmtPct } from './helpers';
 import { getActiveLedgers, renderLedgerSwitcherBar, resolveActiveLedger } from './ledgerUi';
 import { openCustomCategoriesModal, renderQuickTemplatesStrip } from './quickTemplatesUi';
@@ -577,6 +578,26 @@ export function createLedgerRow(
 
   row.appendChild(leading);
   row.appendChild(right);
+
+  // v2.3.0: tap a row to edit it (the delete button keeps its own action)
+  if (!isReadOnlyItem) {
+    row.classList.add('editable');
+    row.tabIndex = 0;
+    row.setAttribute('role', 'button');
+    row.setAttribute('aria-label', `編輯「${item.itemName || item.category}」${item.date}`);
+    const open = () => openCashFlowEditModal(ctx, item);
+    row.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('button')) return;
+      open();
+    });
+    row.addEventListener('keydown', (e) => {
+      if (e.target !== row) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        open();
+      }
+    });
+  }
   return row;
 }
 

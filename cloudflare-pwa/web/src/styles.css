@@ -363,6 +363,11 @@ body {
 .list-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 15px; position: relative; }
 .list-row + .list-row::before { content: ""; position: absolute; top: 0; left: 15px; right: 0; height: 0.5px; background: var(--sep); }
 .list-row.inactive { opacity: 0.52; }
+/* v2.3.0: ledger rows open the edit dialog */
+.list-row.editable { cursor: pointer; }
+.list-row.editable:active { background: var(--fill); }
+.list-row.editable:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.cashflow-edit-notice { font-size: 12px; line-height: 1.5; color: var(--text-secondary); background: var(--surface-alt); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; }
 /* v2.1.0: 已結束的攤提收合在列表底部 */
 .sinking-ended-group > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--text-secondary); list-style: none; }
 .sinking-ended-group > summary::-webkit-details-marker { display: none; }
@@ -2379,6 +2384,10 @@ body.is-reordering-drag {
   font-size: 13.5px;
 }
 
+/* v2.3.0: no double-tap zoom (a quick second tap on a button no longer zooms the page); pinch-zoom still works.
+   Elements that set their own touch-action (bottom-nav scrub, calculator FAB) keep it. */
+html { touch-action: manipulation; }
+
 /* v1.8.15: pinch-zoom is allowed again (no maximum-scale); 16px text in inputs on touch devices stops iOS from
    zooming the page when a field gets focus */
 @media (pointer: coarse) {
@@ -3154,6 +3163,7 @@ mark.search-hit {
    只重新排列既有區塊；經典版不受影響。
    ===================================================================== */
 .simple-nav,
+#simpleMoreBtn,
 .simple-subhead,
 .simple-page-title,
 .simple-assets-head,
@@ -3169,7 +3179,9 @@ mark.search-hit {
 :root[data-ui="simple"] #bottomNav,
 :root[data-ui="simple"] #calcFabBtn,
 :root[data-ui="simple"] #fxTopPill,
-:root[data-ui="simple"] #refreshBtn { display: none !important; }
+:root[data-ui="simple"] #refreshBtn,
+:root[data-ui="simple"] #securityBtn { display: none !important; }
+:root[data-ui="simple"] #simpleMoreBtn { display: inline-flex; }
 
 /* 底部導覽：首頁／明細／＋記一筆／資產／更多 */
 :root[data-ui="simple"] .simple-nav {
@@ -3282,3 +3294,14 @@ mark.search-hit {
 .simple-stocks-value { font-size: 15px; font-weight: 600; flex-shrink: 0; }
 :root[data-ui="simple"] #tab-assets .asset-action-grid { display: none; }
 .simple-action-list { display: flex; flex-direction: column; gap: 8px; }
+
+/* v2.3.0: 持股主卡的「更新報價」按鈕（與報價時間同一列） */
+.stocks-refresh-btn {
+  display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; min-height: 32px; padding: 0 11px;
+  border: none; border-radius: 999px; background: var(--primary-soft); color: var(--primary);
+  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.stocks-refresh-btn:disabled { opacity: 0.6; cursor: default; }
+.stocks-refresh-btn.spinning svg { animation: stocksRefreshSpin 0.9s linear infinite; }
+@keyframes stocksRefreshSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .stocks-refresh-btn.spinning svg { animation: none; } }
