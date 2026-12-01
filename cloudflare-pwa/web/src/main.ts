@@ -73,6 +73,7 @@ import { openHelpGuideModal } from './ui/helpGuideUi';
 import { initFloatingCalculator, openCalculatorFor } from './ui/calculatorUi';
 import { readLastAutoRefresh, shouldAutoRefreshQuotes, writeLastAutoRefresh } from './ui/quoteRefresh';
 import { renderHomeTab, renderSimpleStocksRow } from './ui/homeTab';
+import { bindBudgetScopeForm, readBudgetScopeForm } from './ui/budgetScopeUi';
 import { bindMoreTabEvents, renderMoreTab } from './ui/moreTab';
 import { renderLedgerSwitcherBar, resolveActiveLedger } from './ui/ledgerUi';
 import {
@@ -1338,12 +1339,14 @@ function bindEvents(ctx: UiContext): void {
     });
   });
 
+  bindBudgetScopeForm(ctx);
   bindSubmit(el('budgetForm'), async (e) => {
     e.preventDefault();
     try {
       await ctx.engine.saveBudgetSettings(
         parseFloat(el<HTMLInputElement>('budgetInput').value),
-        parseInt(el<HTMLInputElement>('emergencyInput').value, 10)
+        parseInt(el<HTMLInputElement>('emergencyInput').value, 10),
+        readBudgetScopeForm()
       );
       showToast('已更新預算與預備金參數', 'success');
       ctx.scheduleSync();

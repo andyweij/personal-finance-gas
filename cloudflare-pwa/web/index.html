@@ -102,6 +102,7 @@
           <span id="homeHeroSpent"></span>
           <span id="homeHeroDaily"></span>
         </div>
+        <div class="muted tnum budget-breakdown" id="homeHeroBreakdown" style="display:none"></div>
       </div>
       <div class="home-stats" id="homeStats"></div>
       <div class="section-heading">
@@ -157,6 +158,7 @@
           </div>
         </div>
         <div class="progress-track" id="budgetProgressTrack"><div class="progress-fill" id="budgetProgress"></div></div>
+        <div class="muted tnum budget-breakdown" id="budgetBreakdownText" style="display:none"></div>
         <div class="hero-footer tnum">
           <span id="usagePctText">使用率：--%</span>
           <span id="quickFreeCashText">自由現金流：--</span>
@@ -486,7 +488,7 @@
         </div>
         <div class="row-2">
           <div class="field" style="margin-bottom:0">
-            <label class="section-label" for="budgetInput">每月日常消費預算 (TWD)</label>
+            <label class="section-label" for="budgetInput">每月預算 (TWD)</label>
             <input id="budgetInput" class="tnum" type="number" min="0" step="any" required />
           </div>
           <div class="field" style="margin-bottom:0">
@@ -494,6 +496,34 @@
             <input id="emergencyInput" class="tnum" type="number" min="1" max="60" required />
           </div>
         </div>
+        <!-- v2.4.0 預算池：哪些支出類型要從每月預算扣 -->
+        <fieldset class="budget-scope" id="budgetScopeFieldset">
+          <legend class="section-label">計入預算的支出</legend>
+          <label class="budget-scope-row">
+            <input type="checkbox" checked disabled />
+            <span class="budget-scope-name">日常花費</span>
+            <span class="muted">固定計入</span>
+          </label>
+          <label class="budget-scope-row">
+            <input type="checkbox" id="budgetScopeSubscription" />
+            <span class="budget-scope-name">訂閱扣款</span>
+          </label>
+          <label class="budget-scope-row">
+            <input type="checkbox" id="budgetScopeFixed" />
+            <span class="budget-scope-name">固定支出</span>
+            <span class="muted">房租、保險、貸款等</span>
+          </label>
+          <label class="budget-scope-row">
+            <input type="checkbox" id="budgetScopeSinking" />
+            <span class="budget-scope-name">大額攤提</span>
+          </label>
+          <div class="mini-seg budget-scope-mode" id="budgetScopeSinkingMode" role="radiogroup" aria-label="大額攤提的計入方式">
+            <button type="button" class="mini-seg-btn" role="radio" data-sinking-mode="reserve">依每月提撥額</button>
+            <button type="button" class="mini-seg-btn" role="radio" data-sinking-mode="actual">依實際支出</button>
+          </div>
+          <div class="muted budget-scope-hint" id="budgetScopeHint"></div>
+          <button type="button" class="btn btn-tinted btn-sm" id="budgetScopeAddBtn" style="display:none"></button>
+        </fieldset>
         <button type="submit" class="btn btn-primary btn-block" style="margin-top:14px">儲存預算設定</button>
       </form>
     </section>

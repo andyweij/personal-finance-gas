@@ -1,3 +1,4 @@
+import { DEFAULT_BUDGET_SCOPE } from '../../../shared/budget';
 import {
   DEFAULT_EMERGENCY_MONTHS,
   DEFAULT_LEDGER_ID,
@@ -51,6 +52,7 @@ export function createEmptySnapshot(): FinanceSnapshot {
       rebalanceTargets: [],
       customCategories: {},
       quickTemplates: [],
+      budgetScope: { ...DEFAULT_BUDGET_SCOPE },
       updatedAt: '',
     },
     ledgers: [createDefaultLedger()],

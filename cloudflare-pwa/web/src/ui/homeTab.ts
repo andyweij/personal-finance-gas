@@ -2,6 +2,7 @@
  * v2.2.0 簡潔版「首頁」：本月還可以花（或非預算帳本的本月淨結餘）、收入／總支出／儲蓄率三個數字、最近 5 筆交易。
  * 數字的算法與記帳分頁的預算卡相同（aggregatePeriodMetrics + 當月在期間內的攤提）。
  */
+import { computeBudgetUsage, describeBudgetUsage } from '../../../shared/budget';
 import { DEFAULT_LEDGER_ID } from '../../../shared/constants';
 import { remainingDaysInMonth, todayInTimeZone } from '../../../shared/dates';
 import {
@@ -50,8 +51,14 @@ export function renderHomeTab(ctx: UiContext): void {
   const track = el('homeHeroTrack');
   const valueEl = el('homeHeroValue');
   if (hasBudget) {
-    const remaining = Math.round(budget - monthly.dailyExpense);
-    const usagePct = budget > 0 ? (monthly.dailyExpense / budget) * 100 : 0;
+    // v2.4.0: 預算池
+    const usage = computeBudgetUsage(monthly, snap.settings.budgetScope);
+    const remaining = Math.round(budget - usage.spent);
+    const usagePct = budget > 0 ? (usage.spent / budget) * 100 : 0;
+    const breakdown = describeBudgetUsage(usage, (n) => fmtMoney(n, masked, ''));
+    const breakdownEl = el('homeHeroBreakdown');
+    breakdownEl.textContent = breakdown ? `＝ ${breakdown}` : '';
+    breakdownEl.style.display = breakdown ? '' : 'none';
     el('homeHeroTitle').textContent = `${monthNum} 月還可以花`;
     el('homeHeroMeta').textContent = daysLeft !== null ? `剩 ${daysLeft} 天` : ym;
     valueEl.textContent = fmtMoney(remaining, masked);
@@ -60,12 +67,13 @@ export function renderHomeTab(ctx: UiContext): void {
     const fill = el('homeHeroFill');
     fill.style.width = Math.min(100, Math.max(0, usagePct)) + '%';
     fill.className = 'progress-fill' + (usagePct >= 100 ? ' over' : usagePct >= 80 ? ' warn' : '');
-    el('homeHeroSpent').textContent = `已花 ${fmtMoney(monthly.dailyExpense, masked, '')} ／ 預算 ${fmtMoney(budget, masked, '')}`;
+    el('homeHeroSpent').textContent = `已花 ${fmtMoney(usage.spent, masked, '')} ／ 預算 ${fmtMoney(budget, masked, '')}`;
     el('homeHeroDaily').textContent =
       daysLeft !== null && remaining > 0 ? `每日可用 ${fmtMoney(Math.floor(remaining / daysLeft), masked, '')}` : '';
   } else {
     const outflow = Math.round(monthly.totalConsumption + monthly.investment);
     const net = Math.round(monthly.totalIncome - outflow);
+    el('homeHeroBreakdown').style.display = 'none';
     el('homeHeroTitle').textContent = `${activeLedger.name} · ${monthNum} 月淨結餘`;
     el('homeHeroMeta').textContent = daysLeft !== null ? `剩 ${daysLeft} 天` : ym;
     valueEl.textContent = fmtMoney(net, masked);
