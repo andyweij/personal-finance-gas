@@ -1,4 +1,5 @@
 import { DEFAULT_LEDGER_ID } from '../../../shared/constants';
+import { renderBudgetScopeForm } from './budgetScopeUi';
 import {
   aggregatePeriodMetrics,
   computeMonthlyTrend,
@@ -198,6 +199,7 @@ export function renderOverviewTab(ctx: UiContext): void {
 
   el<HTMLInputElement>('budgetInput').value = String(snap.settings.monthlyDailyBudget);
   el<HTMLInputElement>('emergencyInput').value = String(snap.settings.emergencyTargetMonths);
+  renderBudgetScopeForm(ctx);
 
   const goalsCard = document.getElementById('overviewGoalsCard');
   if (goalsCard) renderFinancialGoalsCard(ctx, goalsCard);

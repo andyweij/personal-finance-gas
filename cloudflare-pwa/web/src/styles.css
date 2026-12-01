@@ -3305,3 +3305,17 @@ mark.search-hit {
 .stocks-refresh-btn.spinning svg { animation: stocksRefreshSpin 0.9s linear infinite; }
 @keyframes stocksRefreshSpin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .stocks-refresh-btn.spinning svg { animation: none; } }
+
+/* v2.4.0 預算池 */
+.budget-scope { border: none; margin: 14px 0 0; padding: 12px 0 0; border-top: 0.5px solid var(--sep); display: flex; flex-direction: column; gap: 6px; }
+.budget-scope legend { padding: 0; margin-bottom: 4px; }
+.budget-scope-row { display: flex; align-items: center; gap: 10px; min-height: 40px; font-size: 14px; cursor: pointer; }
+.budget-scope-row input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--primary); flex-shrink: 0; }
+.budget-scope-row input[disabled] + .budget-scope-name { color: var(--text-secondary); }
+.budget-scope-name { font-weight: 600; }
+.budget-scope-mode { align-self: flex-start; margin-left: 30px; }
+.budget-scope-mode[aria-disabled="true"] { opacity: 0.45; pointer-events: none; }
+.budget-scope-hint { font-size: 12px; line-height: 1.5; }
+.budget-scope-hint:empty { display: none; }
+#budgetScopeAddBtn { align-self: flex-start; }
+.budget-breakdown { font-size: 12px; margin-top: 6px; }

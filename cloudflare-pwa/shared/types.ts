@@ -39,8 +39,20 @@ export interface AppSettings {
   rebalanceTargets?: RebalanceTargetRule[];
   customCategories?: CustomCategoriesMap;
   quickTemplates?: QuickEntryTemplate[];
+  /** v2.4.0 (0027): 預算池；未設定 = 只有日常花費 */
+  budgetScope?: BudgetScope;
   updatedAt: string;
   version?: number;
+}
+
+/** v2.4.0: 大額攤提計入預算的方式 */
+export type BudgetSinkingMode = 'off' | 'reserve' | 'actual';
+
+/** v2.4.0: 哪些支出類型要從每月預算扣（日常花費一定計入，投資流出一定不計入） */
+export interface BudgetScope {
+  subscription: boolean;
+  fixedExpense: boolean;
+  sinking: BudgetSinkingMode;
 }
 
 export type SharedLedgerRole = 'owner' | 'editor' | 'viewer';

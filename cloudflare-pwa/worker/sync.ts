@@ -1,4 +1,5 @@
 import { normalizeRecurringPostDay } from '../shared/recurring';
+import { DEFAULT_BUDGET_SCOPE, isDefaultBudgetScope, normalizeBudgetScope } from '../shared/budget';
 import { atomicGroupKeyOf, orderMutationsByDependencies } from '../shared/syncOrder';
 import type { FxRateSource } from '../shared/currency';
 import { countD1Queries } from './d1Budget';
@@ -135,6 +136,7 @@ function mapAppSettingsRow(row: Record<string, unknown>): AppSettings {
     rebalanceTargets: normalizeRebalanceTargets(row.rebalance_targets_json),
     customCategories: normalizeCustomCategories(row.custom_categories_json),
     quickTemplates: normalizeQuickTemplates(row.quick_templates_json),
+    budgetScope: normalizeBudgetScope(row.budget_scope_json),
     updatedAt: String(row.updated_at),
     version: Number(row.version ?? 1),
   };
@@ -302,6 +304,7 @@ async function ensureAppSettingsWithRow(
       rebalanceTargets: [],
       customCategories: {},
       quickTemplates: [],
+      budgetScope: { ...DEFAULT_BUDGET_SCOPE },
       updatedAt: nowIso,
       version: 1,
     },
@@ -1347,6 +1350,9 @@ async function applySingleMutation(
       p.quickTemplates !== undefined
         ? normalizeQuickTemplates(p.quickTemplates)
         : existing.quickTemplates || [];
+    // v2.4.0: a client older than v2.4.0 does not send budgetScope — keep the stored pool
+    const budgetScope =
+      p.budgetScope !== undefined ? normalizeBudgetScope(p.budgetScope) : normalizeBudgetScope(existing.budgetScope);
     const optionalSettingCols: Array<{
       col: string;
       hasNonDefaultPayload: boolean;
@@ -1385,6 +1391,12 @@ async function applySingleMutation(
           p.fxRates !== undefined && Object.keys(fxRates).some((k) => k !== 'USD'),
         value: JSON.stringify(fxRates),
         label: '多幣別匯率',
+      },
+      {
+        col: 'budget_scope_json',
+        hasNonDefaultPayload: p.budgetScope !== undefined && !isDefaultBudgetScope(budgetScope),
+        value: JSON.stringify(budgetScope),
+        label: '預算計入範圍',
       },
     ];
     const extraCols: string[] = [];
@@ -4292,6 +4304,9 @@ export async function importFullSnapshot(
     const quickTemplates = normalizeQuickTemplates(
       data.settings.quickTemplates ?? (mode === 'replace' ? [] : currentSettings.quickTemplates)
     );
+    const budgetScope = normalizeBudgetScope(
+      data.settings.budgetScope ?? (mode === 'replace' ? DEFAULT_BUDGET_SCOPE : currentSettings.budgetScope)
+    );
     const enabledCurrencies = normalizeEnabledCurrencies(
       data.settings.enabledCurrencies ?? (mode === 'replace' ? ['TWD', 'USD'] : currentSettings.enabledCurrencies)
     );
@@ -4345,6 +4360,12 @@ export async function importFullSnapshot(
           data.settings.fxRates !== undefined && Object.keys(fxRates).some((k) => k !== 'USD'),
         value: JSON.stringify(fxRates),
         label: '多幣別匯率',
+      },
+      {
+        col: 'budget_scope_json',
+        hasNonDefaultPayload: data.settings.budgetScope !== undefined && !isDefaultBudgetScope(budgetScope),
+        value: JSON.stringify(budgetScope),
+        label: '預算計入範圍',
       },
     ];
     const importExtraCols: string[] = [];

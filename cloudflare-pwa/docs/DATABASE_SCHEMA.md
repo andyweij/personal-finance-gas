@@ -90,6 +90,7 @@ erDiagram
 | `fx_rates_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | JSON 物件，各外幣對台幣匯率表（`1 外幣 = ? TWD`，`USD` 與 `usd_twd_rate` 雙向同步，`0020`） |
 | `updated_at` | `TEXT` | `NOT NULL` | 最後更新時間 |
 | `version` | `INTEGER` | `NOT NULL DEFAULT 1` | 樂觀鎖版號 |
+| `budget_scope_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | JSON 物件，預算池：哪些支出類型要從每月預算扣，`{"subscription":bool,"fixedExpense":bool,"sinking":"off"\|"reserve"\|"actual"}`；空物件 = 只有日常花費（`0027`，v2.4.0） |
 
 ---
 
@@ -296,6 +297,7 @@ flowchart LR
 | `0023` | `0023_split_receivables.sql` | 新增 `split_receivables` 同步表（複合主鍵 `(user_id, id)`、無 `DEFAULT 'owner'`、支援多對象拆帳代墊、部分／全額收回、跨幣別匯差、免還轉列支出與原子群組同步，v1.14.0） |
 | `0024` | `0024_credit_cards_and_installments.sql` | `asset_items` 新增信用卡帳單週期／額度欄位；新增 `installment_plans` 同步表（複合主鍵 `(user_id, id)`、無 `DEFAULT 'owner'`）；`cashflow_logs` 新增 `installment_plan_id` / `installment_seq` 與唯一冪等索引（v1.15.0） |
 | `0026` | `0026_sinking_schedule.sql` | `sinking_fund_items` 新增 `start_ym`、`repeat_yearly`、`fund_kind`（攤提期間：期滿自動結束或每年重複；既有項目 `start_ym` 為 `NULL`，維持不限期間的原行為，v2.1.0） |
+| `0027` | `0027_budget_scope.sql` | `app_settings` 新增 `budget_scope_json TEXT NOT NULL DEFAULT '{}'`（預算池：訂閱、固定支出、大額攤提是否從每月預算扣；既有帳號只扣日常花費，與先前相同，v2.4.0） |
 
 ---
 

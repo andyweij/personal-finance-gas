@@ -1,4 +1,5 @@
 import { todayInTimeZone } from '../../../shared/dates';
+import { computeBudgetUsage, describeBudgetUsage } from '../../../shared/budget';
 import { ALL_CASHFLOW_TYPES, DEFAULT_LEDGER_ID } from '../../../shared/constants';
 import { isSupportedCurrency, resolveFxRate } from '../../../shared/currency';
 import { getEffectiveCategoriesForType, normalizeEnabledCurrencies } from '../../../shared/validation';
@@ -976,16 +977,24 @@ export function renderLogTab(ctx: UiContext): void {
 
   const progressTrack = el('budgetProgressTrack');
   if (hasBudgetLimit) {
-    const remaining = Math.round(budget - monthly.dailyExpense);
-    const usagePct = budget > 0 ? Math.round((monthly.dailyExpense / budget) * 1000) / 10 : 0;
+    // v2.4.0: 預算池 —— spending that counts against the budget (daily, plus whatever the pool includes)
+    const usage = computeBudgetUsage(monthly, snap.settings.budgetScope);
+    const remaining = Math.round(budget - usage.spent);
+    const usagePct = budget > 0 ? Math.round((usage.spent / budget) * 1000) / 10 : 0;
+    const breakdown = describeBudgetUsage(usage, (n) => fmtMoney(n, ctx.state.masked, ''));
+    const breakdownEl = el('budgetBreakdownText');
+    breakdownEl.textContent = breakdown;
+    breakdownEl.style.display = breakdown ? '' : 'none';
 
     el('logBudgetCardTitle').textContent = isDefaultLedger
-      ? '當月日常消費預算'
+      ? breakdown
+        ? '當月預算'
+        : '當月日常消費預算'
       : `${activeLedger.name} · 當月消費預算`;
     el('remainingBudgetLabel').textContent = '剩餘可用';
     el('remainingBudget').textContent = fmtMoney(remaining, ctx.state.masked);
     el('remainingBudget').style.color = remaining < 0 ? 'var(--neg)' : 'var(--text)';
-    el('spentText').textContent = '已花費 ' + fmtMoney(monthly.dailyExpense, ctx.state.masked);
+    el('spentText').textContent = '已花費 ' + fmtMoney(usage.spent, ctx.state.masked);
     el('budgetLimitText').textContent = '上限 ' + fmtMoney(budget, ctx.state.masked);
     el('usagePctText').textContent = `使用率：${fmtPct(usagePct, 1)}`;
     el('quickFreeCashText').textContent = '自由現金流：' + fmtMoney(monthly.freeCashFlow, ctx.state.masked);
@@ -995,6 +1004,7 @@ export function renderLogTab(ctx: UiContext): void {
     bar.style.width = Math.min(100, Math.max(0, usagePct)) + '%';
     bar.className = 'progress-fill' + (usagePct >= 100 ? ' over' : usagePct >= 80 ? ' warn' : '');
   } else {
+    el('budgetBreakdownText').style.display = 'none';
     const totalOutflow = Math.round(monthly.totalConsumption + monthly.investment);
     const netFlow = Math.round(monthly.totalIncome - totalOutflow);
     el('logBudgetCardTitle').textContent = `${activeLedger.name} · 本月收支摘要`;

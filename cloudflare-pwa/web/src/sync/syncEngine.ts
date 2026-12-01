@@ -1,5 +1,6 @@
 import { normalizeRecurringPostDay } from '../../../shared/recurring';
 import { getCashFlowEditPolicy, type CashFlowEditableField } from '../../../shared/cashflowEdit';
+import { normalizeBudgetScope } from '../../../shared/budget';
 import { todayInTimeZone } from '../../../shared/dates';
 import { mutationReferenceKeys, orderMutationsByDependencies } from '../../../shared/syncOrder';
 import {
@@ -25,6 +26,7 @@ import {
 } from '../../../shared/rentUtility';
 import type {
   AppSettings,
+  BudgetScope,
   AssetItem,
   CashFlowLog,
   FinancialGoal,
@@ -1336,7 +1338,12 @@ export class SyncEngine {
     ]);
   }
 
-  async saveBudgetSettings(monthlyDailyBudget: number, emergencyTargetMonths: number): Promise<void> {
+  /** v2.4.0: `budgetScope` (預算池) is optional; leaving it out keeps the current pool */
+  async saveBudgetSettings(
+    monthlyDailyBudget: number,
+    emergencyTargetMonths: number,
+    budgetScope?: BudgetScope
+  ): Promise<void> {
     const budget = Math.round(Number(monthlyDailyBudget));
     const months = Math.round(Number(emergencyTargetMonths));
     if (Number.isNaN(budget) || budget < 0) throw new Error('請輸入有效的每月預算上限。');
@@ -1349,6 +1356,7 @@ export class SyncEngine {
       ...this.snapshot.settings,
       monthlyDailyBudget: budget,
       emergencyTargetMonths: months,
+      ...(budgetScope !== undefined ? { budgetScope: normalizeBudgetScope(budgetScope) } : {}),
       updatedAt: nowIso,
     };
     const nextSnapshot: FinanceSnapshot = {
@@ -4613,6 +4621,7 @@ export class SyncEngine {
             ...merged.settings,
             ...(p.monthlyDailyBudget !== undefined ? { monthlyDailyBudget: p.monthlyDailyBudget } : {}),
             ...(p.emergencyTargetMonths !== undefined ? { emergencyTargetMonths: p.emergencyTargetMonths } : {}),
+            ...(p.budgetScope !== undefined ? { budgetScope: normalizeBudgetScope(p.budgetScope) } : {}),
             ...(p.usdTwdRate !== undefined ? { usdTwdRate: p.usdTwdRate } : {}),
             ...(p.enabledCurrencies !== undefined ? { enabledCurrencies: normalizeEnabledCurrencies(p.enabledCurrencies) } : {}),
             ...(p.fxRates !== undefined ? { fxRates: normalizeFxRates(p.fxRates, p.usdTwdRate ?? merged.settings.usdTwdRate) } : {}),
@@ -5357,6 +5366,7 @@ export class SyncEngine {
                 ...merged.settings,
                 ...(p.monthlyDailyBudget !== undefined ? { monthlyDailyBudget: p.monthlyDailyBudget } : {}),
                 ...(p.emergencyTargetMonths !== undefined ? { emergencyTargetMonths: p.emergencyTargetMonths } : {}),
+                ...(p.budgetScope !== undefined ? { budgetScope: normalizeBudgetScope(p.budgetScope) } : {}),
                 ...(p.usdTwdRate !== undefined ? { usdTwdRate: p.usdTwdRate } : {}),
                 ...(p.enabledCurrencies !== undefined ? { enabledCurrencies: normalizeEnabledCurrencies(p.enabledCurrencies) } : {}),
                 ...(p.fxRates !== undefined ? { fxRates: normalizeFxRates(p.fxRates, p.usdTwdRate ?? merged.settings.usdTwdRate) } : {}),
