@@ -5,7 +5,8 @@
  * 簡潔版沿用既有區塊：
  *   - 「明細」= 記帳分頁的流水帳面板（tab-log，固定顯示 ledger 子分頁）
  *   - 「記一筆」= 同一張記帳表單，搬進底部面板
- *   - 總覽、持股、工具仍是原本的分頁，從首頁／資產／更多點進去，頂部多一個返回鍵
+ *   - 持股是底部導覽的一格（v2.3.0）；「更多」在右上角
+ *   - 總覽、工具仍是原本的分頁，從首頁／更多點進去，頂部多一個返回鍵
  * 新寫的只有「首頁」與「更多」兩個分頁。
  */
 import type { AppUiState } from './state';
@@ -15,14 +16,15 @@ export type AppTab = AppUiState['activeTab'];
 
 export const UI_VARIANT_STORAGE_KEY = 'finance_ui_variant';
 
-/** 簡潔版底部導覽的分頁（「＋記一筆」不是分頁） */
-export const SIMPLE_PRIMARY_TABS: AppTab[] = ['home', 'log', 'assets', 'more'];
+/** 簡潔版的第一層分頁：底部導覽的首頁、明細、持股、資產，以及右上角的「更多」（「＋記一筆」不是分頁） */
+export const SIMPLE_PRIMARY_TABS: AppTab[] = ['home', 'log', 'stocks', 'assets', 'more'];
+/** 簡潔版底部導覽上的分頁 */
+export const SIMPLE_NAV_TABS: AppTab[] = ['home', 'log', 'stocks', 'assets'];
 /** 經典版底部導覽的分頁 */
 export const CLASSIC_TABS: AppTab[] = ['log', 'overview', 'assets', 'stocks', 'tools'];
 /** 簡潔版從其他頁點進去的次要分頁，以及返回時回到哪一頁 */
 export const SIMPLE_SECONDARY_PARENT: Partial<Record<AppTab, AppTab>> = {
   overview: 'home',
-  stocks: 'assets',
   tools: 'more',
 };
 

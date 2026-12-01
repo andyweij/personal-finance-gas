@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   aggregatePeriodMetrics,
   computeAllSavingsSummary,
@@ -329,6 +329,16 @@ describe('Phase 7 (v1.15.0): Credit Card Billing Cycles & Installment Plans', ()
   });
 
   describe('3. Installment Auto-Posting Idempotency, Early Payoff, Sync, Pre-0024 Guard & Backup', () => {
+    // The scenario starts a plan in 2026-11 and expects only period 1 to be due "now": pin the clock to November
+    // instead of depending on the real date (only Date is faked, so IndexedDB and other timers behave normally).
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-11-20T04:00:00.000Z'));
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
     it('posts installments idempotently via cron/D1, completes final period, supports early payoff, syncs across devices, and survives backup/restore', async () => {
       const rawD1 = createTestD1();
       await seedUser(rawD1, 'u-cc');

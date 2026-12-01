@@ -137,10 +137,7 @@ try {
     check('simple: quick-add closes', !(await isOpen(page, 'quickAddBackdrop')));
 
     // links into the secondary tabs, and back
-    const links = [
-      ['home', '#homeOverviewLink', 'overview'],
-      ['assets', '#simpleStocksRow', 'stocks'],
-    ];
+    const links = [['home', '#homeOverviewLink', 'overview']];
     for (const [from, selector, to] of links) {
       await page.click(`#simpleNav [data-simple-tab="${from}"]`);
       await page.click(selector);
@@ -151,14 +148,26 @@ try {
       check(`simple: back from ${to} → ${from}`, (await activeTab(page)) === `tab-${from}`, await activeTab(page));
     }
 
+    // v2.3.0: 持股 is in the bottom nav; the assets page row still leads there
+    await page.click('#simpleNav [data-simple-tab="assets"]');
+    await page.click('#simpleStocksRow');
+    await page.waitForTimeout(150);
+    check('simple: assets row → stocks', (await activeTab(page)) === 'tab-stocks', await activeTab(page));
+    check('simple: 持股 highlighted in nav', await page.evaluate(() => document.querySelector('#simpleNav [data-simple-tab="stocks"]')?.classList.contains('active') === true));
+
+    // 「更多」 is the top-bar button
+    check('simple: settings button hidden (inside 更多)', !(await isVisible(page, 'securityBtn')));
+    await page.click('#simpleMoreBtn');
+    await page.waitForTimeout(150);
+    check('simple: top-bar 更多 → more', (await activeTab(page)) === 'tab-more', await activeTab(page));
+
     // every visible 「更多」 row leads where featureEntries.ts says
-    await page.click('#simpleNav [data-simple-tab="more"]');
     const rows = await page.$$eval('#moreEntries [data-more-action]', (rs) =>
       rs.filter((r) => r.style.display !== 'none').map((r) => ({ id: r.dataset.moreAction, expect: JSON.parse(r.dataset.expect || '{}') }))
     );
     check('simple: 更多 has entries', rows.length >= 5, String(rows.length));
     for (const row of rows) {
-      await page.click('#simpleNav [data-simple-tab="more"]');
+      await page.click('#simpleMoreBtn');
       await page.waitForTimeout(100);
       await page.click(`#moreEntries [data-more-action="${row.id}"]`);
       await page.waitForTimeout(250);
@@ -177,7 +186,7 @@ try {
     }
 
     // switch back to 經典版 from 更多
-    await page.click('#simpleNav [data-simple-tab="more"]');
+    await page.click('#simpleMoreBtn');
     await page.click('#moreUiVariantSeg [data-ui-variant="classic"]');
     await page.waitForTimeout(200);
     check('switch: data-ui classic', (await page.evaluate(() => document.documentElement.dataset.ui)) === 'classic');

@@ -1,4 +1,5 @@
 import { normalizeRecurringPostDay } from '../../../shared/recurring';
+import { getCashFlowEditPolicy, type CashFlowEditableField } from '../../../shared/cashflowEdit';
 import { todayInTimeZone } from '../../../shared/dates';
 import { mutationReferenceKeys, orderMutationsByDependencies } from '../../../shared/syncOrder';
 import {
@@ -1237,6 +1238,75 @@ export class SyncEngine {
     };
 
     await this.commitAndMaybeSync(nextSnapshot, mutations);
+    return record;
+  }
+
+  /**
+   * v2.3.0: edit an existing cash-flow entry. Locked fields (installment periods, split shares) keep their stored
+   * value whatever the payload says; source, ledger, installment link and the recurring dedup key are never changed
+   * here. Linked savings balances, card balances and budgets follow automatically (they are computed from the log).
+   */
+  async updateCashFlow(id: string, payload: Partial<CashFlowInputPayload>): Promise<CashFlowLog> {
+    const existing = this.snapshot.cashflowLogs.find((l) => l.id === id && !l.deletedAt);
+    if (!existing) throw new Error('找不到這筆紀錄，可能已被刪除或尚未同步。');
+    const policy = getCashFlowEditPolicy(existing, {
+      readOnly: this.isLedgerReadOnly(getEffectiveLedgerId(existing)),
+      splitReceivables: this.snapshot.splitReceivables || [],
+    });
+    if (!policy.editable) throw new Error(policy.notice || '這筆紀錄無法修改。');
+    const locked = new Set(policy.locked);
+    const pick = <K extends keyof CashFlowInputPayload & keyof CashFlowLog>(key: K & CashFlowEditableField) =>
+      locked.has(key) || payload[key] === undefined ? existing[key] : payload[key];
+
+    const currency = String(pick('currency'));
+    // keep the entry's own rate while its currency is unchanged; a new currency takes today's rate
+    const fxRate =
+      locked.has('currency') || locked.has('amount') || currency === existing.currency
+        ? payload.fxRate !== undefined && !locked.has('amount')
+          ? payload.fxRate
+          : existing.fxRate
+        : payload.fxRate;
+    const validated = validateCashFlowInput(
+      {
+        date: String(pick('date')),
+        type: String(pick('type')),
+        category: String(pick('category')),
+        itemName: String(pick('itemName')),
+        amount: pick('amount') as number,
+        currency,
+        fxRate,
+        source: existing.source,
+        note: String(pick('note') ?? ''),
+        linkedAccountId: (pick('linkedAccountId') as string | null | undefined) ?? null,
+        ledgerId: getEffectiveLedgerId(existing),
+        installmentPlanId: existing.installmentPlanId ?? null,
+        installmentSeq: existing.installmentSeq ?? null,
+      },
+      this.snapshot.settings
+    );
+    const nowIso = new Date().toISOString();
+    const record: CashFlowLog = {
+      ...existing,
+      ...validated,
+      recurringDedupKey: existing.recurringDedupKey ?? null,
+      updatedAt: nowIso,
+    };
+    const nextSnapshot: FinanceSnapshot = {
+      ...this.snapshot,
+      cashflowLogs: this.sortCashFlows(this.snapshot.cashflowLogs.map((l) => (l.id === id ? record : l))),
+    };
+    await this.commitAndMaybeSync(nextSnapshot, [
+      {
+        mutationId: crypto.randomUUID(),
+        entity: 'cashflow',
+        op: 'upsert',
+        recordId: id,
+        clientTimestamp: nowIso,
+        baseVersion: existing.version ?? null,
+        isNewRecord: false,
+        payload: { ...record },
+      },
+    ]);
     return record;
   }
 

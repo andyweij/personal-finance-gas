@@ -164,7 +164,7 @@ describe('v1.8.13 H5 D1 query budget', () => {
 
 /* ============================== H6 scheduling ============================== */
 
-import { afterEach, vi } from 'vitest';
+import { afterEach, beforeEach, vi } from 'vitest';
 import worker from '../worker/index';
 import { processSyncRequest } from '../worker/sync';
 
@@ -214,7 +214,14 @@ async function autoRows(db: D1Database, uid: string, ym: string) {
 }
 
 describe('v1.8.13 H6 scheduled automation', () => {
+  // The scenarios simulate cron runs in early 2026-12. Data seeded here must exist before that month (the catch-up
+  // only posts recurring items created before the month started), so pin "now" to November instead of the real date.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-20T04:00:00.000Z'));
+  });
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

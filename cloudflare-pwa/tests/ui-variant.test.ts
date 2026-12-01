@@ -57,7 +57,7 @@ describe('介面版本：分頁對應', () => {
 
   it('簡潔版的次要頁面在底部導覽亮上一層', () => {
     expect(simpleNavHighlight('overview')).toBe('home');
-    expect(simpleNavHighlight('stocks')).toBe('assets');
+    expect(simpleNavHighlight('stocks')).toBe('stocks');
     expect(simpleNavHighlight('tools')).toBe('more');
     expect(simpleNavHighlight('log')).toBe('log');
   });

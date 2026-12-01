@@ -7,7 +7,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { FEATURE_ENTRIES, type FeatureEntry } from '../web/src/ui/featureEntries';
-import { CLASSIC_TABS, SIMPLE_PRIMARY_TABS } from '../web/src/ui/uiVariant';
+import { CLASSIC_TABS, SIMPLE_NAV_TABS, SIMPLE_PRIMARY_TABS } from '../web/src/ui/uiVariant';
 
 const html = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../web/index.html'), 'utf8');
 const entries = FEATURE_ENTRIES as readonly FeatureEntry[];
@@ -46,6 +46,7 @@ describe('功能入口清單', () => {
     const s = e.simple;
     switch (s.kind) {
       case 'nav':
+        expect(SIMPLE_NAV_TABS).toContain(s.tab);
         expect(SIMPLE_PRIMARY_TABS).toContain(s.tab);
         expect(html).toContain(`data-simple-tab="${s.tab}"`);
         expect(tabSection(s.tab)).not.toBeNull();
@@ -77,9 +78,13 @@ describe('功能入口清單', () => {
     const classicTabs = new Set(entries.map((e) => e.classic.tab).filter(Boolean));
     for (const tab of CLASSIC_TABS) expect(classicTabs.has(tab), `經典版分頁 ${tab} 沒有任何功能`).toBe(true);
     const simpleNav = new Set(entries.map((e) => (e.simple.kind === 'nav' ? e.simple.tab : null)).filter(Boolean));
-    for (const tab of SIMPLE_PRIMARY_TABS.filter((t) => t !== 'more')) {
+    for (const tab of SIMPLE_NAV_TABS) {
       expect(simpleNav.has(tab), `簡潔版導覽 ${tab} 沒有對應功能`).toBe(true);
     }
+  });
+
+  it('簡潔版的「更多」頁有入口（右上角按鈕）', () => {
+    expect(hasId(html, 'simpleMoreBtn')).toBe(true);
   });
 
   it('簡潔版的次要分頁（總覽、持股、工具）都有入口', () => {

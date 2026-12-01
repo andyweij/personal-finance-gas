@@ -327,7 +327,7 @@ export function renderStocksTab(ctx: UiContext): void {
     if (fxTs) parts.push(`匯率更新：${fmtQuoteTimestamp(fxTs)}`);
     updatedBar.textContent = parts.join(' · ');
   } else {
-    updatedBar.textContent = '股價尚未自動更新 · 點下方「更新股價匯率」同步最新行情與昨收';
+    updatedBar.textContent = '股價尚未更新 · 點右側「更新報價」同步最新行情與昨收';
   }
 
   const priceOnlyEl = el('stocksPricePnlText');
