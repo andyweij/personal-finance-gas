@@ -34,7 +34,7 @@ export function isDefaultBudgetScope(scope: BudgetScope | null | undefined): boo
 }
 
 export interface BudgetUsagePart {
-  key: 'daily' | 'subscription' | 'fixedExpense' | 'sinking';
+  key: 'daily' | 'subscription' | 'fixedExpense' | 'sinking' | 'sinkingUncovered';
   label: string;
   amount: number;
 }
@@ -54,7 +54,12 @@ export function computeBudgetUsage(monthly: PeriodMetrics, scopeRaw: BudgetScope
   const parts: BudgetUsagePart[] = [{ key: 'daily', label: '日常', amount: Math.round(monthly.dailyExpense) }];
   if (scope.subscription) parts.push({ key: 'subscription', label: '訂閱', amount: Math.round(monthly.subscription) });
   if (scope.fixedExpense) parts.push({ key: 'fixedExpense', label: '固定', amount: Math.round(monthly.fixedExpense) });
-  if (scope.sinking === 'reserve') parts.push({ key: 'sinking', label: '攤提', amount: Math.round(monthly.sinkingReserve) });
+  if (scope.sinking === 'reserve') {
+    parts.push({ key: 'sinking', label: '攤提', amount: Math.round(monthly.sinkingReserve) });
+    // v2.5.0: a 大額 entry that belongs to no 攤提 has no reserve to smooth it, so it counts when it happens
+    const uncovered = Math.round(monthly.taxLargeUncovered || 0);
+    if (uncovered > 0) parts.push({ key: 'sinkingUncovered', label: '大額', amount: uncovered });
+  }
   if (scope.sinking === 'actual') parts.push({ key: 'sinking', label: '大額', amount: Math.round(monthly.taxLargeActual) });
   return { spent: parts.reduce((s, p) => s + p.amount, 0), parts };
 }

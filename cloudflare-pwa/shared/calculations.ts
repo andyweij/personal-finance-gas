@@ -1010,16 +1010,44 @@ export function computeAssetTwdValue(item: AssetItem, fxSource: FxRateSource): n
   return Math.round(item.quantityOrAmount * price * rate);
 }
 
+/** v2.5.0: an explicit "not part of any 攤提" link on a 稅金與大額 entry */
+export const SINKING_LINK_NONE = 'none';
+
+/**
+ * v2.5.0: which 攤提 a 稅金與大額 entry belongs to, or null when it belongs to none.
+ *   - sinkingItemId = an existing, enabled item → that item
+ *   - sinkingItemId = 'none' → none
+ *   - no link (entries before v2.5.0) → the first item whose name appears in the entry's name (same rule the
+ *     overview breakdown used before), else none
+ */
+export function resolveSinkingItemForLog(
+  log: Pick<CashFlowLog, 'sinkingItemId' | 'itemName'>,
+  sinkingItems: SinkingFundItem[]
+): SinkingFundItem | null {
+  // a stopped (停用) or deleted 攤提 no longer reserves anything, so it cannot cover an entry
+  const live = (sinkingItems || []).filter((s) => !s.deletedAt && s.status === '啟用');
+  if (log.sinkingItemId === SINKING_LINK_NONE) return null;
+  if (log.sinkingItemId) return live.find((s) => s.id === log.sinkingItemId) || null;
+  const name = String(log.itemName || '');
+  return live.find((s) => s.itemName && name.includes(s.itemName)) || null;
+}
+
 export function aggregatePeriodMetrics(
   logs: CashFlowLog[],
   sinkingReserve: number,
-  useSinkingInConsumption: boolean
+  useSinkingInConsumption: boolean,
+  /**
+   * v2.5.0: with the 攤提 list, a 稅金與大額 entry that belongs to no 攤提 is counted in the month it happened
+   * (the reserve only smooths the planned ones). Without it every entry is treated as covered (previous rule).
+   */
+  sinkingItems?: SinkingFundItem[]
 ): PeriodMetrics {
   let totalIncome = 0;
   let fixedExpense = 0;
   let subscription = 0;
   let dailyExpense = 0;
   let taxLargeActual = 0;
+  let taxLargeUncovered = 0;
   let investment = 0;
   let investmentStock = 0;
   let investmentFund = 0;
@@ -1050,6 +1078,7 @@ export function aggregatePeriodMetrics(
       dailyExpense += amt;
     } else if (l.type === CASHFLOW_TYPES.TAX_LARGE) {
       taxLargeActual += amt;
+      if (sinkingItems && !resolveSinkingItemForLog(l, sinkingItems)) taxLargeUncovered += amt;
     } else if (l.type === CASHFLOW_TYPES.INVESTMENT) {
       investment += amt;
       if (l.category === '台股投資' || l.category === '台股加碼') investmentStock += amt;
@@ -1057,7 +1086,7 @@ export function aggregatePeriodMetrics(
     }
   }
 
-  const taxComponent = useSinkingInConsumption ? sinkingReserve : taxLargeActual;
+  const taxComponent = useSinkingInConsumption ? sinkingReserve + taxLargeUncovered : taxLargeActual;
   const totalConsumption = Math.round(fixedExpense + subscription + dailyExpense + taxComponent);
   const freeCashFlow = Math.round(totalIncome - totalConsumption - investment);
   const totalSavings = Math.round(investment + freeCashFlow);
@@ -1071,6 +1100,7 @@ export function aggregatePeriodMetrics(
     dailyExpense: Math.round(dailyExpense),
     sinkingReserve: Math.round(sinkingReserve),
     taxLargeActual: Math.round(taxLargeActual),
+    taxLargeUncovered: Math.round(taxLargeUncovered),
     totalConsumption,
     investment: Math.round(investment),
     freeCashFlow,
@@ -1150,12 +1180,22 @@ export function computeOverviewBreakdownGroups(
   }
   for (const l of yearLogs) {
     if (l.deletedAt || l.type !== CASHFLOW_TYPES.TAX_LARGE) continue;
-    // Match an active sinking item by name if possible, else group by category
-    const matched = activeSinking.find((sf) => l.itemName.includes(sf.itemName));
+    // v2.5.0: the entry's own 攤提 link first, then the name match used before; else group by category
+    const matched = resolveSinkingItemForLog(l, activeSinking);
     const key = matched ? matched.itemName : l.category || l.itemName || '其他稅金/大額';
     const cur = sinkingChildrenMap.get(key) || { monthly: 0, yearly: 0 };
     cur.yearly += l.twdAmount;
     sinkingChildrenMap.set(key, cur);
+  }
+  // v2.5.0: this month's 大額 entries that belong to no 攤提 are part of the monthly amount
+  if (ym !== undefined && sinkingItems && sinkingItems.length) {
+    for (const l of monthLogs) {
+      if (l.deletedAt || l.type !== CASHFLOW_TYPES.TAX_LARGE || resolveSinkingItemForLog(l, activeSinking)) continue;
+      const key = `${l.category || l.itemName || '其他稅金/大額'}（未對應攤提）`;
+      const cur = sinkingChildrenMap.get(key) || { monthly: 0, yearly: 0 };
+      cur.monthly += l.twdAmount;
+      sinkingChildrenMap.set(key, cur);
+    }
   }
   const sinkingChildren = Array.from(sinkingChildrenMap.entries())
     .map(([label, v]) => ({
@@ -1204,7 +1244,7 @@ export function computeOverviewBreakdownGroups(
     {
       key: 'sinking_tax',
       label: '稅金攤提(月) / 實支(年)',
-      monthlyAmount: monthly.sinkingReserve,
+      monthlyAmount: monthly.sinkingReserve + (monthly.taxLargeUncovered || 0),
       yearlyAmount: yearly.taxLargeActual,
       children: sinkingChildren,
     },

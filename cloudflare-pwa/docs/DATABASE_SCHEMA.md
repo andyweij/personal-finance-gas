@@ -139,6 +139,7 @@ erDiagram
 | `note` | `TEXT` | `NOT NULL DEFAULT ''` | 備註 |
 | `recurring_dedup_key` | `TEXT` | `NULL` | 常態自動入帳冪等鍵。v1.8.12 起為 `rec:<recurring_items.id>:<YYYY-MM>`（每個項目每月一筆，`INSERT … ON CONFLICT DO NOTHING`）；v1.8.11 以前為 `YYYY-MM\|\|類型\|\|名稱`（非預設帳本含 `${ledgerId}\|\|` 前綴），仍視為已入帳 |
 | `linked_account_id` | `TEXT` | `NULL` | 關聯的連動活存 `asset_items.id` |
+| `sinking_item_id` | `TEXT` | `NULL` | 「稅金與大額」對應的 `sinking_fund_items.id`；`'none'` = 明確不屬於任何攤提；`NULL` = 舊紀錄，依項目名稱比對攤提（`0028`，v2.5.0）。月度總支出用攤提提撥代表已對應的紀錄，未對應的紀錄當月直接計入 |
 | `created_at` / `updated_at` / `deleted_at` / `version` | `TEXT` / `INTEGER` | 標準同步欄位 | 軟刪除與樂觀鎖 |
 
 ---
@@ -298,6 +299,7 @@ flowchart LR
 | `0024` | `0024_credit_cards_and_installments.sql` | `asset_items` 新增信用卡帳單週期／額度欄位；新增 `installment_plans` 同步表（複合主鍵 `(user_id, id)`、無 `DEFAULT 'owner'`）；`cashflow_logs` 新增 `installment_plan_id` / `installment_seq` 與唯一冪等索引（v1.15.0） |
 | `0026` | `0026_sinking_schedule.sql` | `sinking_fund_items` 新增 `start_ym`、`repeat_yearly`、`fund_kind`（攤提期間：期滿自動結束或每年重複；既有項目 `start_ym` 為 `NULL`，維持不限期間的原行為，v2.1.0） |
 | `0027` | `0027_budget_scope.sql` | `app_settings` 新增 `budget_scope_json TEXT NOT NULL DEFAULT '{}'`（預算池：訂閱、固定支出、大額攤提是否從每月預算扣；既有帳號只扣日常花費，與先前相同，v2.4.0） |
+| `0028` | `0028_cashflow_sinking_link.sql` | `cashflow_logs` 新增 `sinking_item_id TEXT`（「稅金與大額」對應的攤提；未對應攤提的大額支出改為當月計入月度總支出，v2.5.0） |
 
 ---
 

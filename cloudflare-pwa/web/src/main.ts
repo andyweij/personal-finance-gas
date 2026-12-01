@@ -26,6 +26,7 @@ import {
   renderLogCategories,
   renderLogCurrencyButtons,
   renderLogTab,
+  renderSinkingLinkField,
   updateFxPreview,
   updateSavingsPreview,
 } from './ui/logTab';
@@ -1222,6 +1223,7 @@ function bindEvents(ctx: UiContext): void {
       btn.classList.add('active');
       ctx.state.logType = btn.dataset.type || '日常花費';
       renderLogCategories(ctx);
+      renderSinkingLinkField(ctx);
       updateSavingsPreview(ctx);
       const show = RECURRING_ELIGIBLE_LOG.includes(ctx.state.logType);
       el('recurringToggleBox').style.display = show ? 'flex' : 'none';
@@ -1246,6 +1248,11 @@ function bindEvents(ctx: UiContext): void {
     });
   });
   el('amountInput').addEventListener('input', () => updateFxPreview(ctx));
+  el<HTMLSelectElement>('logSinkingSelect').addEventListener('change', () => {
+    el<HTMLSelectElement>('logSinkingSelect').dataset.touched = '1';
+    renderSinkingLinkField(ctx);
+  });
+  el('itemNameInput').addEventListener('input', () => renderSinkingLinkField(ctx));
   el('dateInput').addEventListener('change', () => updateSavingsPreview(ctx));
 
   bindSubmit(el('expenseForm'), async (e) => {
@@ -1267,6 +1274,9 @@ function bindEvents(ctx: UiContext): void {
         amount,
         currency: ctx.state.logCurrency,
         note: el<HTMLInputElement>('noteInput').value.trim(),
+        // v2.5.0: 稅金與大額 → which 攤提 it belongs to (dropped for other types by the validation)
+        sinkingItemId:
+          el('logSinkingField').style.display !== 'none' ? el<HTMLSelectElement>('logSinkingSelect').value || null : null,
         linkedAccountId,
         ledgerId: ctx.state.activeLedgerId,
         makeRecurring,
@@ -1274,6 +1284,8 @@ function bindEvents(ctx: UiContext): void {
       el<HTMLInputElement>('amountInput').value = '';
       el<HTMLInputElement>('itemNameInput').value = '';
       el<HTMLInputElement>('noteInput').value = '';
+      delete el<HTMLSelectElement>('logSinkingSelect').dataset.touched;
+      renderSinkingLinkField(ctx);
       el<HTMLInputElement>('makeRecurringCheckbox').checked = false;
       closeAutocompleteDropdown();
       updateFxPreview(ctx);

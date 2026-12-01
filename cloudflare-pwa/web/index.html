@@ -254,6 +254,13 @@
           <input id="noteInput" type="text" placeholder="例如：Apple Pay、中信卡、所得稅" maxlength="200" />
         </div>
 
+        <!-- v2.5.0: 「稅金與大額」對應哪一筆攤提 -->
+        <div class="field qa-advanced" id="logSinkingField" style="display:none">
+          <label class="section-label" for="logSinkingSelect">對應攤提</label>
+          <select id="logSinkingSelect"></select>
+          <div class="muted" id="logSinkingHint" style="margin-top:6px;font-size:11px"></div>
+        </div>
+
         <div class="field qa-advanced" id="logSavingsField">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px">
             <label class="section-label" style="margin-bottom:0">連動活存 / 信用卡</label>

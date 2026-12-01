@@ -369,6 +369,11 @@ body {
 .list-row.editable:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 .cashflow-edit-notice { font-size: 12px; line-height: 1.5; color: var(--text-secondary); background: var(--surface-alt); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; }
 /* v2.1.0: 已結束的攤提收合在列表底部 */
+/* v2.5.0: 攤提進度另起一整列，可以換行 */
+.list-row.with-progress { flex-wrap: wrap; row-gap: 6px; }
+.sinking-progress-row { flex-basis: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.item-sub.sinking-progress { white-space: normal; margin-top: 0; }
+.sinking-progress-row .btn { flex-shrink: 0; }
 .sinking-ended-group > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--text-secondary); list-style: none; }
 .sinking-ended-group > summary::-webkit-details-marker { display: none; }
 .sinking-ended-group > summary::after { content: '›'; margin-left: auto; transition: transform 0.15s; }

@@ -52,7 +52,7 @@ export function renderOverviewTab(ctx: UiContext): void {
   const monthlySinking = includeSinking ? computeSinkingReserveForMonth(snap.sinkingItems, ym) : 0;
   const yearlySinking = includeSinking ? computeSinkingReserveForYear(snap.sinkingItems, year) : 0;
 
-  const monthly = aggregatePeriodMetrics(monthLogs, monthlySinking, includeSinking);
+  const monthly = aggregatePeriodMetrics(monthLogs, monthlySinking, includeSinking, includeSinking ? snap.sinkingItems : undefined);
   const yearly = aggregatePeriodMetrics(yearLogs, yearlySinking, false);
   const nw = computeNetWorthSummary(
     snap.assetItems,

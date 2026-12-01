@@ -9,6 +9,7 @@ import {
   computeAssetTwdValue,
   computeSavingsAccountSummary,
   computeSinkingReserveForMonth,
+  resolveSinkingItemForLog,
   getEffectiveLedgerId,
   isAssetIncludedInNetWorth,
   isLedgerIncludedInNetWorth,
@@ -415,6 +416,9 @@ export async function runMonthEndSnapshotD1(
       l.type === CASHFLOW_TYPES.SUBSCRIPTION ||
       l.type === CASHFLOW_TYPES.DAILY_EXPENSE
     ) {
+      monthlyCoreExpense += l.twdAmount;
+    } else if (l.type === CASHFLOW_TYPES.TAX_LARGE && !resolveSinkingItemForLog(l, full.sinkingItems)) {
+      // v2.5.0: a 大額 entry that belongs to no 攤提 counts in the month it happened
       monthlyCoreExpense += l.twdAmount;
     }
   }
