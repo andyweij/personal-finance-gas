@@ -3,8 +3,8 @@
  * 哪些欄位能改由 shared/cashflowEdit.ts 決定；引擎的 updateCashFlow 也會再套用一次同樣的規則。
  */
 import { getCashFlowEditPolicy, type CashFlowEditableField } from '../../../shared/cashflowEdit';
-import { getEffectiveLedgerId } from '../../../shared/calculations';
-import { ALL_CASHFLOW_TYPES } from '../../../shared/constants';
+import { getEffectiveLedgerId, resolveSinkingItemForLog, SINKING_LINK_NONE } from '../../../shared/calculations';
+import { ALL_CASHFLOW_TYPES, CASHFLOW_TYPES, DEFAULT_LEDGER_ID } from '../../../shared/constants';
 import { isSupportedCurrency } from '../../../shared/currency';
 import type { CashFlowLog } from '../../../shared/types';
 import { getEffectiveCategoriesForType, normalizeEnabledCurrencies } from '../../../shared/validation';
@@ -69,6 +69,10 @@ export function openCashFlowEditModal(ctx: UiContext, item: CashFlowLog): void {
   row3.appendChild(accField);
   form.appendChild(row3);
 
+  // v2.5.0: 稅金與大額 in the main ledger → which 攤提 it belongs to
+  const sinkField = makeSelectField('對應攤提', 'cfeSinking', [], '');
+  form.appendChild(sinkField);
+
   form.appendChild(makeInputField('備註', 'cfeNote', 'text', item.note || ''));
 
   const btns = document.createElement('div');
@@ -115,6 +119,24 @@ export function openCashFlowEditModal(ctx: UiContext, item: CashFlowLog): void {
   typeSel.addEventListener('change', renderCategories);
   renderCategories();
 
+  const sinkSel = el<HTMLSelectElement>('cfeSinking');
+  const sinkingItems = snap.sinkingItems.filter((s) => !s.deletedAt && s.status === '啟用');
+  // the current link: explicit id, else the 攤提 the entry is matched to by name, else none
+  const currentSinking = resolveSinkingItemForLog(item, snap.sinkingItems)?.id || SINKING_LINK_NONE;
+  setOptions(
+    sinkSel,
+    [
+      { value: SINKING_LINK_NONE, label: '不屬於任何攤提（當月直接計入）' },
+      ...sinkingItems.map((s) => ({ value: s.id, label: s.itemName })),
+    ],
+    currentSinking
+  );
+  const syncSinkField = () => {
+    sinkField.style.display = typeSel.value === CASHFLOW_TYPES.TAX_LARGE && ledgerId === DEFAULT_LEDGER_ID ? '' : 'none';
+  };
+  typeSel.addEventListener('change', syncSinkField);
+  syncSinkField();
+
   const accounts = snap.assetItems.filter(
     (a) => !a.deletedAt && (a.isLinkedSavings || a.isCreditCard) && getEffectiveLedgerId(a) === ledgerId
   );
@@ -158,6 +180,7 @@ export function openCashFlowEditModal(ctx: UiContext, item: CashFlowLog): void {
         currency: fieldEls.currency.value,
         date: fieldEls.date.value,
         linkedAccountId: accSel.value || null,
+        ...(sinkField.style.display !== 'none' ? { sinkingItemId: sinkSel.value } : {}),
         note: fieldEls.note.value.trim(),
       });
       closeModal();

@@ -147,6 +147,10 @@ export interface CashFlowLog {
   ledgerId?: string;
   installmentPlanId?: string | null;
   installmentSeq?: number | null;
+  /**
+   * v2.5.0 (0028): 「稅金與大額」對應的攤提 id。null／未設定 = 依名稱比對（舊紀錄）；'none' = 明確不屬於任何攤提。
+   */
+  sinkingItemId?: string | null;
   updatedByUserId?: string | null;
   updatedByName?: string | null;
   createdAt: string;
@@ -719,6 +723,8 @@ export interface PeriodMetrics {
   dailyExpense: number;
   sinkingReserve: number;
   taxLargeActual: number;
+  /** v2.5.0: 稅金與大額 entries that belong to no 攤提 (counted monthly when 攤提 are in use) */
+  taxLargeUncovered: number;
   totalConsumption: number;
   investment: number;
   freeCashFlow: number;

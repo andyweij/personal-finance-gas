@@ -42,7 +42,7 @@ export function renderHomeTab(ctx: UiContext): void {
   const monthLogs = ledgerLogs.filter((l) => l.yearMonth === ym);
   const isDefaultLedger = activeLedger.id === DEFAULT_LEDGER_ID;
   const monthlySinking = isDefaultLedger ? computeSinkingReserveForMonth(snap.sinkingItems, ym) : 0;
-  const monthly = aggregatePeriodMetrics(monthLogs, monthlySinking, isDefaultLedger);
+  const monthly = aggregatePeriodMetrics(monthLogs, monthlySinking, isDefaultLedger, isDefaultLedger ? snap.sinkingItems : undefined);
   const budget = isDefaultLedger ? snap.settings.monthlyDailyBudget : Number(activeLedger.monthlyDailyBudget || 0);
   const hasBudget = isDefaultLedger || budget > 0;
   const monthNum = Number(ym.slice(5, 7));

@@ -1,14 +1,16 @@
 import { todayInTimeZone } from '../../../shared/dates';
 import { computeBudgetUsage, describeBudgetUsage } from '../../../shared/budget';
-import { ALL_CASHFLOW_TYPES, DEFAULT_LEDGER_ID } from '../../../shared/constants';
+import { ALL_CASHFLOW_TYPES, CASHFLOW_TYPES, DEFAULT_LEDGER_ID } from '../../../shared/constants';
 import { isSupportedCurrency, resolveFxRate } from '../../../shared/currency';
 import { getEffectiveCategoriesForType, normalizeEnabledCurrencies } from '../../../shared/validation';
 import {
   aggregatePeriodMetrics,
+  compareBySortOrder,
   computeAllSavingsSummary,
   computeSinkingReserveForMonth,
   getEffectiveLedgerId,
   isCashFlowIncome,
+  SINKING_LINK_NONE,
 } from '../../../shared/calculations';
 import { computeAllCreditCardsSummary } from '../../../shared/creditCard';
 import { exportCashFlowCsv } from '../../../shared/csv';
@@ -79,6 +81,42 @@ export function renderLogCategories(ctx: UiContext): void {
   addCatBtn.title = `管理「${ctx.state.logType}」自訂分類`;
   addCatBtn.addEventListener('click', () => openCustomCategoriesModal(ctx, ctx.state.logType));
   box.appendChild(addCatBtn);
+}
+
+/**
+ * v2.5.0: 「對應攤提」select — only for 稅金與大額 in the main ledger (攤提 belong to it). Until the user picks
+ * something, the 攤提 whose name appears in the item name is selected, else「不屬於任何攤提」.
+ */
+export function renderSinkingLinkField(ctx: UiContext): void {
+  const field = document.getElementById('logSinkingField');
+  const select = document.getElementById('logSinkingSelect') as HTMLSelectElement | null;
+  if (!field || !select) return;
+  const snap = ctx.engine.getSnapshot();
+  const isMain = resolveActiveLedger(ctx).id === DEFAULT_LEDGER_ID;
+  const show = ctx.state.logType === CASHFLOW_TYPES.TAX_LARGE && isMain;
+  field.style.display = show ? '' : 'none';
+  if (!show) return;
+  const items = snap.sinkingItems.filter((s) => !s.deletedAt && s.status === '啟用').slice().sort(compareBySortOrder);
+  const touched = select.dataset.touched === '1';
+  const previous = select.value;
+  const name = (document.getElementById('itemNameInput') as HTMLInputElement | null)?.value.trim() || '';
+  const auto = items.find((s) => s.itemName && name.includes(s.itemName))?.id || SINKING_LINK_NONE;
+  select.innerHTML = '';
+  const none = document.createElement('option');
+  none.value = SINKING_LINK_NONE;
+  none.textContent = '不屬於任何攤提（當月直接計入）';
+  select.appendChild(none);
+  for (const s of items) {
+    const o = document.createElement('option');
+    o.value = s.id;
+    o.textContent = s.itemName;
+    select.appendChild(o);
+  }
+  select.value = touched && [...select.options].some((o) => o.value === previous) ? previous : auto;
+  el('logSinkingHint').textContent =
+    select.value === SINKING_LINK_NONE
+      ? '月度總支出會在這個月計入這筆金額。'
+      : '這筆已由攤提的每月提撥平均計入，月度總支出不會再算一次。';
 }
 
 export function renderLogCurrencyButtons(ctx: UiContext): void {
@@ -952,7 +990,7 @@ export function renderLogTab(ctx: UiContext): void {
   );
   const isDefaultLedger = activeLedger.id === DEFAULT_LEDGER_ID;
   const monthlySinking = isDefaultLedger ? computeSinkingReserveForMonth(snap.sinkingItems, ym) : 0;
-  const monthly = aggregatePeriodMetrics(monthLogs, monthlySinking, isDefaultLedger);
+  const monthly = aggregatePeriodMetrics(monthLogs, monthlySinking, isDefaultLedger, isDefaultLedger ? snap.sinkingItems : undefined);
 
   const hasBudgetLimit =
     isDefaultLedger ||
@@ -1023,6 +1061,7 @@ export function renderLogTab(ctx: UiContext): void {
   renderQuickTemplatesStrip(ctx);
   renderLogCurrencyButtons(ctx);
   renderLogCategories(ctx);
+  renderSinkingLinkField(ctx);
   renderSavingsStripAndChips(ctx);
   renderLedgerSearchControls(ctx, activeLedger, ledgers, ym, searchResult);
 

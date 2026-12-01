@@ -1,6 +1,7 @@
 import { LOAN_MAX_ANNUAL_RATE_PERCENT } from './calculations';
 import {
   ALL_CASHFLOW_TYPES,
+  CASHFLOW_TYPES,
   ALL_STOCK_TX_TYPES,
   ASSET_MAJOR_TYPES,
   ASSET_UPDATE_MODES,
@@ -420,6 +421,7 @@ export interface CashFlowInputPayload {
   ledgerId?: string;
   installmentPlanId?: string | null;
   installmentSeq?: number | null;
+  sinkingItemId?: string | null;
 }
 
 export interface ValidatedCashFlowInput {
@@ -438,6 +440,7 @@ export interface ValidatedCashFlowInput {
   ledgerId: string;
   installmentPlanId: string | null;
   installmentSeq: number | null;
+  sinkingItemId: string | null;
 }
 
 export function normalizeEnabledCurrencies(value: unknown): string[] {
@@ -521,6 +524,9 @@ export function validateCashFlowInput(
   const ledgerId = normalizeLedgerId(payload.ledgerId);
   const rawPlanId = (payload as { installmentPlanId?: string | null }).installmentPlanId;
   const installmentPlanId = rawPlanId ? String(rawPlanId).trim().slice(0, 80) : null;
+  // v2.5.0: only a 稅金與大額 entry can point at a 攤提; other types never carry the link
+  const rawSinking = payload.sinkingItemId;
+  const sinkingItemIdRaw = rawSinking ? String(rawSinking).trim().slice(0, 80) : '';
   const rawSeq = (payload as { installmentSeq?: number | string | null }).installmentSeq;
   let installmentSeq: number | null = null;
   if (rawSeq !== undefined && rawSeq !== null && String(rawSeq).trim() !== '') {
@@ -562,6 +568,7 @@ export function validateCashFlowInput(
     ledgerId,
     installmentPlanId,
     installmentSeq,
+    sinkingItemId: type === CASHFLOW_TYPES.TAX_LARGE && sinkingItemIdRaw ? sinkingItemIdRaw : null,
   };
 }
 

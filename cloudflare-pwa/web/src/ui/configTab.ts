@@ -30,6 +30,8 @@ import {
   openModal,
   showToast, bindSubmit } from './helpers';
 import { buildLedgerSelectField, getActiveLedgers, renderLedgerSwitcherBar } from './ledgerUi';
+import { renderSinkingLinkField } from './logTab';
+import { getSinkingProgress } from '../../../shared/sinkingProgress';
 import { renderReorderList } from './reorderHelper';
 import type { UiContext } from './state';
 
@@ -471,6 +473,27 @@ export function describeSinkingSchedule(item: SinkingFundItem, ym: string): { ba
   }
 }
 
+/**
+ * v2.5.0: open the entry form pre-filled with a 稅金與大額 payment linked to this 攤提
+ * (簡潔版: the 記一筆 sheet with 更多選項 open; 經典版: the entry form on the log tab).
+ */
+function startSinkingPayment(ctx: UiContext, item: SinkingFundItem, amount: number): void {
+  ctx.openQuickAdd();
+  document.querySelector<HTMLButtonElement>(`#logTypeChips [data-type="${CASHFLOW_TYPES.TAX_LARGE}"]`)?.click();
+  const amountInput = el<HTMLInputElement>('amountInput');
+  amountInput.value = String(amount);
+  amountInput.dispatchEvent(new Event('input', { bubbles: true }));
+  el<HTMLInputElement>('itemNameInput').value = item.itemName;
+  const select = el<HTMLSelectElement>('logSinkingSelect');
+  select.dataset.touched = '1';
+  renderSinkingLinkField(ctx);
+  select.value = item.id;
+  renderSinkingLinkField(ctx);
+  const moreToggle = document.getElementById('qaMoreToggle');
+  if (moreToggle && moreToggle.getAttribute('aria-expanded') !== 'true' && moreToggle.offsetParent) moreToggle.click();
+  showToast(`已帶入「${item.itemName}」的繳費，確認金額與日期後送出`);
+}
+
 function buildSinkingRow(ctx: UiContext, item: SinkingFundItem, ym: string): HTMLDivElement {
   const snap = ctx.engine.getSnapshot();
   const reserve = computeSinkingMonthlyReserve(item);
@@ -500,6 +523,39 @@ function buildSinkingRow(ctx: UiContext, item: SinkingFundItem, ym: string): HTM
   main.appendChild(sub);
   main.appendChild(sub2);
 
+  // v2.5.0: 先存後付 → 已預留／到期；已付分攤 → 尚未攤完
+  const progress = getSinkingProgress(item, ym, snap.cashflowLogs);
+  let payBtn: HTMLButtonElement | null = null;
+  let progressRow: HTMLDivElement | null = null;
+  if (progress) {
+    const m = (n: number) => fmtMoney(n, ctx.state.masked);
+    const line = document.createElement('div');
+    line.className = 'item-sub tnum sinking-progress';
+    if (progress.kind === 'save_first') {
+      const paid = progress.paidInCycle > 0 ? ` · 已繳 ${m(progress.paidInCycle)}` : '';
+      line.textContent = `已預留 ${m(progress.accumulated)} ／ ${m(progress.cycleTotal)} · ${formatYmShort(progress.cycleEndYm)} 到期${paid}`;
+      if (progress.paymentDue) {
+        const due = document.createElement('span');
+        due.className = 'badge red';
+        due.textContent = '到期未記錄繳費';
+        line.insertBefore(due, line.firstChild);
+        payBtn = document.createElement('button');
+        payBtn.type = 'button';
+        payBtn.className = 'btn btn-tinted btn-sm';
+        payBtn.textContent = '記下繳費';
+        const amount = Math.max(1, progress.cycleTotal - progress.paidInCycle);
+        payBtn.addEventListener('click', () => startSinkingPayment(ctx, item, amount));
+      }
+    } else {
+      line.textContent = `已攤 ${m(progress.accumulated)} · 尚未攤完 ${m(progress.remaining)}`;
+    }
+    // a full-width line under the row, so the progress text is not squeezed next to the amount
+    progressRow = document.createElement('div');
+    progressRow.className = 'sinking-progress-row';
+    progressRow.appendChild(line);
+    if (payBtn) progressRow.appendChild(payBtn);
+  }
+
   const right = document.createElement('div');
   right.className = 'item-right';
   const amt = document.createElement('div');
@@ -514,6 +570,10 @@ function buildSinkingRow(ctx: UiContext, item: SinkingFundItem, ym: string): HTM
   right.appendChild(editBtn);
   row.appendChild(main);
   row.appendChild(right);
+  if (progressRow) {
+    row.classList.add('with-progress');
+    row.appendChild(progressRow);
+  }
   return row;
 }
 

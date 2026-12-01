@@ -1283,6 +1283,7 @@ export class SyncEngine {
         ledgerId: getEffectiveLedgerId(existing),
         installmentPlanId: existing.installmentPlanId ?? null,
         installmentSeq: existing.installmentSeq ?? null,
+        sinkingItemId: payload.sinkingItemId !== undefined ? payload.sinkingItemId : existing.sinkingItemId ?? null,
       },
       this.snapshot.settings
     );

@@ -387,6 +387,8 @@ function mapCashFlowRow(r: Record<string, unknown>): CashFlowLog {
     installmentPlanId: r.installment_plan_id ? String(r.installment_plan_id) : null,
     installmentSeq:
       r.installment_seq !== null && r.installment_seq !== undefined ? Number(r.installment_seq) : null,
+    // v2.5.0 (0028): absent before the migration → null (matched by name)
+    sinkingItemId: r.sinking_item_id ? String(r.sinking_item_id) : null,
     ...(r.updated_by ? { updatedByUserId: String(r.updated_by) } : {}),
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
@@ -903,6 +905,19 @@ async function hasAssetCreditCardColumns(db: D1Database): Promise<boolean> {
     return false;
   }
 }
+
+/** v2.5.0: whether migration 0028 (cashflow_logs.sinking_item_id) has been applied */
+async function hasCashflowSinkingColumn(db: D1Database): Promise<boolean> {
+  try {
+    await db.prepare('SELECT sinking_item_id FROM cashflow_logs LIMIT 0').all();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const CASHFLOW_SINKING_MIGRATION_ERROR =
+  '伺服器資料庫尚未完成升級（缺少流水帳「對應攤提」欄位），請先執行資料庫遷移 0028 後再重試。';
 
 async function hasCashflowInstallmentColumns(db: D1Database): Promise<boolean> {
   try {
@@ -2004,6 +2019,13 @@ const ROW_ENTITY_HANDLERS: Readonly<Record<RowSyncEntity, RowEntityHandler>> = {
                 : existing?.installment_seq !== undefined && existing?.installment_seq !== null
                   ? Number(existing.installment_seq)
                   : null,
+            // v2.5.0: a client older than v2.5.0 does not send sinkingItemId — keep the stored link
+            sinkingItemId:
+              p.sinkingItemId !== undefined
+                ? (p.sinkingItemId as string | null)
+                : existing?.sinking_item_id
+                  ? String(existing.sinking_item_id)
+                  : null,
           },
           defaultFxRate
         )
@@ -2026,6 +2048,16 @@ const ROW_ENTITY_HANDLERS: Readonly<Record<RowSyncEntity, RowEntityHandler>> = {
         );
       }
 
+      // v2.5.0: sinking_item_id (migration 0028) — a link is rejected (never dropped) before the migration
+      const hasSinkCol = existing
+        ? 'sinking_item_id' in existing
+        : v.sinkingItemId === null
+          ? false
+          : await hasCashflowSinkingColumn(db);
+      if (!hasSinkCol && v.sinkingItemId !== null) {
+        throw new RejectError(CASHFLOW_SINKING_MIGRATION_ERROR);
+      }
+
       const columns: ColumnAssignment[] = [
         { col: 'date', value: v.date },
         { col: 'year_month', value: v.yearMonth },
@@ -2046,6 +2078,7 @@ const ROW_ENTITY_HANDLERS: Readonly<Record<RowSyncEntity, RowEntityHandler>> = {
               { col: 'installment_seq', value: v.installmentSeq },
             ]
           : []),
+        ...(hasSinkCol ? [{ col: 'sinking_item_id', value: v.sinkingItemId }] : []),
       ];
       return { columns, refs };
     },
@@ -4429,6 +4462,11 @@ export async function importFullSnapshot(
     );
   }
   const hasCfInstColsImport = hasInstallmentsTable || (await hasCashflowInstallmentColumns(db));
+  // v2.5.0: 對應攤提 only when migration 0028 is applied; without it a linked entry fails the import loudly
+  const hasCfSinkColImport = await hasCashflowSinkingColumn(db);
+  if (!hasCfSinkColImport && validatedLogs.some((l) => l.v.sinkingItemId !== null)) {
+    throw new Error('伺服器資料庫尚未完成升級（缺少流水帳「對應攤提」欄位），請先執行資料庫遷移 0028 後再匯入備份。');
+  }
   if (!hasCfInstColsImport && validatedLogs.some((l) => l.v.installmentPlanId !== null || l.v.installmentSeq !== null)) {
     throw new Error(
       '伺服器資料庫尚未完成升級（缺少流水帳分期關聯欄位），請先執行 0024 資料庫遷移後再匯入備份。'
@@ -4442,11 +4480,13 @@ export async function importFullSnapshot(
       'id', 'date', 'year_month', 'type', 'category', 'item_name', 'amount', 'currency',
       'fx_rate', 'twd_amount', 'source', 'note', 'linked_account_id', 'ledger_id', 'created_at', 'updated_at',
       ...(hasCfInstColsImport ? ['installment_plan_id', 'installment_seq'] : []),
+      ...(hasCfSinkColImport ? ['sinking_item_id'] : []),
     ],
     validatedLogs.map(({ id, v, createdAt }) => [
       id, v.date, v.yearMonth, v.type, v.category, v.itemName, v.amount, v.currency, v.fxRate, v.twdAmount,
       v.source, v.note, v.linkedAccountId, v.ledgerId, createdAt, nowIso,
       ...(hasCfInstColsImport ? [v.installmentPlanId, v.installmentSeq] : []),
+      ...(hasCfSinkColImport ? [v.sinkingItemId] : []),
     ])
   );
 
