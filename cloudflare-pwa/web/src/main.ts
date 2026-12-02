@@ -54,6 +54,9 @@ import {
   renderStocksTab,
 } from './ui/stocksTab';
 import { bindUtilityTabEvents, renderUtilityTab } from './ui/utilityTab';
+import { renderCashSplitTab } from './ui/cashSplitUi';
+import { closeMemoSheet, renderMemoTab, setOpenCashflowEditor, setOpenMemoList } from './ui/memoUi';
+import { openCashFlowEditModal } from './ui/cashflowEditUi';
 import { openCreateSplitModal } from './ui/splitsUi';
 import { openJoinSharedLedgerModal } from './ui/sharedLedgerUi';
 import { cancelReorder, startReorder } from './ui/reorderHelper';
@@ -470,8 +473,8 @@ async function bootstrap(): Promise<void> {
       if (utilBtn) {
         utilBtn.style.display = show ? '' : 'none';
       }
-      bar.classList.toggle('cols-3', show);
-      bar.classList.toggle('cols-2', !show);
+      bar.classList.toggle('cols-5', show);
+      bar.classList.toggle('cols-4', !show);
       if (!show && ctx.state.toolsSubtab === 'utility') {
         ctx.state.toolsSubtab = 'recurring';
         bar.querySelectorAll<HTMLButtonElement>('[data-tools-sub]').forEach((b) => {
@@ -480,9 +483,12 @@ async function bootstrap(): Promise<void> {
         el('subtab-recurring').style.display = 'flex';
         el('subtab-sinking').style.display = 'none';
         el('subtab-utility').style.display = 'none';
+        el('subtab-cashsplit').style.display = 'none';
+        el('subtab-memo').style.display = 'none';
       }
     },
     switchAccountDb: async (user) => {
+      closeMemoSheet();
       const prevUserId = ctx.state.currentUser?.id || remembered?.id || null;
       ctx.state.currentUser = user;
       setAuthExpectedUser(ctx.state.currentUser?.id ?? null);
@@ -536,8 +542,15 @@ async function bootstrap(): Promise<void> {
     else {
       renderConfigTab(ctx);
       renderUtilityTab(ctx);
+      if (ctx.state.toolsSubtab === 'cashsplit') renderCashSplitTab(ctx);
+      if (ctx.state.toolsSubtab === 'memo') renderMemoTab(ctx);
     }
   };
+  setOpenCashflowEditor((c, item) => openCashFlowEditModal(c, item));
+  setOpenMemoList((c) => {
+    c.navigateToTab('tools');
+    document.querySelector<HTMLButtonElement>('#toolsSubtabBar [data-tools-sub="memo"]')?.click();
+  });
   ctx.engine = createSyncEngineForDb(activeDb, remembered?.id);
 
   if (accountChannel) {
@@ -824,6 +837,9 @@ function bindEvents(ctx: UiContext): void {
     renderLogTab(ctx); // refreshes the form's chips, templates and linked accounts
     renderQuickAddLedgerBar();
     syncQaTypeSeg();
+    // v2.6.0: 更多選項 starts expanded every time the sheet opens (it can still be collapsed for this entry)
+    expenseForm.classList.add('qa-expanded');
+    el('qaMoreToggle').setAttribute('aria-expanded', 'true');
     quickAddBackdrop.classList.add('open');
     el<HTMLInputElement>('amountInput').focus();
   };
@@ -1367,7 +1383,7 @@ function bindEvents(ctx: UiContext): void {
     }
   });
 
-  // Tab 5 Tools 3-way subtab events (固定收支 / 大額攤提 / 水電分攤)
+  // Tab 5 Tools subtab events (固定收支 / 大額攤提 / 水電分攤 / 現金分配)
   document.querySelectorAll<HTMLButtonElement>('#toolsSubtabBar [data-tools-sub]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const sub = btn.dataset.toolsSub as AppUiState['toolsSubtab'];
@@ -1377,6 +1393,10 @@ function bindEvents(ctx: UiContext): void {
       el('subtab-recurring').style.display = sub === 'recurring' ? 'flex' : 'none';
       el('subtab-sinking').style.display = sub === 'sinking' ? 'flex' : 'none';
       el('subtab-utility').style.display = sub === 'utility' ? 'flex' : 'none';
+      el('subtab-cashsplit').style.display = sub === 'cashsplit' ? 'flex' : 'none';
+      el('subtab-memo').style.display = sub === 'memo' ? 'flex' : 'none';
+      if (sub === 'cashsplit') renderCashSplitTab(ctx);
+      if (sub === 'memo') renderMemoTab(ctx);
     });
   });
 

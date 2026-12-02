@@ -1,5 +1,7 @@
 import { normalizeRecurringPostDay } from '../shared/recurring';
 import { DEFAULT_BUDGET_SCOPE, isDefaultBudgetScope, normalizeBudgetScope } from '../shared/budget';
+import { MEMO_MAX_PER_USER, normalizeMemoColor, normalizeMemoLinks, normalizeMemoTags, validateMemoInput } from '../shared/memo';
+import { createEmptyCashSplitState, isEmptyCashSplitState, normalizeCashSplitState } from '../shared/cashSplit';
 import { atomicGroupKeyOf, orderMutationsByDependencies } from '../shared/syncOrder';
 import type { FxRateSource } from '../shared/currency';
 import { countD1Queries } from './d1Budget';
@@ -37,6 +39,7 @@ import type {
   AssetItem,
   CashFlowLog,
   FinancialGoal,
+  Memo,
   FinancialGoalType,
   FinanceSnapshot,
   InstallmentPlan,
@@ -137,6 +140,7 @@ function mapAppSettingsRow(row: Record<string, unknown>): AppSettings {
     customCategories: normalizeCustomCategories(row.custom_categories_json),
     quickTemplates: normalizeQuickTemplates(row.quick_templates_json),
     budgetScope: normalizeBudgetScope(row.budget_scope_json),
+    cashSplit: normalizeCashSplitState(row.cash_split_json),
     updatedAt: String(row.updated_at),
     version: Number(row.version ?? 1),
   };
@@ -305,6 +309,7 @@ async function ensureAppSettingsWithRow(
       customCategories: {},
       quickTemplates: [],
       budgetScope: { ...DEFAULT_BUDGET_SCOPE },
+      cashSplit: createEmptyCashSplitState(),
       updatedAt: nowIso,
       version: 1,
     },
@@ -440,6 +445,25 @@ function mapSinkingRow(r: Record<string, unknown>): SinkingFundItem {
     updatedAt: String(r.updated_at),
     deletedAt: r.deleted_at ? String(r.deleted_at) : null,
     version: Number(r.version ?? 1),
+  };
+}
+
+function mapMemoRow(r: Record<string, unknown>): Memo {
+  return {
+    id: String(r.id),
+    ledgerId: normalizeLedgerId(r.ledger_id),
+    title: String(r.title || ''),
+    body: String(r.body || ''),
+    pinned: Number(r.pinned || 0) === 1,
+    color: normalizeMemoColor(r.color),
+    tags: normalizeMemoTags(r.tags_json),
+    linkedCashflowIds: normalizeMemoLinks(r.linked_cashflow_ids_json),
+    sortOrder: Number(r.sort_order ?? 0),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+    deletedAt: (r.deleted_at as string | null) ?? null,
+    version: Number(r.version ?? 1),
+    ...(r.updated_by ? { updatedByUserId: String(r.updated_by) } : {}),
   };
 }
 
@@ -1368,6 +1392,8 @@ async function applySingleMutation(
     // v2.4.0: a client older than v2.4.0 does not send budgetScope — keep the stored pool
     const budgetScope =
       p.budgetScope !== undefined ? normalizeBudgetScope(p.budgetScope) : normalizeBudgetScope(existing.budgetScope);
+    // v2.7.0: a client older than v2.7.0 does not send cashSplit — keep the stored calculator
+    const cashSplit = normalizeCashSplitState(p.cashSplit !== undefined ? p.cashSplit : existing.cashSplit);
     const optionalSettingCols: Array<{
       col: string;
       hasNonDefaultPayload: boolean;
@@ -1412,6 +1438,12 @@ async function applySingleMutation(
         hasNonDefaultPayload: p.budgetScope !== undefined && !isDefaultBudgetScope(budgetScope),
         value: JSON.stringify(budgetScope),
         label: '預算計入範圍',
+      },
+      {
+        col: 'cash_split_json',
+        hasNonDefaultPayload: p.cashSplit !== undefined && !isEmptyCashSplitState(cashSplit),
+        value: JSON.stringify(cashSplit),
+        label: '現金分配計算機',
       },
     ];
     const extraCols: string[] = [];
@@ -1552,6 +1584,7 @@ type RowSyncEntity =
   | 'recurring'
   | 'sinking'
   | 'financial_goal'
+  | 'memo'
   | 'split_receivable'
   | 'installment_plan'
   | 'asset'
@@ -1565,6 +1598,7 @@ const LEDGER_COLUMN_ENTITIES: ReadonlySet<RowSyncEntity> = new Set([
   'recurring',
   'split_receivable',
   'installment_plan',
+  'memo',
 ]);
 
 const UPDATED_BY_ENTITIES: ReadonlySet<RowSyncEntity> = new Set([
@@ -1574,6 +1608,7 @@ const UPDATED_BY_ENTITIES: ReadonlySet<RowSyncEntity> = new Set([
   'savings_adjustment',
   'split_receivable',
   'installment_plan',
+  'memo',
 ]);
 
 interface RowMutationCtx {
@@ -2212,6 +2247,56 @@ const ROW_ENTITY_HANDLERS: Readonly<Record<RowSyncEntity, RowEntityHandler>> = {
                 { col: 'fund_kind', value: v.fundKind },
               ]
             : []),
+        ],
+      };
+    },
+  },
+
+  memo: {
+    mapRow: mapMemoRow,
+    async prepareUpsert({ db, uid, mutation, existing }) {
+      const v = runValidation(() => validateMemoInput(mutation.payload || {}));
+      if (!existing) {
+        const row = await db
+          .prepare('SELECT COUNT(*) AS cnt FROM memos WHERE user_id = ? AND deleted_at IS NULL')
+          .bind(uid)
+          .first<{ cnt?: number }>();
+        if (Number(row?.cnt || 0) >= MEMO_MAX_PER_USER) {
+          throw new RejectError(`Memo 最多 ${MEMO_MAX_PER_USER} 篇，請先刪除不需要的 Memo。`);
+        }
+      }
+      const refs: RefCheck[] = [];
+      if (v.ledgerId !== DEFAULT_LEDGER_ID) {
+        const prevLid = existing ? normalizeLedgerId(existing.ledger_id) : '';
+        if (!existing || prevLid !== v.ledgerId) refs.push({ kind: 'ledger', id: v.ledgerId, label: 'Memo 所屬帳本' });
+        // v2.9.0: a memo outside the main ledger (a personal side ledger or a shared ledger) may only link entries of
+        // its own ledger, so a shared memo can never point at (or probe) the owner's private entries.
+        const prevLinks = new Set(existing ? normalizeMemoLinks(existing.linked_cashflow_ids_json) : []);
+        const newLinks = prevLid === v.ledgerId ? v.linkedCashflowIds.filter((id) => !prevLinks.has(id)) : v.linkedCashflowIds;
+        if (newLinks.length > 0) {
+          const row = await db
+            .prepare(
+              `SELECT COUNT(*) AS cnt FROM cashflow_logs
+               WHERE user_id = ? AND ledger_id = ? AND deleted_at IS NULL AND id IN (${newLinks.map(() => '?').join(', ')})`
+            )
+            .bind(uid, v.ledgerId, ...newLinks)
+            .first<{ cnt?: number }>();
+          if (Number(row?.cnt || 0) !== newLinks.length) {
+            throw new RejectError('此帳本的 Memo 只能連結同一個帳本裡的帳。');
+          }
+        }
+      }
+      return {
+        refs,
+        columns: [
+          { col: 'ledger_id', value: v.ledgerId },
+          { col: 'title', value: v.title },
+          { col: 'body', value: v.body },
+          { col: 'pinned', value: v.pinned ? 1 : 0 },
+          { col: 'color', value: v.color },
+          { col: 'tags_json', value: JSON.stringify(v.tags) },
+          { col: 'linked_cashflow_ids_json', value: JSON.stringify(v.linkedCashflowIds) },
+          { col: 'sort_order', value: v.sortOrder },
         ],
       };
     },
@@ -2879,6 +2964,7 @@ async function readDeltaWithState(
     financialGoals: (optionalRowsByTable.get('financial_goals') || []).map(mapFinancialGoalRow),
     splitReceivables: (optionalRowsByTable.get('split_receivables') || []).map(mapSplitReceivableRow),
     installmentPlans: (optionalRowsByTable.get('installment_plans') || []).map(mapInstallmentPlanRow),
+    memos: (optionalRowsByTable.get('memos') || []).map(mapMemoRow),
   };
   return { delta, changeSeq, dataEpoch };
 }
@@ -2918,6 +3004,7 @@ interface SharedLedgerReadResult {
   joinedAdjustments: SavingsAdjustment[];
   joinedSplits: SplitReceivable[];
   joinedInstallments: InstallmentPlan[];
+  joinedMemos: Memo[];
 }
 
 function enrichUpdatedByName<T extends { updatedByUserId?: string | null; updatedByName?: string | null }>(
@@ -2956,6 +3043,7 @@ async function readSharedLedgersDelta(
     joinedAdjustments: [],
     joinedSplits: [],
     joinedInstallments: [],
+    joinedMemos: [],
   };
   if (activeMemberships.length === 0) return empty;
 
@@ -3100,7 +3188,31 @@ async function readSharedLedgersDelta(
     );
   }
 
-  const dataResults = dataStmts.length > 0 ? await db.batch(dataStmts) : [];
+  // v2.9.0: memos are appended after every ledger's slices, so a database without migration 0030 can drop them
+  // and retry the same batch (the memos table is optional).
+  const memoIdxByLedger = new Map<string, number>();
+  const memoStmts: D1PreparedStatement[] = [];
+  for (const plan of joinedPlans) {
+    const clientCur = sharedCursors?.[plan.m.ledger_id];
+    const seqClause = plan.full ? ' AND deleted_at IS NULL' : ' AND change_seq > ? AND change_seq <= ?';
+    const seqBinds = plan.full ? [] : [Number(clientCur!.sinceSeq), plan.ownerState.changeSeq];
+    memoIdxByLedger.set(plan.m.ledger_id, dataStmts.length + memoStmts.length);
+    memoStmts.push(
+      db
+        .prepare(`SELECT * FROM memos WHERE user_id = ? AND ledger_id = ?${seqClause} ORDER BY pinned DESC, updated_at DESC`)
+        .bind(plan.m.owner_user_id, plan.m.ledger_id, ...seqBinds)
+    );
+  }
+  let dataResults: D1Result[] = [];
+  if (dataStmts.length > 0) {
+    try {
+      dataResults = await db.batch([...dataStmts, ...memoStmts]);
+    } catch (err) {
+      if (!isMissingOptionalTableError(err, 'memos')) throw err;
+      memoIdxByLedger.clear();
+      dataResults = await db.batch(dataStmts);
+    }
+  }
   const rowsAt = (idx: number) => (dataResults[idx]?.results || []) as Record<string, unknown>[];
 
   const joinedLedgers: Ledger[] = [];
@@ -3110,6 +3222,7 @@ async function readSharedLedgersDelta(
   const joinedAdjustments: SavingsAdjustment[] = [];
   const joinedSplits: SplitReceivable[] = [];
   const joinedInstallments: InstallmentPlan[] = [];
+  const joinedMemos: Memo[] = [];
   const joinedStateByLedger = new Map<string, SharedLedgerSyncState>();
 
   for (const plan of joinedPlans) {
@@ -3135,6 +3248,8 @@ async function readSharedLedgersDelta(
     joinedAdjustments.push(...rowsAt(startIdx + 4).map(mapSavingsAdjustmentRow));
     joinedSplits.push(...rowsAt(startIdx + 5).map(mapSplitReceivableRow));
     joinedInstallments.push(...rowsAt(startIdx + 6).map(mapInstallmentPlanRow));
+    const memoIdx = memoIdxByLedger.get(m.ledger_id);
+    if (memoIdx !== undefined) joinedMemos.push(...rowsAt(memoIdx).map(mapMemoRow));
 
     joinedStateByLedger.set(m.ledger_id, {
       ledgerId: m.ledger_id,
@@ -3184,6 +3299,7 @@ async function readSharedLedgersDelta(
     joinedAdjustments,
     joinedSplits,
     joinedInstallments,
+    joinedMemos,
   };
 }
 
@@ -3281,6 +3397,7 @@ export async function processSyncRequest(
       delta.savingsAdjustments = [...(delta.savingsAdjustments || []), ...shared.joinedAdjustments];
       delta.splitReceivables = [...(delta.splitReceivables || []), ...shared.joinedSplits];
       delta.installmentPlans = [...(delta.installmentPlans || []), ...shared.joinedInstallments];
+      if (shared.joinedMemos.length > 0) delta.memos = [...(delta.memos || []), ...shared.joinedMemos];
     }
     // Enrich updatedByName for all shareable entities
     enrichUpdatedByName(delta.cashflowLogs, shared.userDisplayNames);
@@ -3289,6 +3406,7 @@ export async function processSyncRequest(
     enrichUpdatedByName(delta.savingsAdjustments, shared.userDisplayNames);
     enrichUpdatedByName(delta.splitReceivables, shared.userDisplayNames);
     enrichUpdatedByName(delta.installmentPlans, shared.userDisplayNames);
+    enrichUpdatedByName(delta.memos, shared.userDisplayNames);
 
     const missingJoinedIds = joinedMemberships
       .filter((membership) => !stateByLedger.has(membership.ledger_id))
@@ -3898,6 +4016,7 @@ export async function exportFullSnapshot(
     financialGoals: delta.financialGoals || [],
     splitReceivables: delta.splitReceivables || [],
     installmentPlans: delta.installmentPlans || [],
+    memos: delta.memos || [],
   };
 }
 
@@ -3945,6 +4064,8 @@ export async function importFullSnapshot(
     'rentUtilityRecords',
     'financialGoals',
     'splitReceivables',
+    'installmentPlans',
+    'memos',
   ] as const) {
     const list = (data as Record<string, unknown>)[field];
     if (list === undefined || list === null) continue;
@@ -4199,15 +4320,32 @@ export async function importFullSnapshot(
     });
   }
 
+  const validatedMemos: Array<{ id: string; v: ReturnType<typeof validateMemoInput>; createdAt: string }> = [];
+  for (const m of data.memos || []) {
+    if (!m || m.deletedAt) continue;
+    validatedMemos.push({
+      id: importText(m.id, 'id') || crypto.randomUUID(),
+      v: validateMemoInput({ ...(m as unknown as Record<string, unknown>), ledgerId: DEFAULT_LEDGER_ID }),
+      createdAt: importText(m.createdAt, 'createdAt') || nowIso,
+    });
+  }
+  if (validatedMemos.length > MEMO_MAX_PER_USER) {
+    throw new Error(`匯入資料的 Memo 超過 ${MEMO_MAX_PER_USER} 篇上限。`);
+  }
+
   const optTablesRes = await db
     .prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('financial_goals', 'split_receivables', 'installment_plans', 'ledger_members', 'ledger_invites')"
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('financial_goals', 'split_receivables', 'installment_plans', 'memos', 'ledger_members', 'ledger_invites')"
     )
     .all<{ name: string }>();
   const optTables = new Set((optTablesRes.results || []).map((r) => r.name));
   const hasGoalsTable = optTables.has('financial_goals');
   const hasSplitsTable = optTables.has('split_receivables');
   const hasInstallmentsTable = optTables.has('installment_plans');
+  const hasMemosTable = optTables.has('memos');
+  if (!hasMemosTable && validatedMemos.length > 0) {
+    throw new Error('伺服器資料庫尚未完成升級（缺少 Memo 資料表），請先執行 0030 資料庫遷移後再匯入備份。');
+  }
   if (!hasGoalsTable && validatedGoals.length > 0) {
     throw new Error(
       '伺服器資料庫尚未完成升級（缺少財務目標資料表），請先執行資料庫遷移後再匯入備份。'
@@ -4254,6 +4392,9 @@ export async function importFullSnapshot(
     }
     if (hasInstallmentsTable) {
       stmts.push(db.prepare('DELETE FROM installment_plans WHERE user_id = ?').bind(uid));
+    }
+    if (hasMemosTable) {
+      stmts.push(db.prepare('DELETE FROM memos WHERE user_id = ?').bind(uid));
     }
     if (validatedUtilityRecords.length > 0) {
       stmts.push(db.prepare('DELETE FROM rent_utility_records WHERE user_id = ?').bind(uid));
@@ -4340,6 +4481,9 @@ export async function importFullSnapshot(
     const budgetScope = normalizeBudgetScope(
       data.settings.budgetScope ?? (mode === 'replace' ? DEFAULT_BUDGET_SCOPE : currentSettings.budgetScope)
     );
+    const cashSplit = normalizeCashSplitState(
+      data.settings.cashSplit ?? (mode === 'replace' ? null : currentSettings.cashSplit)
+    );
     const enabledCurrencies = normalizeEnabledCurrencies(
       data.settings.enabledCurrencies ?? (mode === 'replace' ? ['TWD', 'USD'] : currentSettings.enabledCurrencies)
     );
@@ -4399,6 +4543,12 @@ export async function importFullSnapshot(
         hasNonDefaultPayload: data.settings.budgetScope !== undefined && !isDefaultBudgetScope(budgetScope),
         value: JSON.stringify(budgetScope),
         label: '預算計入範圍',
+      },
+      {
+        col: 'cash_split_json',
+        hasNonDefaultPayload: data.settings.cashSplit !== undefined && !isEmptyCashSplitState(cashSplit),
+        value: JSON.stringify(cashSplit),
+        label: '現金分配計算機',
       },
     ];
     const importExtraCols: string[] = [];
@@ -4662,6 +4812,21 @@ export async function importFullSnapshot(
       validatedInstallments.map(({ id, v, createdAt }) => [
         id, v.ledgerId, v.cardAccountId, v.itemName, v.category, v.totalAmount, v.totalInstallments,
         v.postedInstallments, v.startYm, v.postDay, v.currency, v.status, v.note, createdAt, nowIso,
+      ])
+    );
+  }
+
+  if (hasMemosTable && validatedMemos.length > 0) {
+    chunkedEntity(
+      'memos',
+      'id',
+      [
+        'id', 'ledger_id', 'title', 'body', 'pinned', 'color', 'tags_json', 'linked_cashflow_ids_json', 'sort_order',
+        'created_at', 'updated_at',
+      ],
+      validatedMemos.map(({ id, v, createdAt }) => [
+        id, v.ledgerId, v.title, v.body, v.pinned ? 1 : 0, v.color, JSON.stringify(v.tags),
+        JSON.stringify(v.linkedCashflowIds), v.sortOrder, createdAt, nowIso,
       ])
     );
   }

@@ -135,4 +135,5 @@ export const SHARED_LEDGER_ENTITY_SET: ReadonlySet<string> = new Set([
   'recurring',
   'split_receivable',
   'installment_plan',
+  'memo',
 ]);

@@ -2,6 +2,7 @@
  * v2.2.0 簡潔版「首頁」：本月還可以花（或非預算帳本的本月淨結餘）、收入／總支出／儲蓄率三個數字、最近 5 筆交易。
  * 數字的算法與記帳分頁的預算卡相同（aggregatePeriodMetrics + 當月在期間內的攤提）。
  */
+import { renderHomeMemos } from './memoUi';
 import { computeBudgetUsage, describeBudgetUsage } from '../../../shared/budget';
 import { DEFAULT_LEDGER_ID } from '../../../shared/constants';
 import { remainingDaysInMonth, todayInTimeZone } from '../../../shared/dates';
@@ -108,6 +109,8 @@ export function renderHomeTab(ctx: UiContext): void {
     box.appendChild(val);
     stats.appendChild(box);
   }
+
+  renderHomeMemos(ctx);
 
   const recent = ledgerLogs
     .slice()

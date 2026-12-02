@@ -66,6 +66,7 @@ export function createEmptySnapshot(): FinanceSnapshot {
     rentUtilityRecords: [],
     rentUtilityRents: { ...DEFAULT_UTILITY_RENTS },
     financialGoals: [],
+    memos: [],
     splitReceivables: [],
     installmentPlans: [],
   };
@@ -260,6 +261,7 @@ export class LocalFinanceDB {
           rentUtilityRecords: Array.isArray(raw.rentUtilityRecords) ? raw.rentUtilityRecords : [],
           rentUtilityRents: raw.rentUtilityRents || empty.rentUtilityRents,
           financialGoals: Array.isArray(raw.financialGoals) ? raw.financialGoals : [],
+          memos: Array.isArray(raw.memos) ? raw.memos : [],
           splitReceivables: Array.isArray(raw.splitReceivables) ? raw.splitReceivables : [],
           installmentPlans: Array.isArray(raw.installmentPlans) ? raw.installmentPlans : [],
         });

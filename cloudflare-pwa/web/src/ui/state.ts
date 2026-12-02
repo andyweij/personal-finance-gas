@@ -59,7 +59,7 @@ export interface AppUiState {
   overviewPeriod: 'monthly' | 'yearly';
   overviewExpandedGroups: string[];
   chartMetric: 'netCashFlow' | 'investment' | 'totalSavings' | 'daily' | 'income';
-  toolsSubtab: 'recurring' | 'sinking' | 'utility';
+  toolsSubtab: 'recurring' | 'sinking' | 'utility' | 'cashsplit' | 'memo';
   recurringFilter: 'all' | 'income' | 'invest' | 'fixed' | 'sub';
   allocMode: 'both' | 'pct' | 'amt';
   allocHighlight: string | null;

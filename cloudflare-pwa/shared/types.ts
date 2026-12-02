@@ -1,3 +1,4 @@
+import type { CashSplitState } from './cashSplit';
 export type PnlColorScheme = 'intl' | 'tw' | 'tw_stocks';
 
 export type RebalanceTargetKind = 'category' | 'ticker';
@@ -41,6 +42,8 @@ export interface AppSettings {
   quickTemplates?: QuickEntryTemplate[];
   /** v2.4.0 (0027): 預算池；未設定 = 只有日常花費 */
   budgetScope?: BudgetScope;
+  /** v2.7.0 (0029): 現金分配計算機；未設定 = 空白 */
+  cashSplit?: CashSplitState;
   updatedAt: string;
   version?: number;
 }
@@ -467,6 +470,30 @@ export interface RentUtilityRents {
 
 export type FinancialGoalType = 'net_worth' | 'fire' | 'ledger_bucket' | 'asset_bucket' | 'manual';
 
+/** v2.8.0 (0030): Memo 快速筆記（docs/SDD_memos.md） */
+export type MemoColor = '' | 'yellow' | 'green' | 'blue' | 'pink' | 'gray';
+
+export interface Memo {
+  id: string;
+  ledgerId: string;
+  title: string;
+  /** Markdown 原文 */
+  body: string;
+  pinned: boolean;
+  color: MemoColor;
+  tags: string[];
+  /** 連結的流水帳 id（一篇 memo 可連結多筆帳） */
+  linkedCashflowIds: string[];
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string | null;
+  version?: number;
+  updatedByUserId?: string;
+  /** 共同帳本內最後編輯者的顯示名稱（v2.9.0） */
+  updatedByName?: string | null;
+}
+
 export interface FinancialGoal {
   id: string;
   name: string;
@@ -592,6 +619,8 @@ export interface FinanceSnapshot {
   financialGoals?: FinancialGoal[];
   splitReceivables?: SplitReceivable[];
   installmentPlans?: InstallmentPlan[];
+  /** v2.8.0 (0030) */
+  memos?: Memo[];
 }
 
 export type SyncEntity =
@@ -607,7 +636,8 @@ export type SyncEntity =
   | 'utility_rents'
   | 'financial_goal'
   | 'split_receivable'
-  | 'installment_plan';
+  | 'installment_plan'
+  | 'memo';
 export type SyncOp = 'upsert' | 'delete';
 
 export interface SyncMutation {
@@ -695,6 +725,7 @@ export interface SyncDelta {
   financialGoals?: FinancialGoal[];
   splitReceivables?: SplitReceivable[];
   installmentPlans?: InstallmentPlan[];
+  memos?: Memo[];
 }
 
 export interface SyncResponse {
