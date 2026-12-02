@@ -1,8 +1,8 @@
 # SDD：Memo 快速筆記（私人＋共同帳本共用，支援簡易 Markdown 與折疊標題）
 
 > **適用範圍**：僅限 `cloudflare-pwa/`（不動根目錄 GAS 專案）
-> **前置條件**：`v2.6.0`（現行 `DB_SCHEMA_VERSION = '0028'`），已具備 `worker/entityRegistry.ts`、樂觀鎖（`version`）、多租戶隔離與選擇性共同帳本（`0025`）
-> **目標版本**：`v2.7.0`（MVP：私人 memo）→ `v2.8.0`（共同帳本共用 memo）；Migration `0029_memos.sql`
+> **前置條件**：`v2.7.0`（現行 `DB_SCHEMA_VERSION = '0029'`），已具備 `worker/entityRegistry.ts`、樂觀鎖（`version`）、多租戶隔離與選擇性共同帳本（`0025`）
+> **目標版本**：`v2.8.0`（MVP：私人 memo）→ `v2.9.0`（共同帳本共用 memo）；Migration `0030_memos.sql`
 > **硬性約束**：維持 Cloudflare Free Tier（每次請求 ≤ 50 次 D1 查詢）、新資料表不使用 `DEFAULT 'owner'`、未使用 memo 的使用者同步成本 +0 次 D1 查詢、100% 離線可用、經典版與簡潔版都有入口（`featureEntries.ts`）
 
 ---
@@ -64,10 +64,10 @@
 
 ---
 
-## 3. 資料模型（`migrations/0029_memos.sql`）
+## 3. 資料模型（`migrations/0030_memos.sql`）
 
 ```sql
--- v2.7.0: Memos (quick notes). Composite PK (user_id, id), NO DEFAULT 'owner'.
+-- v2.8.0: Memos (quick notes). Composite PK (user_id, id), NO DEFAULT 'owner'.
 CREATE TABLE IF NOT EXISTS memos (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   id TEXT NOT NULL,
@@ -137,7 +137,7 @@ export type MemoColor = '' | 'yellow' | 'green' | 'blue' | 'pink' | 'gray';
   orderBy: 'pinned DESC, updated_at DESC',
   liveOnlyWhenFull: true,
   optionalTable: true,
-  missingTableError: '雲端資料庫尚未套用 0029_memos，請先執行資料庫遷移。',
+  missingTableError: '雲端資料庫尚未套用 0030_memos，請先執行資料庫遷移。',
   prefetchable: true,
 }
 ```
@@ -146,7 +146,7 @@ export type MemoColor = '' | 'yellow' | 'green' | 'blue' | 'pink' | 'gray';
 
 ---
 
-## 4. 共用規則（`v2.8.0`）
+## 4. 共用規則（`v2.9.0`）
 
 在 `SDD_shared_ledgers.md` §4 的實體表加一列：
 
@@ -274,15 +274,15 @@ memo 內文很長，現有「逐欄差異」視窗不好用，memo 衝突時改�
 
 ## 8. 分步實作計畫與測試
 
-### `v2.7.0` — 私人 memo MVP
-1. `migrations/0029_memos.sql`、`DB_SCHEMA_VERSION = '0029'`
+### `v2.8.0` — 私人 memo MVP
+1. `migrations/0030_memos.sql`、`DB_SCHEMA_VERSION = '0030'`
 2. `shared/types.ts`、`shared/validation.ts`（`normalizeMemo`）
 3. `worker/entityRegistry.ts` 登錄、`worker/sync.ts` 的列轉換與匯出入
 4. `web/src/db/localDb.ts` 新 object store、`syncEngine` 套用 delta
 5. `shared/memoMarkdown.ts`（渲染、`toggleTaskAt`、清單延續的 `continueListOnEnter`）
 6. `web/src/ui/memoUi.ts`（列表、編輯、快捷列、折疊狀態）與兩個版本入口
 
-### `v2.8.0` — 共同帳本共用
+### `v2.9.0` — 共同帳本共用
 1. `worker/sharedLedgers.ts` 實體白名單加入 `memo`、角色守衛
 2. `updated_by` 顯示、帳本篩選、「複製到…」
 3. memo 專屬衝突視窗（保留兩份、待辦自動合併）
@@ -302,5 +302,5 @@ memo 內文很長，現有「逐欄差異」視窗不好用，memo 衝突時改�
 ## 9. 待確認事項
 
 1. 簡潔版首頁要不要顯示置頂 memo 卡片？（目前規劃：顯示最多 2 則，可在設定關閉）
-2. memo 上限 500 篇、每篇 20,000 字元是否足夠？
-3. 是否需要「memo 連結到某筆流水帳或攤提項目」？（目前列為 `v2.8.0` 之後）
+2. ~~memo 上限 500 篇、每篇 20,000 字元是否足夠？~~ 已確認足夠。
+3. 是否需要「memo 連結到某筆流水帳或攤提項目」？（目前列為 `v2.9.0` 之後）

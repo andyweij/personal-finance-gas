@@ -134,3 +134,110 @@ describe('現金分配計算機', () => {
     expect(txt).toContain('合計發出：9,600 元');
   });
 });
+
+// ---------- v2.7.0：同步到雲端（migration 0029 app_settings.cash_split_json） ----------
+import 'fake-indexeddb/auto';
+import { exportFullSnapshot, importFullSnapshot, processSyncRequest } from '../worker/sync';
+import { LocalFinanceDB } from '../web/src/db/localDb';
+import { SyncEngine } from '../web/src/sync/syncEngine';
+import { createTestD1 } from './helpers/mockD1';
+
+const UID = 'u-cash-split';
+const SAMPLE: CashSplitState = {
+  version: 1,
+  total: 20000,
+  persons: [
+    { id: 'a', name: '小明', included: true },
+    { id: 'b', name: '小華', included: false },
+  ],
+  items: [{ id: 'i1', name: '清潔費', amount: 400, bearerIds: ['a', 'b'], enabled: true }],
+};
+
+async function seedUser(db: D1Database, userId: string) {
+  const now = '2026-01-01T00:00:00.000Z';
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO users (id, username, display_name, role, password_hash, password_salt, created_at, updated_at)
+       VALUES (?, ?, ?, 'member', 'hash', 'salt', ?, ?)`
+    )
+    .bind(userId, userId, userId, now, now)
+    .run();
+}
+
+async function settingsRow(db: D1Database) {
+  return db.prepare('SELECT * FROM app_settings WHERE user_id = ?').bind(UID).first<Record<string, unknown>>();
+}
+
+async function saveSettings(db: D1Database, payload: Record<string, unknown>) {
+  const pull = await processSyncRequest(db, UID, { sinceSeq: 0, clientEpoch: 1, mutations: [] });
+  const version = Number(pull.delta.settings?.version ?? 1);
+  return processSyncRequest(db, UID, {
+    sinceSeq: 0,
+    clientEpoch: 1,
+    mutations: [
+      { mutationId: crypto.randomUUID(), entity: 'settings', op: 'upsert', recordId: '1', clientTimestamp: new Date().toISOString(), baseVersion: version, payload },
+    ] as never,
+  });
+}
+
+function makeEngine(db: D1Database) {
+  return new SyncEngine(new LocalFinanceDB(`cash-split-${crypto.randomUUID()}`), {
+    isOnline: () => true,
+    fetchImpl: (async (_i: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      return new Response(JSON.stringify(await processSyncRequest(db, UID, body)), { status: 200 });
+    }) as typeof fetch,
+  });
+}
+
+describe('現金分配：同步與備份', () => {
+  it('一台裝置儲存後，另一台裝置同步取得；刪除全部資料也會同步', async () => {
+    const db = createTestD1();
+    await seedUser(db, UID);
+    const phone = makeEngine(db);
+    await phone.init();
+    expect((await phone.syncNow(true)).ok).toBe(true);
+    await phone.saveCashSplit(SAMPLE);
+    expect((await phone.syncNow(true)).ok).toBe(true);
+    expect(normalizeCashSplitState(String((await settingsRow(db))?.cash_split_json))).toEqual(SAMPLE);
+
+    const laptop = makeEngine(db);
+    await laptop.init();
+    expect((await laptop.syncNow(true)).ok).toBe(true);
+    expect(laptop.getSnapshot().settings.cashSplit).toEqual(SAMPLE);
+
+    await laptop.saveCashSplit({ version: 1, total: 0, persons: [], items: [] });
+    expect((await laptop.syncNow(true)).ok).toBe(true);
+    expect((await phone.syncNow(true)).ok).toBe(true);
+    expect(phone.getSnapshot().settings.cashSplit).toEqual({ version: 1, total: 0, persons: [], items: [] });
+  });
+
+  it('舊版用戶端（沒送 cashSplit）改其他設定時保留現金分配', async () => {
+    const db = createTestD1();
+    await seedUser(db, UID);
+    expect((await saveSettings(db, { monthlyDailyBudget: 60000, cashSplit: SAMPLE })).rejected).toEqual([]);
+    expect((await saveSettings(db, { monthlyDailyBudget: 70000 })).rejected).toEqual([]);
+    expect(normalizeCashSplitState(String((await settingsRow(db))?.cash_split_json))).toEqual(SAMPLE);
+  });
+
+  it('備份匯出再匯入保留現金分配', async () => {
+    const db = createTestD1();
+    await seedUser(db, UID);
+    await saveSettings(db, { monthlyDailyBudget: 60000, cashSplit: SAMPLE });
+    const snap = await exportFullSnapshot(db, UID);
+    const db2 = createTestD1();
+    await seedUser(db2, UID);
+    await importFullSnapshot(db2, UID, snap, 'replace');
+    expect((await exportFullSnapshot(db2, UID)).settings.cashSplit).toEqual(SAMPLE);
+  });
+
+  it('尚未套用 0029：有資料時明確拒絕，空白照常寫入', async () => {
+    const db = createTestD1({ stopBefore: '0029' });
+    await seedUser(db, UID);
+    expect((await saveSettings(db, { monthlyDailyBudget: 50000 })).rejected).toEqual([]);
+    expect((await saveSettings(db, { monthlyDailyBudget: 50000, cashSplit: { version: 1, total: 0, persons: [], items: [] } })).rejected).toEqual([]);
+    const res = await saveSettings(db, { monthlyDailyBudget: 50000, cashSplit: SAMPLE });
+    expect(res.rejected).toHaveLength(1);
+    expect(res.rejected?.[0]?.reason).toMatch(/現金分配/);
+  });
+});

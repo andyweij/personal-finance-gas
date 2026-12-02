@@ -86,6 +86,13 @@ export const CASH_SPLIT_MAX_ITEMS = 50;
 /** 把 localStorage 讀到的任意值整理成合法狀態（壞掉的資料不會讓畫面出錯） */
 export function normalizeCashSplitState(raw: unknown): CashSplitState {
   const state = createEmptyCashSplitState();
+  if (typeof raw === 'string') {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      return state;
+    }
+  }
   if (!raw || typeof raw !== 'object') return state;
   const r = raw as Record<string, unknown>;
   state.total = toAmount(r.total);
@@ -125,6 +132,10 @@ export function normalizeCashSplitState(raw: unknown): CashSplitState {
     }
   }
   return state;
+}
+
+export function isEmptyCashSplitState(state: CashSplitState | null | undefined): boolean {
+  return !state || (!state.total && state.persons.length === 0 && state.items.length === 0);
 }
 
 /** 刪除人員時一併從所有項目的分擔名單移除 */

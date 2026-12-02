@@ -1,7 +1,8 @@
 /**
  * v2.6.0: 現金分配計算機（工具 → 現金分配）
+ * v2.7.0: 人員、分擔項目與金額存在 settings.cashSplit，隨設定同步到雲端（migration 0029）。
+ *         v2.6.0 存在這台裝置 localStorage 的資料，第一次打開時若雲端是空的會自動搬上去。
  *
- * 人員、費用項目與上次的金額存在這台裝置的 localStorage（依登入帳號分開），不會同步到雲端。
  * 計算邏輯在 shared/cashSplit.ts。
  */
 import {
@@ -10,6 +11,7 @@ import {
   computeCashSplit,
   createEmptyCashSplitState,
   formatCashSplitText,
+  isEmptyCashSplitState,
   normalizeCashSplitState,
   removeCashSplitPerson,
   type CashSplitState,
@@ -17,34 +19,95 @@ import {
 import { el, escapeHtml, showToast } from './helpers';
 import type { UiContext } from './state';
 
-const STORAGE_PREFIX = 'finance_cash_split_v1';
+/** v2.6.0 的本機儲存位置（只用來搬到雲端） */
+const LEGACY_STORAGE_PREFIX = 'finance_cash_split_v1';
+/** 停止輸入多久後寫入（避免每打一個字就產生一次同步） */
+const SAVE_DELAY_MS = 800;
 
 let state: CashSplitState = createEmptyCashSplitState();
-let loadedForKey: string | null = null;
 let bound = false;
+let rendered = false;
+let loadedUserKey: string | null = null;
+/** 上次看到（或自己寫入）的雲端內容；不同才代表別的裝置改過 */
+let lastSeenRemoteJson = '';
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let currentCtx: UiContext | null = null;
 
-function storageKey(ctx: UiContext): string {
-  return `${STORAGE_PREFIX}:${ctx.state.currentUser?.id || 'local'}`;
+function userKey(ctx: UiContext): string {
+  return ctx.state.currentUser?.id || 'local';
 }
 
-function load(ctx: UiContext): void {
-  const key = storageKey(ctx);
-  if (loadedForKey === key) return;
-  loadedForKey = key;
+function readLegacy(key: string): CashSplitState | null {
   try {
-    const raw = localStorage.getItem(key);
-    state = normalizeCashSplitState(raw ? JSON.parse(raw) : null);
+    const raw = localStorage.getItem(`${LEGACY_STORAGE_PREFIX}:${key}`);
+    if (!raw) return null;
+    const parsed = normalizeCashSplitState(JSON.parse(raw));
+    return isEmptyCashSplitState(parsed) ? null : parsed;
   } catch {
-    state = createEmptyCashSplitState();
+    return null;
+  }
+}
+
+function removeLegacy(key: string): void {
+  try {
+    localStorage.removeItem(`${LEGACY_STORAGE_PREFIX}:${key}`);
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 從同步資料讀入；回傳畫面是否需要重畫 */
+function load(ctx: UiContext): boolean {
+  const key = userKey(ctx);
+  const remote = normalizeCashSplitState(ctx.engine.getSnapshot().settings.cashSplit ?? null);
+  const remoteJson = JSON.stringify(remote);
+  if (loadedUserKey !== key) {
+    if (saveTimer !== null) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    loadedUserKey = key;
+    lastSeenRemoteJson = remoteJson;
+    state = remote;
+    const legacy = isEmptyCashSplitState(remote) ? readLegacy(key) : null;
+    if (legacy) {
+      state = legacy;
+      void flush(ctx).then((ok) => ok && removeLegacy(key));
+    } else if (!isEmptyCashSplitState(remote)) {
+      removeLegacy(key);
+    }
+    return true;
+  }
+  // 自己還有沒寫出去的修改，或雲端沒有變化：保留畫面（也避免打字時輸入框被重畫）
+  if (saveTimer !== null || remoteJson === lastSeenRemoteJson) return false;
+  lastSeenRemoteJson = remoteJson;
+  if (remoteJson === JSON.stringify(normalizeCashSplitState(state))) return false;
+  state = remote;
+  return true;
+}
+
+async function flush(ctx: UiContext): Promise<boolean> {
+  if (saveTimer !== null) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  const next = normalizeCashSplitState(state);
+  lastSeenRemoteJson = JSON.stringify(next);
+  try {
+    await ctx.engine.saveCashSplit(next);
+    return true;
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : '現金分配儲存失敗', 'error');
+    return false;
   }
 }
 
 function save(ctx: UiContext): void {
-  try {
-    localStorage.setItem(storageKey(ctx), JSON.stringify(state));
-  } catch {
-    /* storage full or blocked: the calculator still works for this session */
-  }
+  if (saveTimer !== null) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    void flush(ctx);
+  }, SAVE_DELAY_MS);
 }
 
 function newId(): string {
@@ -169,9 +232,13 @@ function renderAll(): void {
 
 export function renderCashSplitTab(ctx: UiContext): void {
   if (!document.getElementById('subtab-cashsplit')) return;
-  load(ctx);
+  currentCtx = ctx;
+  const changed = load(ctx);
   bindOnce(ctx);
-  renderAll();
+  if (changed || !rendered) {
+    rendered = true;
+    renderAll();
+  }
 }
 
 function addPerson(ctx: UiContext): void {
@@ -199,6 +266,15 @@ function addPerson(ctx: UiContext): void {
 function bindOnce(ctx: UiContext): void {
   if (bound) return;
   bound = true;
+
+  // 離開 App 前把還沒寫出去的修改存起來
+  const flushPending = () => {
+    if (saveTimer !== null && currentCtx) void flush(currentCtx);
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushPending();
+  });
+  window.addEventListener('pagehide', flushPending);
 
   el<HTMLInputElement>('csTotalInput').addEventListener('input', (e) => {
     state.total = parseAmount((e.target as HTMLInputElement).value);
@@ -344,6 +420,18 @@ function bindOnce(ctx: UiContext): void {
     state.total = 0;
     state.items = state.items.map((it) => ({ ...it, amount: 0 }));
     save(ctx);
+    el<HTMLInputElement>('csTotalInput').value = '';
+    renderAll();
+  });
+
+  el('csClearAllBtn').addEventListener('click', () => {
+    if (isEmptyCashSplitState(state)) {
+      showToast('目前沒有資料');
+      return;
+    }
+    if (!window.confirm('刪除現金分配的全部資料？人員、項目與金額都會清除，所有裝置同步後也會清除，無法復原。')) return;
+    state = createEmptyCashSplitState();
+    void flush(ctx).then((ok) => ok && showToast('已刪除現金分配的全部資料', 'success'));
     el<HTMLInputElement>('csTotalInput').value = '';
     renderAll();
   });

@@ -1,3 +1,4 @@
+import type { CashSplitState } from './cashSplit';
 export type PnlColorScheme = 'intl' | 'tw' | 'tw_stocks';
 
 export type RebalanceTargetKind = 'category' | 'ticker';
@@ -41,6 +42,8 @@ export interface AppSettings {
   quickTemplates?: QuickEntryTemplate[];
   /** v2.4.0 (0027): 預算池；未設定 = 只有日常花費 */
   budgetScope?: BudgetScope;
+  /** v2.7.0 (0029): 現金分配計算機；未設定 = 空白 */
+  cashSplit?: CashSplitState;
   updatedAt: string;
   version?: number;
 }

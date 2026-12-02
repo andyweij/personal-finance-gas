@@ -1,6 +1,7 @@
 import { normalizeRecurringPostDay } from '../../../shared/recurring';
 import { getCashFlowEditPolicy, type CashFlowEditableField } from '../../../shared/cashflowEdit';
 import { normalizeBudgetScope } from '../../../shared/budget';
+import { normalizeCashSplitState, type CashSplitState } from '../../../shared/cashSplit';
 import { todayInTimeZone } from '../../../shared/dates';
 import { mutationReferenceKeys, orderMutationsByDependencies } from '../../../shared/syncOrder';
 import {
@@ -1530,6 +1531,26 @@ export class SyncEngine {
       settings: nextSettings,
     };
     await this.commitAndMaybeSync(nextSnapshot, [
+      {
+        mutationId: crypto.randomUUID(),
+        entity: 'settings',
+        op: 'upsert',
+        recordId: '1',
+        clientTimestamp: nowIso,
+        ...(baseVersion !== undefined ? { baseVersion } : {}),
+        payload: { ...nextSettings },
+      },
+    ]);
+    return normalized;
+  }
+
+  /** v2.7.0: 現金分配計算機的人員、項目與金額（存在 settings，隨設定同步） */
+  async saveCashSplit(state: CashSplitState): Promise<CashSplitState> {
+    const normalized = normalizeCashSplitState(state);
+    const nowIso = new Date().toISOString();
+    const baseVersion = this.snapshot.settings.version;
+    const nextSettings: AppSettings = { ...this.snapshot.settings, cashSplit: normalized, updatedAt: nowIso };
+    await this.commitAndMaybeSync({ ...this.snapshot, settings: nextSettings }, [
       {
         mutationId: crypto.randomUUID(),
         entity: 'settings',
@@ -4623,6 +4644,7 @@ export class SyncEngine {
             ...(p.monthlyDailyBudget !== undefined ? { monthlyDailyBudget: p.monthlyDailyBudget } : {}),
             ...(p.emergencyTargetMonths !== undefined ? { emergencyTargetMonths: p.emergencyTargetMonths } : {}),
             ...(p.budgetScope !== undefined ? { budgetScope: normalizeBudgetScope(p.budgetScope) } : {}),
+            ...(p.cashSplit !== undefined ? { cashSplit: normalizeCashSplitState(p.cashSplit) } : {}),
             ...(p.usdTwdRate !== undefined ? { usdTwdRate: p.usdTwdRate } : {}),
             ...(p.enabledCurrencies !== undefined ? { enabledCurrencies: normalizeEnabledCurrencies(p.enabledCurrencies) } : {}),
             ...(p.fxRates !== undefined ? { fxRates: normalizeFxRates(p.fxRates, p.usdTwdRate ?? merged.settings.usdTwdRate) } : {}),
@@ -5368,6 +5390,7 @@ export class SyncEngine {
                 ...(p.monthlyDailyBudget !== undefined ? { monthlyDailyBudget: p.monthlyDailyBudget } : {}),
                 ...(p.emergencyTargetMonths !== undefined ? { emergencyTargetMonths: p.emergencyTargetMonths } : {}),
                 ...(p.budgetScope !== undefined ? { budgetScope: normalizeBudgetScope(p.budgetScope) } : {}),
+            ...(p.cashSplit !== undefined ? { cashSplit: normalizeCashSplitState(p.cashSplit) } : {}),
                 ...(p.usdTwdRate !== undefined ? { usdTwdRate: p.usdTwdRate } : {}),
                 ...(p.enabledCurrencies !== undefined ? { enabledCurrencies: normalizeEnabledCurrencies(p.enabledCurrencies) } : {}),
                 ...(p.fxRates !== undefined ? { fxRates: normalizeFxRates(p.fxRates, p.usdTwdRate ?? merged.settings.usdTwdRate) } : {}),

@@ -1,5 +1,6 @@
 import { normalizeRecurringPostDay } from '../shared/recurring';
 import { DEFAULT_BUDGET_SCOPE, isDefaultBudgetScope, normalizeBudgetScope } from '../shared/budget';
+import { createEmptyCashSplitState, isEmptyCashSplitState, normalizeCashSplitState } from '../shared/cashSplit';
 import { atomicGroupKeyOf, orderMutationsByDependencies } from '../shared/syncOrder';
 import type { FxRateSource } from '../shared/currency';
 import { countD1Queries } from './d1Budget';
@@ -137,6 +138,7 @@ function mapAppSettingsRow(row: Record<string, unknown>): AppSettings {
     customCategories: normalizeCustomCategories(row.custom_categories_json),
     quickTemplates: normalizeQuickTemplates(row.quick_templates_json),
     budgetScope: normalizeBudgetScope(row.budget_scope_json),
+    cashSplit: normalizeCashSplitState(row.cash_split_json),
     updatedAt: String(row.updated_at),
     version: Number(row.version ?? 1),
   };
@@ -305,6 +307,7 @@ async function ensureAppSettingsWithRow(
       customCategories: {},
       quickTemplates: [],
       budgetScope: { ...DEFAULT_BUDGET_SCOPE },
+      cashSplit: createEmptyCashSplitState(),
       updatedAt: nowIso,
       version: 1,
     },
@@ -1368,6 +1371,8 @@ async function applySingleMutation(
     // v2.4.0: a client older than v2.4.0 does not send budgetScope — keep the stored pool
     const budgetScope =
       p.budgetScope !== undefined ? normalizeBudgetScope(p.budgetScope) : normalizeBudgetScope(existing.budgetScope);
+    // v2.7.0: a client older than v2.7.0 does not send cashSplit — keep the stored calculator
+    const cashSplit = normalizeCashSplitState(p.cashSplit !== undefined ? p.cashSplit : existing.cashSplit);
     const optionalSettingCols: Array<{
       col: string;
       hasNonDefaultPayload: boolean;
@@ -1412,6 +1417,12 @@ async function applySingleMutation(
         hasNonDefaultPayload: p.budgetScope !== undefined && !isDefaultBudgetScope(budgetScope),
         value: JSON.stringify(budgetScope),
         label: '預算計入範圍',
+      },
+      {
+        col: 'cash_split_json',
+        hasNonDefaultPayload: p.cashSplit !== undefined && !isEmptyCashSplitState(cashSplit),
+        value: JSON.stringify(cashSplit),
+        label: '現金分配計算機',
       },
     ];
     const extraCols: string[] = [];
@@ -4340,6 +4351,9 @@ export async function importFullSnapshot(
     const budgetScope = normalizeBudgetScope(
       data.settings.budgetScope ?? (mode === 'replace' ? DEFAULT_BUDGET_SCOPE : currentSettings.budgetScope)
     );
+    const cashSplit = normalizeCashSplitState(
+      data.settings.cashSplit ?? (mode === 'replace' ? null : currentSettings.cashSplit)
+    );
     const enabledCurrencies = normalizeEnabledCurrencies(
       data.settings.enabledCurrencies ?? (mode === 'replace' ? ['TWD', 'USD'] : currentSettings.enabledCurrencies)
     );
@@ -4399,6 +4413,12 @@ export async function importFullSnapshot(
         hasNonDefaultPayload: data.settings.budgetScope !== undefined && !isDefaultBudgetScope(budgetScope),
         value: JSON.stringify(budgetScope),
         label: '預算計入範圍',
+      },
+      {
+        col: 'cash_split_json',
+        hasNonDefaultPayload: data.settings.cashSplit !== undefined && !isEmptyCashSplitState(cashSplit),
+        value: JSON.stringify(cashSplit),
+        label: '現金分配計算機',
       },
     ];
     const importExtraCols: string[] = [];

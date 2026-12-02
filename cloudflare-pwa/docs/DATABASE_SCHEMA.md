@@ -91,6 +91,7 @@ erDiagram
 | `updated_at` | `TEXT` | `NOT NULL` | 最後更新時間 |
 | `version` | `INTEGER` | `NOT NULL DEFAULT 1` | 樂觀鎖版號 |
 | `budget_scope_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | JSON 物件，預算池：哪些支出類型要從每月預算扣，`{"subscription":bool,"fixedExpense":bool,"sinking":"off"\|"reserve"\|"actual"}`；空物件 = 只有日常花費（`0027`，v2.4.0） |
+| `cash_split_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | JSON 物件，現金分配計算機：`{"version":1,"total":number,"persons":[{id,name,included}],"items":[{id,name,amount,bearerIds,enabled}]}`；空物件 = 沒有資料（`0029`，v2.7.0） |
 
 ---
 
@@ -300,6 +301,7 @@ flowchart LR
 | `0026` | `0026_sinking_schedule.sql` | `sinking_fund_items` 新增 `start_ym`、`repeat_yearly`、`fund_kind`（攤提期間：期滿自動結束或每年重複；既有項目 `start_ym` 為 `NULL`，維持不限期間的原行為，v2.1.0） |
 | `0027` | `0027_budget_scope.sql` | `app_settings` 新增 `budget_scope_json TEXT NOT NULL DEFAULT '{}'`（預算池：訂閱、固定支出、大額攤提是否從每月預算扣；既有帳號只扣日常花費，與先前相同，v2.4.0） |
 | `0028` | `0028_cashflow_sinking_link.sql` | `cashflow_logs` 新增 `sinking_item_id TEXT`（「稅金與大額」對應的攤提；未對應攤提的大額支出改為當月計入月度總支出，v2.5.0） |
+| `0029` | `0029_cash_split.sql` | `app_settings` 新增 `cash_split_json TEXT NOT NULL DEFAULT '{}'`（現金分配計算機的人員、分擔項目與金額改為同步到雲端，v2.7.0） |
 
 ---
 
