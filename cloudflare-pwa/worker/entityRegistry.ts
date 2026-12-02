@@ -163,6 +163,18 @@ export const SYNC_ENTITY_METAS: readonly SyncEntityMeta[] = [
       '伺服器資料庫尚未完成升級（缺少分期付款資料表），請先執行 0024 資料庫遷移後再重試。',
     prefetchable: true,
   },
+  {
+    entity: 'memo',
+    table: 'memos',
+    kind: 'row',
+    keyColumn: 'id',
+    deltaField: 'memos',
+    orderBy: 'pinned DESC, updated_at DESC',
+    liveOnlyWhenFull: true,
+    optionalTable: true,
+    missingTableError: '伺服器資料庫尚未完成升級（缺少 Memo 資料表），請先執行資料庫遷移 0030 後再重試。',
+    prefetchable: true,
+  },
 ] as const;
 
 export const SYNC_ENTITY_BY_NAME: Readonly<Record<SyncEntity, SyncEntityMeta>> = Object.fromEntries(

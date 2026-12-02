@@ -2,6 +2,7 @@ import { normalizeRecurringPostDay } from '../../../shared/recurring';
 import { getCashFlowEditPolicy, type CashFlowEditableField } from '../../../shared/cashflowEdit';
 import { normalizeBudgetScope } from '../../../shared/budget';
 import { normalizeCashSplitState, type CashSplitState } from '../../../shared/cashSplit';
+import { compareMemos, validateMemoInput } from '../../../shared/memo';
 import { todayInTimeZone } from '../../../shared/dates';
 import { mutationReferenceKeys, orderMutationsByDependencies } from '../../../shared/syncOrder';
 import {
@@ -31,6 +32,7 @@ import type {
   AssetItem,
   CashFlowLog,
   FinancialGoal,
+  Memo,
   FinanceSnapshot,
   InstallmentPlan,
   Ledger,
@@ -451,6 +453,8 @@ export class SyncEngine {
       'saveFinancialGoal',
       'reorderFinancialGoals',
       'deleteFinancialGoal',
+      'saveMemo',
+      'deleteMemo',
       'createSplitExpense',
       'settleSplitReceivable',
       'writeOffSplitReceivable',
@@ -834,6 +838,8 @@ export class SyncEngine {
         return (snap.splitReceivables || []).find((s) => s.id === recordId) || null;
       case 'installment_plan':
         return (snap.installmentPlans || []).find((p) => p.id === recordId) || null;
+      case 'memo':
+        return (snap.memos || []).find((m) => m.id === recordId) || null;
       default:
         return null;
     }
@@ -1856,6 +1862,52 @@ export class SyncEngine {
       {
         mutationId: crypto.randomUUID(),
         entity: 'financial_goal',
+        op: 'delete',
+        recordId: id,
+        clientTimestamp: nowIso,
+        baseVersion: existing?.version ?? null,
+      },
+    ]);
+  }
+
+  /** v2.8.0: 新增或修改 memo（內文上限與正規化見 shared/memo.ts） */
+  async saveMemo(payload: Partial<Memo> & { id?: string }): Promise<Memo> {
+    const current = this.snapshot.memos || [];
+    const existing = payload.id ? current.find((m) => m.id === payload.id) : undefined;
+    const v = validateMemoInput({ ...(existing || {}), ...payload } as Record<string, unknown>);
+    const nowIso = new Date().toISOString();
+    const id = existing?.id || payload.id || crypto.randomUUID();
+    const memo: Memo = {
+      id,
+      ...v,
+      createdAt: existing?.createdAt || nowIso,
+      updatedAt: nowIso,
+      deletedAt: null,
+      ...(existing?.version !== undefined ? { version: existing.version } : {}),
+    };
+    await this.commitAndMaybeSync({ ...this.snapshot, memos: mergeById(current, [memo]).sort(compareMemos) }, [
+      {
+        mutationId: crypto.randomUUID(),
+        entity: 'memo',
+        op: 'upsert',
+        recordId: id,
+        clientTimestamp: nowIso,
+        baseVersion: existing?.version ?? null,
+        isNewRecord: !existing,
+        payload: { ...memo },
+      },
+    ]);
+    return memo;
+  }
+
+  async deleteMemo(id: string): Promise<void> {
+    const current = this.snapshot.memos || [];
+    const existing = current.find((m) => m.id === id);
+    const nowIso = new Date().toISOString();
+    await this.commitAndMaybeSync({ ...this.snapshot, memos: current.filter((m) => m.id !== id) }, [
+      {
+        mutationId: crypto.randomUUID(),
+        entity: 'memo',
         op: 'delete',
         recordId: id,
         clientTimestamp: nowIso,
@@ -4353,6 +4405,11 @@ export class SyncEngine {
         ),
       };
     }
+    if (entity === 'memo') {
+      const filtered = (baseSnapshot.memos || []).filter((m) => m.id !== recordId);
+      const next = !isDelete && record && !record.deletedAt ? [...filtered, record as unknown as Memo] : filtered;
+      return { ...baseSnapshot, memos: next.sort(compareMemos) };
+    }
     if (entity === 'installment_plan') {
       const filtered = (baseSnapshot.installmentPlans || []).filter((p) => p.id !== recordId);
       const next =
@@ -4428,6 +4485,10 @@ export class SyncEngine {
       }
       case 'installment_plan': {
         const found = (delta.installmentPlans || []).find((p) => p.id === recordId);
+        return found ? { record: found as unknown as Record<string, unknown>, version: found.version } : null;
+      }
+      case 'memo': {
+        const found = (delta.memos || []).find((m) => m.id === recordId);
         return found ? { record: found as unknown as Record<string, unknown>, version: found.version } : null;
       }
       default:
@@ -5836,6 +5897,8 @@ export class SyncEngine {
           ...snap,
           installmentPlans: (snap.installmentPlans || []).filter((p) => p.id !== recordId),
         };
+      case 'memo':
+        return { ...snap, memos: (snap.memos || []).filter((m) => m.id !== recordId) };
       default:
         return snap;
     }
@@ -5850,6 +5913,7 @@ export class SyncEngine {
     const incomingGoals = Array.isArray(delta.financialGoals) ? delta.financialGoals : [];
     const incomingSplits = Array.isArray(delta.splitReceivables) ? delta.splitReceivables : [];
     const incomingInstallments = Array.isArray(delta.installmentPlans) ? delta.installmentPlans : [];
+    const incomingMemos = Array.isArray(delta.memos) ? delta.memos : [];
     if (isFull) {
       const fullLedgers = ensureActiveLedgers(
         incomingLedgers.length > 0 ? incomingLedgers.filter((l) => !l.deletedAt) : [createDefaultLedger()]
@@ -5879,6 +5943,7 @@ export class SyncEngine {
         installmentPlans: incomingInstallments
           .filter((p) => !p.deletedAt)
           .sort((a, b) => b.startYm.localeCompare(a.startYm) || b.createdAt.localeCompare(a.createdAt)),
+        memos: incomingMemos.filter((m) => !m.deletedAt).sort(compareMemos),
       };
     }
 
@@ -5916,6 +5981,7 @@ export class SyncEngine {
       installmentPlans: mergeById(current.installmentPlans || [], incomingInstallments).sort(
         (a, b) => b.startYm.localeCompare(a.startYm) || b.createdAt.localeCompare(a.createdAt)
       ),
+      memos: mergeById(current.memos || [], incomingMemos).sort(compareMemos),
     };
   }
 }

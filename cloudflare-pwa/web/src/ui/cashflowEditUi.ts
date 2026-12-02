@@ -2,6 +2,7 @@
  * v2.3.0: 編輯流水帳紀錄（明細、首頁最近交易、日曆的每一筆點下去都會開這個視窗，兩個介面版本共用）。
  * 哪些欄位能改由 shared/cashflowEdit.ts 決定；引擎的 updateCashFlow 也會再套用一次同樣的規則。
  */
+import { createRelatedMemosSection } from './memoUi';
 import { getCashFlowEditPolicy, type CashFlowEditableField } from '../../../shared/cashflowEdit';
 import { getEffectiveLedgerId, resolveSinkingItemForLog, SINKING_LINK_NONE } from '../../../shared/calculations';
 import { ALL_CASHFLOW_TYPES, CASHFLOW_TYPES, DEFAULT_LEDGER_ID } from '../../../shared/constants';
@@ -74,6 +75,9 @@ export function openCashFlowEditModal(ctx: UiContext, item: CashFlowLog): void {
   form.appendChild(sinkField);
 
   form.appendChild(makeInputField('備註', 'cfeNote', 'text', item.note || ''));
+
+  // v2.8.0: 相關 Memo（不受欄位鎖定影響，memo 本身另外存）
+  form.appendChild(createRelatedMemosSection(ctx, item));
 
   const btns = document.createElement('div');
   btns.style.cssText = 'display:grid;grid-template-columns:1fr 2fr;gap:8px;margin-top:6px';

@@ -225,6 +225,14 @@ erDiagram
 
 ---
 
+#### 10. `memos`（Memo 快速筆記，`0030`，v2.8.0）
+- **主鍵**：`PRIMARY KEY (user_id, id)`
+- **索引**：`idx_memos_user_seq (user_id, change_seq)`、`idx_memos_user_ledger (user_id, ledger_id, deleted_at)`
+- **欄位**：`user_id`, `id`, `ledger_id`（v2.8.0 一律 `default`）, `title`（≤ 80 字）, `body`（Markdown 原文，≤ 20,000 字）, `pinned`, `color`（`''`／`yellow`／`green`／`blue`／`pink`／`gray`）, `tags_json`, `linked_cashflow_ids_json`（連結的流水帳 id，≤ 20 筆；不建外鍵，帳刪除後前端略過失效的 id）, `sort_order`, `created_at`, `updated_at`, `deleted_at`, `version`, `change_seq`, `updated_by`。
+- **上限**：每位使用者 500 篇未刪除的 memo。規格見 [`SDD_memos.md`](./SDD_memos.md)。
+
+---
+
 ### B. 認證、安全與家庭多租戶（7 張表）
 
 | 資料表 | 主鍵 | 核心欄位與索引 | 用途 |
@@ -302,6 +310,7 @@ flowchart LR
 | `0027` | `0027_budget_scope.sql` | `app_settings` 新增 `budget_scope_json TEXT NOT NULL DEFAULT '{}'`（預算池：訂閱、固定支出、大額攤提是否從每月預算扣；既有帳號只扣日常花費，與先前相同，v2.4.0） |
 | `0028` | `0028_cashflow_sinking_link.sql` | `cashflow_logs` 新增 `sinking_item_id TEXT`（「稅金與大額」對應的攤提；未對應攤提的大額支出改為當月計入月度總支出，v2.5.0） |
 | `0029` | `0029_cash_split.sql` | `app_settings` 新增 `cash_split_json TEXT NOT NULL DEFAULT '{}'`（現金分配計算機的人員、分擔項目與金額改為同步到雲端，v2.7.0） |
+| `0030` | `0030_memos.sql` | 新增 `memos` 資料表（Memo 快速筆記：Markdown 內文、置頂、顏色、標籤、`linked_cashflow_ids_json` 連結的流水帳 id；複合主鍵 `(user_id, id)`，v2.8.0） |
 
 ---
 

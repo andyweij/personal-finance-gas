@@ -50,6 +50,7 @@ describe('worker/entityRegistry contracts', () => {
     'financial_goal',
     'split_receivable',
     'installment_plan',
+    'memo',
   ];
 
   it('covers every SyncEntity with unique entity, table, and deltaField metadata', () => {
@@ -76,6 +77,7 @@ describe('worker/entityRegistry contracts', () => {
         'financial_goal',
         'installment_plan',
         'ledger',
+        'memo',
         'recurring',
         'savings_adjustment',
         'sinking',
@@ -89,7 +91,7 @@ describe('worker/entityRegistry contracts', () => {
   });
 
   it('tracks all optional post-0020 tables with user-facing migration errors', () => {
-    expect(OPTIONAL_SYNC_TABLES).toEqual(['financial_goals', 'split_receivables', 'installment_plans']);
+    expect(OPTIONAL_SYNC_TABLES).toEqual(['financial_goals', 'split_receivables', 'installment_plans', 'memos']);
     for (const meta of OPTIONAL_SYNC_METAS) {
       expect(meta.optionalTable).toBe(true);
       expect(meta.missingTableError && meta.missingTableError.length > 0).toBe(true);

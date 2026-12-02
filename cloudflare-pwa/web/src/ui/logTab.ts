@@ -1,3 +1,4 @@
+import { createCashflowMemoBadge } from './memoUi';
 import { todayInTimeZone } from '../../../shared/dates';
 import { computeBudgetUsage, describeBudgetUsage } from '../../../shared/budget';
 import { ALL_CASHFLOW_TYPES, CASHFLOW_TYPES, DEFAULT_LEDGER_ID } from '../../../shared/constants';
@@ -550,6 +551,8 @@ export function createLedgerRow(
   const t = document.createElement('div');
   t.className = 'item-title';
   appendHighlightedText(t, item.itemName || item.category, tokens);
+  const memoBadge = createCashflowMemoBadge(ctx, item.id);
+  if (memoBadge) t.appendChild(memoBadge);
   const sub = document.createElement('div');
   sub.className = 'item-sub tnum';
   const accName = item.linkedAccountId ? savingsNameById.get(item.linkedAccountId) : null;

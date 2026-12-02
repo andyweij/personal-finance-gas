@@ -170,6 +170,18 @@ export const FEATURE_ENTRIES = [
     },
   },
   {
+    id: 'memo',
+    label: 'Memo 快速筆記',
+    classic: { tab: 'tools', elementId: 'subtab-memo' },
+    simple: {
+      kind: 'more',
+      group: 'planning',
+      color: '#F5A623',
+      icon: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
+      outcome: { kind: 'tab', tab: 'tools', elementId: 'subtab-memo' },
+    },
+  },
+  {
     id: 'cash_split',
     label: '現金分配計算機',
     classic: { tab: 'tools', elementId: 'subtab-cashsplit' },

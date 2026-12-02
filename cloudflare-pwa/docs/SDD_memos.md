@@ -2,7 +2,7 @@
 
 > **適用範圍**：僅限 `cloudflare-pwa/`（不動根目錄 GAS 專案）
 > **前置條件**：`v2.7.0`（現行 `DB_SCHEMA_VERSION = '0029'`），已具備 `worker/entityRegistry.ts`、樂觀鎖（`version`）、多租戶隔離與選擇性共同帳本（`0025`）
-> **目標版本**：`v2.8.0`（MVP：私人 memo）→ `v2.9.0`（共同帳本共用 memo）；Migration `0030_memos.sql`
+> **目標版本**：`v2.8.0`（私人 memo＋簡潔版首頁置頂卡片＋連結到流水帳）→ `v2.9.0`（共同帳本共用 memo）；Migration `0030_memos.sql`
 > **硬性約束**：維持 Cloudflare Free Tier（每次請求 ≤ 50 次 D1 查詢）、新資料表不使用 `DEFAULT 'owner'`、未使用 memo 的使用者同步成本 +0 次 D1 查詢、100% 離線可用、經典版與簡潔版都有入口（`featureEntries.ts`）
 
 ---
@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS memos (
   pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
   color TEXT NOT NULL DEFAULT '',
   tags_json TEXT NOT NULL DEFAULT '[]',
+  linked_cashflow_ids_json TEXT NOT NULL DEFAULT '[]',
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
@@ -100,6 +101,7 @@ CREATE INDEX IF NOT EXISTS idx_memos_user_ledger ON memos (user_id, ledger_id, d
 | `color` | 空字串或固定色票 key（`yellow` / `green` / `blue` / `pink` / `gray`），不接受任意 CSS |
 | `tags_json` | 字串陣列，每個最多 20 字、最多 10 個 |
 | `pinned` | 置頂；置頂者排在最前，其餘依 `updated_at` 由新到舊 |
+| `linked_cashflow_ids_json` | 連結的流水帳 id 陣列，最多 20 筆（見 §6.7） |
 | `updated_by` | 共用 memo 顯示「最後由 ○○ 編輯」 |
 
 ### 3.2 型別（`shared/types.ts`）
@@ -113,6 +115,7 @@ export interface Memo {
   pinned: boolean;
   color: MemoColor;
   tags: string[];
+  linkedCashflowIds: string[];
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
@@ -230,8 +233,8 @@ export type MemoColor = '' | 'yellow' | 'green' | 'blue' | 'pink' | 'gray';
 
 | 版本 | 入口 |
 | :--- | :--- |
-| 經典版 | 工具分頁新增子分頁「Memo」（`#subtab-memo`） |
-| 簡潔版 | 「更多」頁的「規劃與工具」群組新增「Memo」列；首頁「最近交易」上方顯示置頂 memo 卡片（最多 2 則）與「＋ Memo」按鈕 |
+| 經典版 | 工具分頁新增子分頁「Memo」（`#subtab-memo`）；明細與編輯流水帳視窗的連結入口（§6.7） |
+| 簡潔版 | 「更多」頁的「規劃與工具」群組新增「Memo」列；首頁置頂 memo 卡片與「＋ Memo」（§6.5）；明細與編輯流水帳視窗的連結入口（§6.7） |
 
 ### 6.2 列表
 - 上方：搜尋框（標題、內文、標籤，沿用 `ledgerSearch.ts` 的正規化方式）、帳本篩選（全部／個人／各共同帳本）、標籤篩選。
@@ -253,9 +256,29 @@ memo 內文很長，現有「逐欄差異」視窗不好用，memo 衝突時改�
 
 只有勾選待辦造成的衝突（雙方都只改了 `[ ]`／`[x]`）會自動合併：以伺服器版本為底，重新套用自己切換的那幾行。
 
-### 6.5 匯出與備份
+### 6.5 簡潔版首頁的置頂 Memo（`v2.8.0`）
+- 位置：首頁本月收支（`#homeStats`）下方、「最近交易」上方，標題「📌 置頂 Memo」，右側「全部 Memo」連到 memo 列表。
+- 顯示最多 **2 則**置頂 memo（依 `updated_at` 新到舊），兩欄並排卡片：色條、標題、內文前 3 行摘要（待辦顯示勾選框、清單顯示圓點）、更新時間；共用的另外顯示帳本名稱與最後編輯者（`v2.9.0`）。
+- 卡片上的待辦**可以直接勾選**（同 §5.4，`toggleTaskAt`）；點卡片其他地方開啟該 memo。
+- 下方「＋ Memo」直接開新 memo 並進入編輯。
+- 沒有置頂 memo 時只顯示「＋ Memo」。memo 列表頁有「在首頁顯示置頂 Memo」開關（存在這台裝置的 `localStorage['finance_home_memos']`，預設開），關閉後整塊隱藏。
+- 金額遮罩開啟時，卡片摘要模糊處理（§7）。
+- 經典版沒有首頁，置頂 memo 排在 memo 列表最上方。
+
+### 6.6 匯出與備份
 - JSON 完整備份與還原自動涵蓋（`entityRegistry`）。
 - 單篇 memo 提供「複製文字」與「下載 .md」。
+
+### 6.7 Memo 連結到流水帳（`v2.8.0`）
+用途：把一筆帳放不下的詳細內容（例如 5 萬元電腦的規格、序號、保固、分期、比價紀錄）寫在 memo，兩邊可以互相跳轉。
+
+- **資料方向**：連結存在 memo（`linkedCashflowIds`），一篇 memo 可以連結多筆帳（例如分期的 6 筆共用一篇規格 memo）。流水帳不加欄位，「這筆帳有哪些 memo」由前端從本機快照反查，不增加任何 D1 查詢。
+- **明細**：有被連結的帳，名稱後面顯示「📝 memo 標題」標記（多篇時顯示第一篇加「+N」）。
+- **點開那筆帳（編輯流水帳視窗）**：下方新增「📝 相關 Memo」區塊，顯示每篇 memo 的標題與前 3 行摘要，按鈕「開啟 Memo」「解除連結」，以及「＋ 連結 Memo」（可選既有 memo 或新增一篇並自動連結，新 memo 標題預設為帳的項目名稱）。
+- **Memo 頁**：標題上方顯示連結的帳（日期、類型、金額），點一下開啟那筆帳的編輯視窗。編輯模式下可以「＋ 連結一筆帳」：從最近 3 個月的流水帳中搜尋選取。
+- **刪除帳時**：memo 保留，該 id 變成找不到的連結，畫面上直接略過，下次儲存 memo 時自動清掉。
+- **伺服器驗證**：只檢查是字串陣列、去重、最多 20 筆；不逐筆查詢流水帳是否存在（避免多花 D1 查詢，失效連結在前端略過即可）。
+- **範圍**：`v2.8.0` 只有私人 memo，連結對象是自己的流水帳。`v2.9.0` 共同帳本內的 memo 只能連結同一個共同帳本的流水帳（前端選單只列出同帳本的帳，伺服器在共享寫入時以 `ledger_id` 一致性守衛檢查）。
 
 ---
 
@@ -274,16 +297,19 @@ memo 內文很長，現有「逐欄差異」視窗不好用，memo 衝突時改�
 
 ## 8. 分步實作計畫與測試
 
-### `v2.8.0` — 私人 memo MVP
+### `v2.8.0` — 私人 memo、首頁置頂、連結流水帳
 1. `migrations/0030_memos.sql`、`DB_SCHEMA_VERSION = '0030'`
-2. `shared/types.ts`、`shared/validation.ts`（`normalizeMemo`）
+2. `shared/types.ts`、`shared/memo.ts`（`normalizeMemo`、`memosForCashflow` 反查、摘要）
 3. `worker/entityRegistry.ts` 登錄、`worker/sync.ts` 的列轉換與匯出入
-4. `web/src/db/localDb.ts` 新 object store、`syncEngine` 套用 delta
+4. `web/src/db/localDb.ts` 快照欄位、`syncEngine` 的 `saveMemo` / `deleteMemo` 與套用 delta
 5. `shared/memoMarkdown.ts`（渲染、`toggleTaskAt`、清單延續的 `continueListOnEnter`）
 6. `web/src/ui/memoUi.ts`（列表、編輯、快捷列、折疊狀態）與兩個版本入口
+7. 簡潔版首頁置頂卡片（§6.5）
+8. 連結流水帳：明細標記、編輯流水帳視窗的「相關 Memo」、memo 頁的連結列（§6.7）
+9. `v2.8.0` 的 memo 一律放在個人主帳本（`ledgerId = 'default'`），畫面不提供選帳本；帳本選擇與共用在 `v2.9.0`
 
 ### `v2.9.0` — 共同帳本共用
-1. `worker/sharedLedgers.ts` 實體白名單加入 `memo`、角色守衛
+1. `worker/sharedLedgers.ts` 實體白名單加入 `memo`、角色守衛；共同帳本 memo 的連結限同帳本流水帳
 2. `updated_by` 顯示、帳本篩選、「複製到…」
 3. memo 專屬衝突視窗（保留兩份、待辦自動合併）
 
@@ -292,15 +318,15 @@ memo 內文很長，現有「逐欄差異」視窗不好用，memo 衝突時改�
 | 測試檔 | 內容 |
 | :--- | :--- |
 | `tests/memo-markdown.test.ts` | 每個語法的輸出、折疊範圍與預設收合、巢狀清單、`1、` 中文頓號、XSS 案例（§5.2）、`toggleTaskAt` 只改目標行、清單延續 |
-| `tests/memos-sync.test.ts` | upsert／delete／樂觀鎖衝突、20KB 上限、未遷移 D1 的 `optionalTable` 行為、匯出入 |
+| `tests/memos-sync.test.ts` | upsert／delete／樂觀鎖衝突、20KB 上限、連結 id 正規化（去重、最多 20）、未遷移 D1 的 `optionalTable` 行為、匯出入、反查 `memosForCashflow` |
 | `tests/shared-ledgers.test.ts`（擴充） | editor 可寫、viewer 被拒、撤銷後讀不到、禁止改 `ledgerId` 跨邊界 |
 | `tests/feature-entries.test.ts` | 自動檢查兩個版本的入口 |
-| `tests/e2e/ui-variants.e2e.mjs` | 兩個版本各開一次 memo、新增、勾選待辦、折疊標題 |
+| `tests/e2e/ui-variants.e2e.mjs` | 兩個版本各開一次 memo、新增、勾選待辦、折疊標題；簡潔版首頁置頂卡片 |
 
 ---
 
-## 9. 待確認事項
+## 9. 已確認事項
 
-1. 簡潔版首頁要不要顯示置頂 memo 卡片？（目前規劃：顯示最多 2 則，可在設定關閉）
-2. ~~memo 上限 500 篇、每篇 20,000 字元是否足夠？~~ 已確認足夠。
-3. 是否需要「memo 連結到某筆流水帳或攤提項目」？（目前列為 `v2.9.0` 之後）
+1. 簡潔版首頁顯示置頂 memo 卡片（最多 2 則，可在 memo 列表關閉）—— `v2.8.0`（§6.5）
+2. memo 上限 500 篇、每篇 20,000 字元足夠。
+3. memo 可連結到流水帳，用來記錄詳細內容（規格、保固、分期等）—— `v2.8.0`（§6.7）

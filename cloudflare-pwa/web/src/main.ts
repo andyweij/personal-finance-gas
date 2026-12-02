@@ -55,6 +55,8 @@ import {
 } from './ui/stocksTab';
 import { bindUtilityTabEvents, renderUtilityTab } from './ui/utilityTab';
 import { renderCashSplitTab } from './ui/cashSplitUi';
+import { closeMemoSheet, renderMemoTab, setOpenCashflowEditor, setOpenMemoList } from './ui/memoUi';
+import { openCashFlowEditModal } from './ui/cashflowEditUi';
 import { openCreateSplitModal } from './ui/splitsUi';
 import { openJoinSharedLedgerModal } from './ui/sharedLedgerUi';
 import { cancelReorder, startReorder } from './ui/reorderHelper';
@@ -471,8 +473,8 @@ async function bootstrap(): Promise<void> {
       if (utilBtn) {
         utilBtn.style.display = show ? '' : 'none';
       }
-      bar.classList.toggle('cols-4', show);
-      bar.classList.toggle('cols-3', !show);
+      bar.classList.toggle('cols-5', show);
+      bar.classList.toggle('cols-4', !show);
       if (!show && ctx.state.toolsSubtab === 'utility') {
         ctx.state.toolsSubtab = 'recurring';
         bar.querySelectorAll<HTMLButtonElement>('[data-tools-sub]').forEach((b) => {
@@ -482,9 +484,11 @@ async function bootstrap(): Promise<void> {
         el('subtab-sinking').style.display = 'none';
         el('subtab-utility').style.display = 'none';
         el('subtab-cashsplit').style.display = 'none';
+        el('subtab-memo').style.display = 'none';
       }
     },
     switchAccountDb: async (user) => {
+      closeMemoSheet();
       const prevUserId = ctx.state.currentUser?.id || remembered?.id || null;
       ctx.state.currentUser = user;
       setAuthExpectedUser(ctx.state.currentUser?.id ?? null);
@@ -539,8 +543,14 @@ async function bootstrap(): Promise<void> {
       renderConfigTab(ctx);
       renderUtilityTab(ctx);
       if (ctx.state.toolsSubtab === 'cashsplit') renderCashSplitTab(ctx);
+      if (ctx.state.toolsSubtab === 'memo') renderMemoTab(ctx);
     }
   };
+  setOpenCashflowEditor((c, item) => openCashFlowEditModal(c, item));
+  setOpenMemoList((c) => {
+    c.navigateToTab('tools');
+    document.querySelector<HTMLButtonElement>('#toolsSubtabBar [data-tools-sub="memo"]')?.click();
+  });
   ctx.engine = createSyncEngineForDb(activeDb, remembered?.id);
 
   if (accountChannel) {
@@ -1384,7 +1394,9 @@ function bindEvents(ctx: UiContext): void {
       el('subtab-sinking').style.display = sub === 'sinking' ? 'flex' : 'none';
       el('subtab-utility').style.display = sub === 'utility' ? 'flex' : 'none';
       el('subtab-cashsplit').style.display = sub === 'cashsplit' ? 'flex' : 'none';
+      el('subtab-memo').style.display = sub === 'memo' ? 'flex' : 'none';
       if (sub === 'cashsplit') renderCashSplitTab(ctx);
+      if (sub === 'memo') renderMemoTab(ctx);
     });
   });
 

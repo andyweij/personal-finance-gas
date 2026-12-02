@@ -187,6 +187,30 @@ try {
       await closeOverlays(page);
     }
 
+    // v2.8.0 Memo: 首頁「＋ Memo」→ 編輯 → 清單自動延續 → 置頂 → 首頁卡片 → 勾選待辦
+    await page.click('#simpleNav [data-simple-tab="home"]');
+    await page.waitForTimeout(150);
+    check('simple: home ＋ Memo visible', await isVisible(page, 'homeMemoAddBtn'));
+    await page.click('#homeMemoAddBtn');
+    await page.waitForTimeout(200);
+    check('memo: sheet opens in edit mode', await page.evaluate(() => document.getElementById('memoSheet')?.classList.contains('editing') === true));
+    await page.fill('#memoTitleInput', '採買');
+    await page.click('#memoBodyInput');
+    await page.keyboard.type('- [ ] 牛奶');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('雞蛋');
+    check('memo: Enter continues the checklist', (await page.inputValue('#memoBodyInput')) === '- [ ] 牛奶\n- [ ] 雞蛋');
+    await page.click('#memoPinBtn');
+    await page.click('#memoEditBtn');
+    await page.waitForTimeout(200);
+    check('memo: view renders tasks', (await page.$$eval('#memoView input[data-task-line]', (n) => n.length)) === 2);
+    await page.click('#memoBackBtn');
+    await page.waitForTimeout(400);
+    check('memo: pinned card on home', (await page.$$eval('#homeMemoBlock .memo-card', (n) => n.length)) === 1);
+    await page.click('#homeMemoBlock .memo-line-check');
+    await page.waitForTimeout(400);
+    check('memo: task ticked from the home card', (await page.$eval('#homeMemoBlock .memo-line-check', (n) => n.checked)) === true);
+
     // switch back to 經典版 from 更多
     await page.click('#simpleMoreBtn');
     await page.click('#moreUiVariantSeg [data-ui-variant="classic"]');

@@ -105,6 +105,7 @@
         <div class="muted tnum budget-breakdown" id="homeHeroBreakdown" style="display:none"></div>
       </div>
       <div class="home-stats" id="homeStats"></div>
+      <div class="home-memos" id="homeMemoBlock"></div>
       <div class="section-heading">
         <span>最近交易</span>
         <button type="button" class="link-btn" data-goto-tab="log">全部明細</button>
@@ -744,11 +745,29 @@
         </button>
         <span class="simple-subhead-title">工具</span>
       </div>
-      <div class="seg-bar cols-4" id="toolsSubtabBar">
+      <div class="seg-bar cols-5" id="toolsSubtabBar">
         <button type="button" class="seg-btn active" data-tools-sub="recurring">固定收支</button>
         <button type="button" class="seg-btn" data-tools-sub="sinking">大額攤提</button>
         <button type="button" class="seg-btn" data-tools-sub="utility">水電分攤</button>
         <button type="button" class="seg-btn" data-tools-sub="cashsplit">現金分配</button>
+        <button type="button" class="seg-btn" data-tools-sub="memo">Memo</button>
+      </div>
+
+      <div id="subtab-memo" style="display:none;flex-direction:column;gap:12px">
+        <div class="card">
+          <div class="card-header" style="margin-bottom:10px">
+            <div>
+              <div class="card-title">📝 Memo <span class="muted" id="memoCountHint"></span></div>
+              <div class="muted">隨手記錄，支援清單、待辦與可折疊標題</div>
+            </div>
+            <button type="button" class="btn btn-tinted btn-sm" id="memoAddBtn" style="white-space:nowrap">＋ 新增</button>
+          </div>
+          <div class="cs-add-row" style="margin-bottom:8px">
+            <input id="memoSearchInput" type="search" placeholder="搜尋標題、內容" autocomplete="off" aria-label="搜尋 Memo" />
+          </div>
+          <label class="memo-pref"><input type="checkbox" id="memoHomeToggle" checked /> 在簡潔版首頁顯示置頂 Memo</label>
+        </div>
+        <div class="memo-list" id="memoList"></div>
       </div>
 
       <div id="subtab-recurring" style="display:flex;flex-direction:column;gap:12px">
@@ -1083,6 +1102,58 @@
   </div>
 
   <!-- 裝置適配彈窗 -->
+  <div class="memo-backdrop" id="memoBackdrop">
+    <div class="memo-sheet" id="memoSheet" role="dialog" aria-modal="true" aria-label="Memo">
+      <div class="memo-sheet-head">
+        <button type="button" class="memo-back" id="memoBackBtn" aria-label="返回">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+          <span>返回</span>
+        </button>
+        <span class="muted memo-save-status" id="memoSaveStatus" aria-live="polite"></span>
+        <div class="memo-head-actions">
+          <button type="button" class="icon-btn sm" id="memoPinBtn" aria-label="置頂" title="置頂" aria-pressed="false">📌</button>
+          <button type="button" class="btn btn-tinted btn-sm" id="memoEditBtn">編輯</button>
+          <button type="button" class="icon-btn sm" id="memoMoreBtn" aria-label="更多動作" title="更多動作">⋯</button>
+        </div>
+        <div class="memo-menu" id="memoMenu" style="display:none">
+          <button type="button" data-act="copy">複製文字</button>
+          <button type="button" data-act="download">下載 .md</button>
+          <button type="button" data-act="delete" class="danger">刪除 Memo</button>
+        </div>
+      </div>
+      <div class="memo-sheet-body" id="memoSheetBody">
+        <div class="memo-links" id="memoLinks"></div>
+        <div class="memo-picker card compact" id="memoPicker" style="display:none">
+          <div class="cs-add-row" style="margin-bottom:8px">
+            <input id="memoPickerSearch" type="search" placeholder="搜尋項目、分類、備註、日期" autocomplete="off" aria-label="搜尋要連結的帳" />
+            <button type="button" class="btn btn-outline btn-sm" id="memoPickerClose">取消</button>
+          </div>
+          <div class="memo-picker-list" id="memoPickerList"></div>
+        </div>
+        <div class="memo-view-wrap">
+          <h2 class="memo-view-title" id="memoViewTitle"></h2>
+          <div class="card md memo-view" id="memoView"></div>
+        </div>
+        <div class="memo-edit-wrap">
+          <input type="text" id="memoTitleInput" class="memo-title-input" placeholder="標題（可留空）" maxlength="80" autocomplete="off" />
+          <div class="memo-color-row" id="memoColorRow"></div>
+          <textarea id="memoBodyInput" class="memo-body-input" placeholder="開始輸入…&#10;&#10;## 標題（可折疊，結尾加 &gt; 預設收合）&#10;- 項目&#10;1. 編號&#10;- [ ] 待辦" spellcheck="false"></textarea>
+          <div class="memo-counter muted" id="memoCounter"></div>
+        </div>
+      </div>
+      <div class="memo-toolbar" id="memoToolbar" role="toolbar" aria-label="格式">
+        <button type="button" data-md="h2" title="標題">##</button>
+        <button type="button" data-md="fold" title="預設收合的標題">▸##</button>
+        <button type="button" data-md="ul" title="項目符號">•</button>
+        <button type="button" data-md="ol" title="編號">1.</button>
+        <button type="button" data-md="task" title="待辦">☐</button>
+        <button type="button" data-md="bold" title="粗體"><b>B</b></button>
+        <button type="button" data-md="outdent" title="取消縮排">⇤</button>
+        <button type="button" data-md="indent" title="縮排">⇥</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-backdrop" id="modalBackdrop">
     <div class="modal-sheet" id="modalSheet" role="dialog" aria-modal="true">
       <div class="modal-head">

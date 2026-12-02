@@ -14,6 +14,7 @@ const ENTITY_LABELS: Record<SyncEntity, string> = {
   utility_rents: '固定房租設定',
   ledger: '多帳本設定',
   financial_goal: '財務目標',
+  memo: 'Memo',
   split_receivable: '代墊 / 拆帳紀錄',
   installment_plan: '分期付款計畫',
 };

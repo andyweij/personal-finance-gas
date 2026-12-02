@@ -3363,3 +3363,114 @@ mark.search-hit {
 #csAddItemBtn, #csAddPersonBtn, #csResultCard .btn { white-space: nowrap; flex: none; }
 .cs-footer { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 0 4px 8px; }
 #csClearAllBtn { white-space: nowrap; flex: none; }
+
+/* ==================== v2.8.0 Memo ==================== */
+.seg-bar.cols-5 { grid-template-columns: repeat(5, 1fr); }
+.seg-bar.cols-5 .seg-btn { padding: 7px 2px; font-size: 12px; }
+.memo-c-none { --memo-c: var(--sep); }
+.memo-c-yellow { --memo-c: #F5C518; }
+.memo-c-green { --memo-c: #34C759; }
+.memo-c-blue { --memo-c: #2F6FD0; }
+.memo-c-pink { --memo-c: #E5487D; }
+.memo-c-gray { --memo-c: #8E8E93; }
+.memo-pref { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); cursor: pointer; }
+.memo-pref input { width: 16px; height: 16px; accent-color: var(--primary); }
+.memo-list { display: flex; flex-direction: column; gap: 8px; }
+.memo-row { display: flex; gap: 10px; background: var(--surface); border-radius: 14px; padding: 11px 13px; cursor: pointer; }
+.memo-row-bar { width: 4px; border-radius: 4px; background: var(--memo-c); flex: none; }
+.memo-row-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.memo-row-title { font-size: 15px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memo-line { font-size: 13px; color: var(--text-secondary); line-height: 1.45; display: flex; gap: 6px; align-items: flex-start; min-width: 0; }
+.memo-line > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memo-line.done > span:last-child { text-decoration: line-through; opacity: 0.6; }
+.memo-line-check { width: 15px; height: 15px; margin: 2px 0 0; flex: none; accent-color: var(--primary); }
+.memo-dot { flex: none; }
+.memo-meta { font-size: 11px; color: var(--text-muted); margin-top: auto; }
+.memo-masked .memo-line, .memo-masked .memo-row-preview { filter: blur(5px); }
+.home-memos { display: flex; flex-direction: column; }
+.home-memos:empty { display: none; }
+.memo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.memo-grid.single { grid-template-columns: 1fr; }
+.memo-card { background: var(--surface); border-radius: 14px; padding: 11px 12px 10px; border-top: 4px solid var(--memo-c); min-height: 112px; display: flex; flex-direction: column; gap: 4px; cursor: pointer; min-width: 0; }
+.memo-card.memo-c-none { border-top-color: var(--fill); }
+.memo-title { font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memo-card-lines { display: flex; flex-direction: column; gap: 1px; }
+.memo-add { display: flex; justify-content: center; align-items: center; gap: 6px; border: 1.5px dashed var(--sep); background: transparent; color: var(--primary); font: inherit; font-weight: 600; font-size: 14px; border-radius: 12px; padding: 10px; margin-top: 10px; width: 100%; cursor: pointer; }
+.memo-add-sm { margin-top: 6px; padding: 8px; font-size: 13px; }
+.memo-badge { display: inline-flex; align-items: center; gap: 2px; font: inherit; font-size: 11px; font-weight: 600; color: #9A6B00; background: #FFF4CC; border: none; border-radius: 999px; padding: 1px 7px; margin-left: 6px; vertical-align: 1px; cursor: pointer; max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .memo-badge { color: #FFD866; background: rgba(255, 204, 0, 0.16); } }
+:root[data-theme="dark"] .memo-badge { color: #FFD866; background: rgba(255, 204, 0, 0.16); }
+
+/* 編輯流水帳視窗的相關 Memo */
+.memo-related { margin: 4px 0 14px; }
+.memo-prev { border-radius: 12px; background: var(--surface-alt); border: 0.5px solid var(--sep); padding: 10px 12px; margin-bottom: 8px; }
+.memo-prev-title { font-weight: 700; font-size: 14px; margin-bottom: 4px; }
+.memo-prev-actions { display: flex; gap: 8px; margin-top: 8px; }
+.memo-related-add .memo-add { margin-top: 0; }
+.memo-related-pick select { width: 100%; margin-top: 8px; padding: 9px 11px; border-radius: 10px; border: 1px solid transparent; background: var(--fill); color: var(--text); font-size: 15px; }
+
+/* 檢視／編輯面板 */
+.memo-backdrop { position: fixed; inset: 0; z-index: 90; background: var(--bg); display: none; }
+.memo-backdrop.open { display: block; }
+body.memo-sheet-open { overflow: hidden; }
+.memo-sheet { position: absolute; left: 0; right: 0; top: 0; height: 100%; display: flex; flex-direction: column; max-width: 720px; margin: 0 auto; }
+.memo-sheet-head { position: relative; display: flex; align-items: center; gap: 8px; padding: calc(env(safe-area-inset-top, 0px) + 10px) 16px 10px; border-bottom: 0.5px solid var(--sep); background: var(--bg); }
+.memo-back { display: inline-flex; align-items: center; gap: 2px; border: none; background: none; color: var(--primary); font: inherit; font-size: 16px; padding: 6px 4px; cursor: pointer; }
+.memo-save-status { flex: 1; font-size: 12px; text-align: center; }
+.memo-head-actions { display: flex; gap: 6px; align-items: center; }
+.memo-menu { position: absolute; right: 16px; top: calc(100% + 4px); z-index: 2; background: var(--surface); border-radius: 12px; box-shadow: 0 8px 28px rgba(0,0,0,0.18); display: flex; flex-direction: column; min-width: 150px; overflow: hidden; }
+.memo-menu button { border: none; background: none; color: var(--text); font: inherit; font-size: 15px; text-align: left; padding: 12px 16px; cursor: pointer; }
+.memo-menu button + button { border-top: 0.5px solid var(--sep); }
+.memo-menu .danger { color: var(--danger); }
+.memo-sheet-body { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 12px 16px 24px; display: flex; flex-direction: column; gap: 10px; }
+.memo-links { display: flex; flex-direction: column; gap: 6px; }
+.memo-links:empty { display: none; }
+.link-chip { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; border-radius: 12px; background: var(--primary-soft); }
+.link-chip-icon { font-size: 16px; }
+.link-chip-main { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; border: none; background: none; color: var(--text); font: inherit; text-align: left; padding: 4px 0; cursor: pointer; }
+.link-chip-title { font-weight: 600; font-size: 14px; }
+.link-chip-sub { font-size: 12px; color: var(--text-secondary); }
+.link-chip-arrow { color: var(--text-muted); font-size: 18px; padding-right: 4px; }
+.memo-picker-list { display: flex; flex-direction: column; max-height: 300px; overflow-y: auto; }
+.memo-pick-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border: none; border-top: 0.5px solid var(--sep); background: none; color: var(--text); font: inherit; text-align: left; padding: 9px 2px; cursor: pointer; }
+.memo-pick-row:first-child { border-top: none; }
+.memo-pick-name { font-size: 14px; font-weight: 600; }
+.memo-sheet .memo-edit-wrap, .memo-sheet.editing .memo-view-wrap, .memo-sheet .memo-toolbar { display: none; }
+.memo-sheet.editing .memo-edit-wrap { display: flex; flex-direction: column; gap: 8px; }
+.memo-sheet.editing .memo-toolbar { display: flex; }
+.memo-view-title { font-size: 22px; font-weight: 800; margin: 2px 0 8px; padding-left: 10px; border-left: 4px solid var(--memo-c); line-height: 1.3; overflow-wrap: anywhere; }
+.memo-view-title.memo-c-none { border-left: none; padding-left: 0; }
+.memo-title-input { font: inherit; font-size: 20px; font-weight: 700; border: none; background: transparent; color: var(--text); padding: 4px 0; outline: none; }
+.memo-color-row { display: flex; gap: 8px; }
+.memo-color-dot { width: 24px; height: 24px; border-radius: 999px; border: 2px solid var(--surface); background: var(--memo-c); box-shadow: 0 0 0 1px var(--sep); cursor: pointer; padding: 0; }
+.memo-color-dot.memo-c-none { background: var(--surface); }
+.memo-color-dot.active { box-shadow: 0 0 0 2px var(--primary); }
+.memo-body-input { font: inherit; font-size: 16px; line-height: 1.6; min-height: 220px; resize: none; border: none; border-radius: 12px; background: var(--surface); color: var(--text); padding: 12px 14px; outline: none; font-family: ui-monospace, "SF Mono", Menlo, "PingFang TC", "Noto Sans TC", monospace; }
+.memo-counter { text-align: right; font-size: 12px; }
+.memo-counter.over { color: var(--danger); font-weight: 600; }
+.memo-toolbar { gap: 4px; padding: 6px 8px calc(env(safe-area-inset-bottom, 0px) + 6px); border-top: 0.5px solid var(--sep); background: var(--surface); overflow-x: auto; }
+.memo-toolbar button { flex: 1 0 auto; min-width: 40px; height: 38px; border: none; border-radius: 9px; background: var(--fill); color: var(--text); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+
+/* Markdown 內容 */
+.md { font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; }
+.md p { margin: 0 0 8px; }
+.md .md-h1 { font-size: 19px; font-weight: 800; margin: 6px 0 8px; }
+.md ul, .md ol { margin: 0 0 8px; padding-left: 22px; }
+.md li > ul, .md li > ol { margin: 2px 0 0; }
+.md .md-task { list-style: none; margin-left: -20px; }
+.md .md-task label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+.md .md-task input { width: 17px; height: 17px; margin: 4px 0 0; flex: none; accent-color: var(--primary); }
+.md .md-task.done span { text-decoration: line-through; color: var(--text-secondary); }
+.md blockquote { margin: 0 0 8px; padding: 4px 12px; border-left: 3px solid var(--sep); color: var(--text-secondary); }
+.md hr { border: none; border-top: 0.5px solid var(--sep); margin: 12px 0; }
+.md code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.9em; background: var(--fill); padding: 1px 5px; border-radius: 5px; }
+.md a { color: var(--primary); }
+.md details { margin: 2px 0 6px; }
+.md summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 6px; font-weight: 700; padding: 4px 0; }
+.md summary::-webkit-details-marker { display: none; }
+.md summary::before { content: '▸'; color: var(--text-muted); font-size: 12px; transition: transform 0.15s; display: inline-block; width: 12px; }
+.md details[open] > summary::before { transform: rotate(90deg); }
+.md .md-h2 { font-size: 16px; }
+.md .md-h3 { font-size: 15px; }
+.md .md-fold-body { padding-left: 18px; }
