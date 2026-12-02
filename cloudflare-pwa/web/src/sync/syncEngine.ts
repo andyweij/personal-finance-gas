@@ -2,7 +2,8 @@ import { normalizeRecurringPostDay } from '../../../shared/recurring';
 import { getCashFlowEditPolicy, type CashFlowEditableField } from '../../../shared/cashflowEdit';
 import { normalizeBudgetScope } from '../../../shared/budget';
 import { normalizeCashSplitState, type CashSplitState } from '../../../shared/cashSplit';
-import { compareMemos, validateMemoInput } from '../../../shared/memo';
+import { compareMemos, memoDisplayTitle, validateMemoInput } from '../../../shared/memo';
+import { mergeTaskToggles } from '../../../shared/memoMarkdown';
 import { todayInTimeZone } from '../../../shared/dates';
 import { mutationReferenceKeys, orderMutationsByDependencies } from '../../../shared/syncOrder';
 import {
@@ -1871,7 +1872,13 @@ export class SyncEngine {
   }
 
   /** v2.8.0: 新增或修改 memo（內文上限與正規化見 shared/memo.ts） */
-  async saveMemo(payload: Partial<Memo> & { id?: string }): Promise<Memo> {
+  async saveMemo(
+    payload: Partial<Memo> & { id?: string },
+    opts: {
+      /** v2.9.0: 這次只切換了這幾行待辦（衝突時可自動合併） */
+      taskOnlyLines?: number[];
+    } = {}
+  ): Promise<Memo> {
     const current = this.snapshot.memos || [];
     const existing = payload.id ? current.find((m) => m.id === payload.id) : undefined;
     const v = validateMemoInput({ ...(existing || {}), ...payload } as Record<string, unknown>);
@@ -1894,10 +1901,52 @@ export class SyncEngine {
         clientTimestamp: nowIso,
         baseVersion: existing?.version ?? null,
         isNewRecord: !existing,
-        payload: { ...memo },
+        payload: {
+          ...memo,
+          ...(existing && opts.taskOnlyLines?.length ? { taskOnlyLines: [...new Set(opts.taskOnlyLines)].slice(0, 200) } : {}),
+        },
       },
     ]);
     return memo;
+  }
+
+  /**
+   * v2.9.0: memo 衝突「保留兩份」—— 採用雲端版本，自己的版本另存成一則新 memo「（衝突副本）…」。
+   * 原本是刪除時沒有內容可保留，只採用雲端版本。
+   */
+  async resolveMemoConflictKeepBoth(mutationId: string): Promise<Memo | null> {
+    const conflict = this.conflicts.find((c) => c.mutationId === mutationId);
+    if (!conflict || conflict.entity !== 'memo') return null;
+    const p = (conflict.clientPayload || {}) as Partial<Memo>;
+    await this.resolveConflictKeepServer(mutationId);
+    if (conflict.op === 'delete' || !conflict.clientPayload) return null;
+    const origLedger = typeof p.ledgerId === 'string' && p.ledgerId ? p.ledgerId : DEFAULT_LEDGER_ID;
+    const ledgerId = this.isLedgerReadOnly(origLedger) ? DEFAULT_LEDGER_ID : origLedger;
+    return this.saveMemo({
+      ledgerId,
+      title: `（衝突副本）${memoDisplayTitle({ title: String(p.title || ''), body: String(p.body || '') })}`.slice(0, 80),
+      body: String(p.body || ''),
+      color: p.color,
+      pinned: false,
+      linkedCashflowIds: ledgerId === origLedger && Array.isArray(p.linkedCashflowIds) ? p.linkedCashflowIds : [],
+    });
+  }
+
+  /** 只勾選待辦造成的 memo 衝突：以雲端版本為底套用自己的勾選，重新送出（不需要使用者處理） */
+  async autoMergeMemoTaskConflicts(): Promise<number> {
+    let merged = 0;
+    for (const c of [...this.conflicts]) {
+      if (c.entity !== 'memo' || c.op !== 'upsert' || !c.clientPayload || !c.serverRecord || c.serverRecord.deletedAt) continue;
+      const lines = c.clientPayload.taskOnlyLines;
+      if (!Array.isArray(lines) || lines.length === 0) continue;
+      const body = mergeTaskToggles(String(c.serverRecord.body ?? ''), String(c.clientPayload.body ?? ''), lines as number[]);
+      if (body === null) continue;
+      const { taskOnlyLines: _drop, ...server } = c.serverRecord as Record<string, unknown>;
+      c.clientPayload = { ...server, body };
+      await this.resolveConflictKeepLocal(c.mutationId);
+      merged++;
+    }
+    return merged;
   }
 
   async deleteMemo(id: string): Promise<void> {
@@ -4005,6 +4054,10 @@ export class SyncEngine {
         const row = (s.installmentPlans || []).find((x) => x.id === m.recordId);
         return row?.ledgerId && sharedIds.has(row.ledgerId) ? row.ledgerId : null;
       }
+      if (m.entity === 'memo') {
+        const row = (s.memos || []).find((x) => x.id === m.recordId);
+        return row?.ledgerId && sharedIds.has(row.ledgerId) ? row.ledgerId : null;
+      }
       if (m.entity === 'savings_adjustment') {
         const accId =
           (m.payload && typeof m.payload.accountId === 'string' && m.payload.accountId) ||
@@ -4228,6 +4281,7 @@ export class SyncEngine {
       savingsAdjustments: (snap.savingsAdjustments || []).filter((adj) => !purgedAssetIds.has(adj.accountId)),
       splitReceivables: (snap.splitReceivables || []).filter((sp) => !ledgerIds.has(getEffectiveLedgerId(sp))),
       installmentPlans: (snap.installmentPlans || []).filter((ip) => !ledgerIds.has(getEffectiveLedgerId(ip))),
+      memos: (snap.memos || []).filter((m) => !ledgerIds.has(m.ledgerId || DEFAULT_LEDGER_ID)),
     };
   }
 
@@ -4660,6 +4714,10 @@ export class SyncEngine {
       .finally(() => {
         this.syncingPromise = null;
         this.syncingIsFullPull = false;
+        // v2.9.0: merge memo conflicts that only toggled checklist items, after this sync has fully finished
+        if (this.conflicts.some((c) => c.entity === 'memo' && Array.isArray(c.clientPayload?.taskOnlyLines))) {
+          setTimeout(() => void this.autoMergeMemoTaskConflicts().catch(() => undefined), 0);
+        }
       });
     return this.syncingPromise;
   }

@@ -490,6 +490,8 @@ export interface Memo {
   deletedAt?: string | null;
   version?: number;
   updatedByUserId?: string;
+  /** 共同帳本內最後編輯者的顯示名稱（v2.9.0） */
+  updatedByName?: string | null;
 }
 
 export interface FinancialGoal {

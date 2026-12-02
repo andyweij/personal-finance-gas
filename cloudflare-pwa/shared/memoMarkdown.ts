@@ -289,3 +289,32 @@ export function indentLines(value: string, selStart: number, selEnd: number, out
     selEnd: Math.max(start, selEnd + total),
   };
 }
+
+const TASK_LINE_RE = /^(\s*[-*]\s+\[)([ xX])(\]\s+)(.*)$/;
+
+/**
+ * v2.9.0: 合併「只勾選待辦」造成的衝突。以伺服器版本為底，把本機切換過的那幾行設成本機的勾選狀態。
+ * 依待辦文字找回伺服器上對應的行（行號相同優先，否則找唯一同文字的行）；任何一行找不到就回傳 null，交給使用者決定。
+ */
+export function mergeTaskToggles(serverBody: string, clientBody: string, lines: readonly number[]): string | null {
+  const server = serverBody.split('\n');
+  const client = clientBody.split('\n');
+  for (const idx of lines) {
+    const c = client[idx]?.match(TASK_LINE_RE);
+    if (!c) return null;
+    const text = c[4].trim();
+    const sameText = (line: string | undefined) => {
+      const m = line?.match(TASK_LINE_RE);
+      return Boolean(m && m[4].trim() === text);
+    };
+    let target = sameText(server[idx]) ? idx : -1;
+    if (target === -1) {
+      const matches = server.map((line, i) => (sameText(line) ? i : -1)).filter((i) => i !== -1);
+      if (matches.length !== 1) return null;
+      target = matches[0];
+    }
+    const s = server[target].match(TASK_LINE_RE)!;
+    server[target] = `${s[1]}${c[2] === ' ' ? ' ' : 'x'}${s[3]}${s[4]}`;
+  }
+  return server.join('\n');
+}

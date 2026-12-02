@@ -765,6 +765,7 @@
           <div class="cs-add-row" style="margin-bottom:8px">
             <input id="memoSearchInput" type="search" placeholder="搜尋標題、內容" autocomplete="off" aria-label="搜尋 Memo" />
           </div>
+          <div class="quick-row memo-ledger-filter" id="memoLedgerFilter" style="display:none"></div>
           <label class="memo-pref"><input type="checkbox" id="memoHomeToggle" checked /> 在簡潔版首頁顯示置頂 Memo</label>
         </div>
         <div class="memo-list" id="memoList"></div>
@@ -1116,6 +1117,7 @@
           <button type="button" class="icon-btn sm" id="memoMoreBtn" aria-label="更多動作" title="更多動作">⋯</button>
         </div>
         <div class="memo-menu" id="memoMenu" style="display:none">
+          <button type="button" data-act="copyto">複製到其他帳本…</button>
           <button type="button" data-act="copy">複製文字</button>
           <button type="button" data-act="download">下載 .md</button>
           <button type="button" data-act="delete" class="danger">刪除 Memo</button>
@@ -1123,7 +1125,16 @@
       </div>
       <div class="memo-sheet-body" id="memoSheetBody">
         <div class="memo-links" id="memoLinks"></div>
+        <div class="memo-picker card compact" id="memoCopyPanel" style="display:none">
+          <div class="section-label">複製到其他帳本（原 Memo 保留）</div>
+          <div class="cs-add-row" style="margin-bottom:0">
+            <select id="memoCopySelect" class="memo-select" aria-label="目標帳本"></select>
+            <button type="button" class="btn btn-tinted btn-sm" id="memoCopyConfirm">複製</button>
+            <button type="button" class="btn btn-outline btn-sm" id="memoCopyCancel">取消</button>
+          </div>
+        </div>
         <div class="memo-picker card compact" id="memoPicker" style="display:none">
+          <div class="muted" id="memoPickerHint" style="margin-bottom:6px"></div>
           <div class="cs-add-row" style="margin-bottom:8px">
             <input id="memoPickerSearch" type="search" placeholder="搜尋項目、分類、備註、日期" autocomplete="off" aria-label="搜尋要連結的帳" />
             <button type="button" class="btn btn-outline btn-sm" id="memoPickerClose">取消</button>
@@ -1132,9 +1143,14 @@
         </div>
         <div class="memo-view-wrap">
           <h2 class="memo-view-title" id="memoViewTitle"></h2>
+          <div class="muted memo-view-sub" id="memoViewSub"></div>
           <div class="card md memo-view" id="memoView"></div>
         </div>
         <div class="memo-edit-wrap">
+          <div class="memo-ledger-row" id="memoLedgerRow">
+            <select id="memoLedgerSelect" class="memo-select" aria-label="Memo 所屬帳本"></select>
+            <span class="muted" id="memoLedgerHint"></span>
+          </div>
           <input type="text" id="memoTitleInput" class="memo-title-input" placeholder="標題（可留空）" maxlength="80" autocomplete="off" />
           <div class="memo-color-row" id="memoColorRow"></div>
           <textarea id="memoBodyInput" class="memo-body-input" placeholder="開始輸入…&#10;&#10;## 標題（可折疊，結尾加 &gt; 預設收合）&#10;- 項目&#10;1. 編號&#10;- [ ] 待辦" spellcheck="false"></textarea>

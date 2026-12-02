@@ -1,7 +1,8 @@
 # SDD：Memo 快速筆記（私人＋共同帳本共用，支援簡易 Markdown 與折疊標題）
 
 > **適用範圍**：僅限 `cloudflare-pwa/`（不動根目錄 GAS 專案）
-> **前置條件**：`v2.7.0`（現行 `DB_SCHEMA_VERSION = '0029'`），已具備 `worker/entityRegistry.ts`、樂觀鎖（`version`）、多租戶隔離與選擇性共同帳本（`0025`）
+> **狀態**：`v2.8.0`、`v2.9.0` 已實作（`DB_SCHEMA_VERSION = '0030'`；`v2.9.0` 不需要新的遷移）
+> **前置條件**：`v2.7.0`（`DB_SCHEMA_VERSION = '0029'`），已具備 `worker/entityRegistry.ts`、樂觀鎖（`version`）、多租戶隔離與選擇性共同帳本（`0025`）
 > **目標版本**：`v2.8.0`（私人 memo＋簡潔版首頁置頂卡片＋連結到流水帳）→ `v2.9.0`（共同帳本共用 memo）；Migration `0030_memos.sql`
 > **硬性約束**：維持 Cloudflare Free Tier（每次請求 ≤ 50 次 D1 查詢）、新資料表不使用 `DEFAULT 'owner'`、未使用 memo 的使用者同步成本 +0 次 D1 查詢、100% 離線可用、經典版與簡潔版都有入口（`featureEntries.ts`）
 
@@ -256,6 +257,11 @@ memo 內文很長，現有「逐欄差異」視窗不好用，memo 衝突時改�
 
 只有勾選待辦造成的衝突（雙方都只改了 `[ ]`／`[x]`）會自動合併：以伺服器版本為底，重新套用自己切換的那幾行。
 
+**實作（`v2.9.0`）**：
+- 用戶端在「這次存檔只切換了待辦」時，於 mutation payload 附上 `taskOnlyLines`（切換過的行號；伺服器忽略此欄位）。
+- 同步結束後若有帶 `taskOnlyLines` 的 memo 衝突，`SyncEngine.autoMergeMemoTaskConflicts()` 以 `mergeTaskToggles(雲端內文, 本機內文, 行號)` 合併：依待辦文字找回雲端對應的行（同行號優先，否則找唯一同文字的行），設成本機的勾選狀態，其餘欄位一律採用雲端版本，再以雲端版號重新送出。任何一行找不到就保留衝突交給使用者。
+- 「保留兩份」＝ `resolveMemoConflictKeepBoth()`：先採用雲端版本，再把本機版本存成新 memo「（衝突副本）標題」（放回原帳本；原帳本已變成僅檢視時改放個人主帳本，連結只在同帳本時保留）。「強制覆蓋」需要再確認一次。
+
 ### 6.5 簡潔版首頁的置頂 Memo（`v2.8.0`）
 - 位置：首頁本月收支（`#homeStats`）下方、「最近交易」上方，標題「📌 置頂 Memo」，右側「全部 Memo」連到 memo 列表。
 - 顯示最多 **2 則**置頂 memo（依 `updated_at` 新到舊），兩欄並排卡片：色條、標題、內文前 3 行摘要（待辦顯示勾選框、清單顯示圓點）、更新時間；共用的另外顯示帳本名稱與最後編輯者（`v2.9.0`）。
@@ -308,10 +314,12 @@ memo 內文很長，現有「逐欄差異」視窗不好用，memo 衝突時改�
 8. 連結流水帳：明細標記、編輯流水帳視窗的「相關 Memo」、memo 頁的連結列（§6.7）
 9. `v2.8.0` 的 memo 一律放在個人主帳本（`ledgerId = 'default'`），畫面不提供選帳本；帳本選擇與共用在 `v2.9.0`
 
-### `v2.9.0` — 共同帳本共用
-1. `worker/sharedLedgers.ts` 實體白名單加入 `memo`、角色守衛；共同帳本 memo 的連結限同帳本流水帳
-2. `updated_by` 顯示、帳本篩選、「複製到…」
-3. memo 專屬衝突視窗（保留兩份、待辦自動合併）
+### `v2.9.0` — 共同帳本共用（已實作）
+1. `shared/constants.ts` 的 `SHARED_LEDGER_ENTITY_SET` 加入 `memo`；角色守衛沿用（viewer 寫入被拒）。`readSharedLedgersDelta` 在同一個共享 batch 尾端加上每個帳本的 `memos` 查詢（未遷移 0030 時自動略過重試），`updated_by` 寫入並轉成顯示名稱。
+2. 連結守衛：主帳本以外（個人其他帳本或共同帳本）的 memo，新增的連結必須是同帳本、未刪除的流水帳（1 次 `COUNT` 查詢）；主帳本的私人 memo 不受限。
+3. 用戶端：撤銷成員時清除該帳本的 memo；刪除 memo 時能找回所屬共同帳本。
+4. 畫面：新 memo 可選帳本（第一次存檔後不能再換，改用「⋯ → 複製到其他帳本」）、列表依帳本篩選、顯示帳本名稱與「✍️ 最後編輯者」、viewer 唯讀（不能編輯、置頂、勾選、刪除，可以複製到自己的帳本）、連結選單只列同帳本的帳；編輯流水帳視窗只列同帳本或主帳本的 memo。
+5. memo 專屬衝突卡片：兩邊前 8 行並排，按鈕「採用雲端最新版／強制覆蓋／保留兩份」；只勾選待辦的衝突自動合併（§6.4）。
 
 ### 測試矩陣
 
@@ -319,7 +327,7 @@ memo 內文很長，現有「逐欄差異」視窗不好用，memo 衝突時改�
 | :--- | :--- |
 | `tests/memo-markdown.test.ts` | 每個語法的輸出、折疊範圍與預設收合、巢狀清單、`1、` 中文頓號、XSS 案例（§5.2）、`toggleTaskAt` 只改目標行、清單延續 |
 | `tests/memos-sync.test.ts` | upsert／delete／樂觀鎖衝突、20KB 上限、連結 id 正規化（去重、最多 20）、未遷移 D1 的 `optionalTable` 行為、匯出入、反查 `memosForCashflow` |
-| `tests/shared-ledgers.test.ts`（擴充） | editor 可寫、viewer 被拒、撤銷後讀不到、禁止改 `ledgerId` 跨邊界 |
+| `tests/shared-memos.test.ts` | 共同帳本 memo 同步與編輯者名稱、editor 可寫、viewer 被拒、連結限同帳本、成員無法碰觸擁有者私人 memo、撤銷後清除快取、`mergeTaskToggles`、兩台裝置的自動合併與「保留兩份」 |
 | `tests/feature-entries.test.ts` | 自動檢查兩個版本的入口 |
 | `tests/e2e/ui-variants.e2e.mjs` | 兩個版本各開一次 memo、新增、勾選待辦、折疊標題；簡潔版首頁置頂卡片 |
 

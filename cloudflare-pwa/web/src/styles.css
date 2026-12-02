@@ -3474,3 +3474,17 @@ body.memo-sheet-open { overflow: hidden; }
 .md .md-h2 { font-size: 16px; }
 .md .md-h3 { font-size: 15px; }
 .md .md-fold-body { padding-left: 18px; }
+
+/* v2.9.0 共同帳本 Memo */
+.memo-ledger-filter { margin: 0 0 8px; flex-wrap: wrap; }
+.memo-view-sub { margin: -4px 0 8px; font-size: 12.5px; }
+.memo-view-sub:empty { display: none; }
+.memo-ledger-row { display: flex; flex-direction: column; gap: 4px; }
+.memo-ledger-row .muted:empty { display: none; }
+.memo-select { flex: 1; min-width: 0; padding: 9px 11px; border-radius: 10px; border: 1px solid transparent; background: var(--fill); color: var(--text); font: inherit; font-size: 15px; }
+.memo-select:disabled { opacity: 0.7; }
+#memoPickerHint:empty { display: none; }
+.memo-conflict-cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0 8px; }
+.memo-conflict-side { min-width: 0; border-radius: 10px; background: var(--surface-alt); border: 0.5px solid var(--sep); padding: 8px 10px; }
+.memo-conflict-label { font-size: 12px; font-weight: 700; color: var(--text-secondary); margin-bottom: 4px; }
+.memo-conflict-body { font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: hidden; }

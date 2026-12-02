@@ -1608,6 +1608,7 @@ const UPDATED_BY_ENTITIES: ReadonlySet<RowSyncEntity> = new Set([
   'savings_adjustment',
   'split_receivable',
   'installment_plan',
+  'memo',
 ]);
 
 interface RowMutationCtx {
@@ -2268,6 +2269,22 @@ const ROW_ENTITY_HANDLERS: Readonly<Record<RowSyncEntity, RowEntityHandler>> = {
       if (v.ledgerId !== DEFAULT_LEDGER_ID) {
         const prevLid = existing ? normalizeLedgerId(existing.ledger_id) : '';
         if (!existing || prevLid !== v.ledgerId) refs.push({ kind: 'ledger', id: v.ledgerId, label: 'Memo 所屬帳本' });
+        // v2.9.0: a memo outside the main ledger (a personal side ledger or a shared ledger) may only link entries of
+        // its own ledger, so a shared memo can never point at (or probe) the owner's private entries.
+        const prevLinks = new Set(existing ? normalizeMemoLinks(existing.linked_cashflow_ids_json) : []);
+        const newLinks = prevLid === v.ledgerId ? v.linkedCashflowIds.filter((id) => !prevLinks.has(id)) : v.linkedCashflowIds;
+        if (newLinks.length > 0) {
+          const row = await db
+            .prepare(
+              `SELECT COUNT(*) AS cnt FROM cashflow_logs
+               WHERE user_id = ? AND ledger_id = ? AND deleted_at IS NULL AND id IN (${newLinks.map(() => '?').join(', ')})`
+            )
+            .bind(uid, v.ledgerId, ...newLinks)
+            .first<{ cnt?: number }>();
+          if (Number(row?.cnt || 0) !== newLinks.length) {
+            throw new RejectError('此帳本的 Memo 只能連結同一個帳本裡的帳。');
+          }
+        }
       }
       return {
         refs,
@@ -2987,6 +3004,7 @@ interface SharedLedgerReadResult {
   joinedAdjustments: SavingsAdjustment[];
   joinedSplits: SplitReceivable[];
   joinedInstallments: InstallmentPlan[];
+  joinedMemos: Memo[];
 }
 
 function enrichUpdatedByName<T extends { updatedByUserId?: string | null; updatedByName?: string | null }>(
@@ -3025,6 +3043,7 @@ async function readSharedLedgersDelta(
     joinedAdjustments: [],
     joinedSplits: [],
     joinedInstallments: [],
+    joinedMemos: [],
   };
   if (activeMemberships.length === 0) return empty;
 
@@ -3169,7 +3188,31 @@ async function readSharedLedgersDelta(
     );
   }
 
-  const dataResults = dataStmts.length > 0 ? await db.batch(dataStmts) : [];
+  // v2.9.0: memos are appended after every ledger's slices, so a database without migration 0030 can drop them
+  // and retry the same batch (the memos table is optional).
+  const memoIdxByLedger = new Map<string, number>();
+  const memoStmts: D1PreparedStatement[] = [];
+  for (const plan of joinedPlans) {
+    const clientCur = sharedCursors?.[plan.m.ledger_id];
+    const seqClause = plan.full ? ' AND deleted_at IS NULL' : ' AND change_seq > ? AND change_seq <= ?';
+    const seqBinds = plan.full ? [] : [Number(clientCur!.sinceSeq), plan.ownerState.changeSeq];
+    memoIdxByLedger.set(plan.m.ledger_id, dataStmts.length + memoStmts.length);
+    memoStmts.push(
+      db
+        .prepare(`SELECT * FROM memos WHERE user_id = ? AND ledger_id = ?${seqClause} ORDER BY pinned DESC, updated_at DESC`)
+        .bind(plan.m.owner_user_id, plan.m.ledger_id, ...seqBinds)
+    );
+  }
+  let dataResults: D1Result[] = [];
+  if (dataStmts.length > 0) {
+    try {
+      dataResults = await db.batch([...dataStmts, ...memoStmts]);
+    } catch (err) {
+      if (!isMissingOptionalTableError(err, 'memos')) throw err;
+      memoIdxByLedger.clear();
+      dataResults = await db.batch(dataStmts);
+    }
+  }
   const rowsAt = (idx: number) => (dataResults[idx]?.results || []) as Record<string, unknown>[];
 
   const joinedLedgers: Ledger[] = [];
@@ -3179,6 +3222,7 @@ async function readSharedLedgersDelta(
   const joinedAdjustments: SavingsAdjustment[] = [];
   const joinedSplits: SplitReceivable[] = [];
   const joinedInstallments: InstallmentPlan[] = [];
+  const joinedMemos: Memo[] = [];
   const joinedStateByLedger = new Map<string, SharedLedgerSyncState>();
 
   for (const plan of joinedPlans) {
@@ -3204,6 +3248,8 @@ async function readSharedLedgersDelta(
     joinedAdjustments.push(...rowsAt(startIdx + 4).map(mapSavingsAdjustmentRow));
     joinedSplits.push(...rowsAt(startIdx + 5).map(mapSplitReceivableRow));
     joinedInstallments.push(...rowsAt(startIdx + 6).map(mapInstallmentPlanRow));
+    const memoIdx = memoIdxByLedger.get(m.ledger_id);
+    if (memoIdx !== undefined) joinedMemos.push(...rowsAt(memoIdx).map(mapMemoRow));
 
     joinedStateByLedger.set(m.ledger_id, {
       ledgerId: m.ledger_id,
@@ -3253,6 +3299,7 @@ async function readSharedLedgersDelta(
     joinedAdjustments,
     joinedSplits,
     joinedInstallments,
+    joinedMemos,
   };
 }
 
@@ -3350,6 +3397,7 @@ export async function processSyncRequest(
       delta.savingsAdjustments = [...(delta.savingsAdjustments || []), ...shared.joinedAdjustments];
       delta.splitReceivables = [...(delta.splitReceivables || []), ...shared.joinedSplits];
       delta.installmentPlans = [...(delta.installmentPlans || []), ...shared.joinedInstallments];
+      if (shared.joinedMemos.length > 0) delta.memos = [...(delta.memos || []), ...shared.joinedMemos];
     }
     // Enrich updatedByName for all shareable entities
     enrichUpdatedByName(delta.cashflowLogs, shared.userDisplayNames);
@@ -3358,6 +3406,7 @@ export async function processSyncRequest(
     enrichUpdatedByName(delta.savingsAdjustments, shared.userDisplayNames);
     enrichUpdatedByName(delta.splitReceivables, shared.userDisplayNames);
     enrichUpdatedByName(delta.installmentPlans, shared.userDisplayNames);
+    enrichUpdatedByName(delta.memos, shared.userDisplayNames);
 
     const missingJoinedIds = joinedMemberships
       .filter((membership) => !stateByLedger.has(membership.ledger_id))

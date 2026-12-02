@@ -1,3 +1,4 @@
+import { memoDisplayTitle } from '../../../shared/memo';
 import type { SyncConflict, SyncEntity } from '../../../shared/types';
 import { closeModal, openModal, showToast } from './helpers';
 import type { UiContext } from './state';
@@ -131,6 +132,9 @@ function formatDiffVal(val: unknown): string {
 function getConflictTitle(conflict: SyncConflict): string {
   const src = conflict.clientPayload || conflict.serverRecord || {};
   const label = ENTITY_LABELS[conflict.entity] || conflict.entity;
+  if (conflict.entity === 'memo') {
+    return `${label}：${memoDisplayTitle({ title: String(src.title || ''), body: String(src.body || '') })}`;
+  }
   const name = src.itemName || src.name || src.period || src.date || (conflict.entity === 'settings' ? '全站預算參數' : conflict.recordId.slice(0, 8));
   return `${label}：${String(name)}`;
 }
@@ -297,6 +301,27 @@ export function openConflictsModal(ctx: UiContext): void {
         msg.className = 'conflict-del-note';
         msg.textContent = '雲端已將此筆紀錄刪除，但本機離線時有修改內容。';
         card.appendChild(msg);
+      } else if (c.entity === 'memo') {
+        // v2.9.0: memo 內文很長，逐欄比對不好讀 —— 兩邊各顯示前幾行，預設「保留兩份」
+        const cmp = document.createElement('div');
+        cmp.className = 'memo-conflict-cmp';
+        const side = (label: string, rec: Record<string, unknown>) => {
+          const box = document.createElement('div');
+          box.className = 'memo-conflict-side';
+          const h = document.createElement('div');
+          h.className = 'memo-conflict-label';
+          h.textContent = label + (rec.updatedByName ? `（${String(rec.updatedByName)}）` : '');
+          const pre = document.createElement('div');
+          pre.className = 'memo-conflict-body';
+          const body = String(rec.body || '');
+          pre.textContent = body.split('\n').slice(0, 8).join('\n') + (body.split('\n').length > 8 ? '\n…' : '');
+          box.appendChild(h);
+          box.appendChild(pre);
+          return box;
+        };
+        cmp.appendChild(side('本機版本', c.clientPayload || {}));
+        cmp.appendChild(side('雲端最新版', c.serverRecord || {}));
+        card.appendChild(cmp);
       } else {
         const diffs = computeChangedFields(c);
         if (diffs.length) {
@@ -352,6 +377,7 @@ export function openConflictsModal(ctx: UiContext): void {
       keepLocalBtn.className = 'btn btn-primary btn-sm';
       keepLocalBtn.textContent = '保留本機離線版';
       keepLocalBtn.addEventListener('click', async () => {
+        if (c.entity === 'memo' && !window.confirm('用本機版本覆蓋雲端版本？對方的修改會消失。')) return;
         keepLocalBtn.disabled = true;
         const res = await ctx.engine.resolveConflictKeepLocal(c.mutationId);
         if (res.ok) {
@@ -366,8 +392,32 @@ export function openConflictsModal(ctx: UiContext): void {
         }
       });
 
-      actions.appendChild(keepServerBtn);
-      actions.appendChild(keepLocalBtn);
+      if (c.entity === 'memo' && c.op !== 'delete' && c.serverRecord && !c.serverRecord.deletedAt) {
+        const keepBothBtn = document.createElement('button');
+        keepBothBtn.type = 'button';
+        keepBothBtn.className = 'btn btn-primary btn-sm';
+        keepBothBtn.textContent = '保留兩份';
+        keepBothBtn.addEventListener('click', async () => {
+          keepBothBtn.disabled = true;
+          try {
+            await ctx.engine.resolveMemoConflictKeepBoth(c.mutationId);
+            ctx.scheduleSync();
+            showToast('已採用雲端版本，你的版本另存為「（衝突副本）」', 'success');
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : '處理失敗', 'error');
+          }
+          if (ctx.engine.getConflicts().length > 0 || ctx.engine.getRejections().length > 0) openConflictsModal(ctx);
+          else closeModal();
+        });
+        keepLocalBtn.className = 'btn btn-outline btn-sm';
+        keepLocalBtn.textContent = '強制覆蓋';
+        actions.appendChild(keepServerBtn);
+        actions.appendChild(keepLocalBtn);
+        actions.appendChild(keepBothBtn);
+      } else {
+        actions.appendChild(keepServerBtn);
+        actions.appendChild(keepLocalBtn);
+      }
       card.appendChild(actions);
       list.appendChild(card);
     }
