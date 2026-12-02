@@ -34,6 +34,7 @@ const MORE_ACTIONS: Record<MoreEntryId, (ctx: UiContext) => void> = {
   recurring: (ctx) => openToolsSubtab(ctx, 'recurring'),
   sinking: (ctx) => openToolsSubtab(ctx, 'sinking'),
   utility: (ctx) => openToolsSubtab(ctx, 'utility'),
+  cash_split: (ctx) => openToolsSubtab(ctx, 'cashsplit'),
   budget_settings: (ctx) => scrollToSection(ctx, 'overview', 'budgetForm'),
   goals: (ctx) => scrollToSection(ctx, 'overview', 'overviewGoalsCard'),
   splits: (ctx) => scrollToSection(ctx, 'assets', 'assetsSplitsCard'),

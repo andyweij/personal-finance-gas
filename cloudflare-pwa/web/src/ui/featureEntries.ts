@@ -170,6 +170,18 @@ export const FEATURE_ENTRIES = [
     },
   },
   {
+    id: 'cash_split',
+    label: '現金分配計算機',
+    classic: { tab: 'tools', elementId: 'subtab-cashsplit' },
+    simple: {
+      kind: 'more',
+      group: 'planning',
+      color: '#B8860B',
+      icon: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
+      outcome: { kind: 'tab', tab: 'tools', elementId: 'subtab-cashsplit' },
+    },
+  },
+  {
     id: 'calculator',
     label: '計算機',
     classic: { elementId: 'calcFabBtn' },

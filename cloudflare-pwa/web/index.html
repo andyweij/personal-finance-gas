@@ -744,10 +744,11 @@
         </button>
         <span class="simple-subhead-title">工具</span>
       </div>
-      <div class="seg-bar cols-3" id="toolsSubtabBar">
+      <div class="seg-bar cols-4" id="toolsSubtabBar">
         <button type="button" class="seg-btn active" data-tools-sub="recurring">固定收支</button>
         <button type="button" class="seg-btn" data-tools-sub="sinking">大額攤提</button>
         <button type="button" class="seg-btn" data-tools-sub="utility">水電分攤</button>
+        <button type="button" class="seg-btn" data-tools-sub="cashsplit">現金分配</button>
       </div>
 
       <div id="subtab-recurring" style="display:flex;flex-direction:column;gap:12px">
@@ -790,6 +791,53 @@
         <div class="list-group" id="sinkingList"></div>
       </div>
 
+      <div id="subtab-cashsplit" style="display:none;flex-direction:column;gap:12px">
+        <div class="card">
+          <div class="card-header" style="margin-bottom:8px">
+            <div>
+              <div class="card-title">💰 現金分配計算機</div>
+              <div class="muted">主金額平分給參與的人，再由指定的人分擔各項費用</div>
+            </div>
+          </div>
+          <div class="field" style="margin-bottom:0">
+            <label class="section-label" for="csTotalInput">主金額（收到的現金）</label>
+            <input id="csTotalInput" type="text" inputmode="decimal" placeholder="例如 20000" autocomplete="off" class="tnum" />
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-header" style="margin-bottom:8px">
+            <div>
+              <div class="card-title">分配人員</div>
+              <div class="muted">取消勾選＝這次不參與分配</div>
+            </div>
+          </div>
+          <div class="cs-add-row">
+            <input id="csPersonNameInput" type="text" placeholder="輸入名字" maxlength="40" autocomplete="off" aria-label="新增人員名字" />
+            <button type="button" class="btn btn-tinted btn-sm" id="csAddPersonBtn">+ 新增人員</button>
+          </div>
+          <div id="csPersonList" class="cs-person-list"></div>
+        </div>
+        <div class="card">
+          <div class="card-header" style="margin-bottom:8px">
+            <div>
+              <div class="card-title">分擔費用</div>
+              <div class="muted">每個項目點選由誰分擔，金額由這些人平均扣除</div>
+            </div>
+            <button type="button" class="btn btn-tinted btn-sm" id="csAddItemBtn">+ 新增項目</button>
+          </div>
+          <div id="csItemList" class="cs-item-list"></div>
+        </div>
+        <div class="card" id="csResultCard">
+          <div class="card-header" style="margin-bottom:8px">
+            <div class="card-title">結算：每人實得</div>
+            <div style="display:flex;gap:6px">
+              <button type="button" class="btn btn-outline btn-sm" id="csResetAmountsBtn">清空金額</button>
+              <button type="button" class="btn btn-tinted btn-sm" id="csCopyBtn">複製結算</button>
+            </div>
+          </div>
+          <div id="csResult"></div>
+        </div>
+      </div>
       <div id="subtab-utility" style="display:none;flex-direction:column;gap:12px">
         <div class="card">
           <div class="card-header" style="margin-bottom:8px">

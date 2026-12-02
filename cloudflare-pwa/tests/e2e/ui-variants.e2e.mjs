@@ -126,9 +126,11 @@ try {
     await page.waitForTimeout(200);
     check('simple: quick-add sheet opens', await isOpen(page, 'quickAddBackdrop'));
     check('simple: entry form is in the sheet', (await page.evaluate(() => document.getElementById('expenseForm')?.parentElement?.id)) === 'quickAddBody');
-    check('simple: note hidden until 更多選項', !(await isVisible(page, 'noteInput')));
+    check('simple: 更多選項 starts expanded', await isVisible(page, 'noteInput'));
     await page.click('#qaMoreToggle');
-    check('simple: 更多選項 reveals note', await isVisible(page, 'noteInput'));
+    check('simple: 更多選項 collapses', !(await isVisible(page, 'noteInput')));
+    await page.click('#qaMoreToggle');
+    check('simple: 更多選項 expands again', await isVisible(page, 'noteInput'));
     await page.click('#amountCalcBtn');
     await page.waitForTimeout(150);
     check('simple: amount calculator opens', await isOpen(page, 'calcBackdrop'));
