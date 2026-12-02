@@ -3488,3 +3488,8 @@ body.memo-sheet-open { overflow: hidden; }
 .memo-conflict-side { min-width: 0; border-radius: 10px; background: var(--surface-alt); border: 0.5px solid var(--sep); padding: 8px 10px; }
 .memo-conflict-label { font-size: 12px; font-weight: 700; color: var(--text-secondary); margin-bottom: 4px; }
 .memo-conflict-body { font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: hidden; }
+
+/* v2.9.1 現金分配：金額欄位旁的計算機（兩個版本都顯示） */
+.cs-calc-btn { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 44px; height: 44px; border: none; border-radius: 12px; background: var(--primary-soft); color: var(--primary); cursor: pointer; padding: 0; }
+.cs-calc-btn.sm { width: 36px; height: 36px; border-radius: 10px; }
+.cs-item-head .cs-amount { flex: 0 0 84px; }

@@ -16,7 +16,12 @@ import {
   removeCashSplitPerson,
   type CashSplitState,
 } from '../../../shared/cashSplit';
+import { evaluateCalcExpression } from '../../../shared/calculator';
+import { openCalculatorFor } from './calculatorUi';
 import { el, escapeHtml, showToast } from './helpers';
+
+const CALC_SVG =
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01M8 19h.01M12 19h.01M16 19h.01"/></svg>';
 import type { UiContext } from './state';
 
 /** v2.6.0 的本機儲存位置（只用來搬到雲端） */
@@ -120,9 +125,25 @@ function fmt(n: number, decimals = 0): string {
   return n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: decimals });
 }
 
+/** 數字或算式（例如 1200+350、3×500）；算式不完整時當 0 */
 function parseAmount(v: string): number {
   const n = Number(v.replace(/,/g, ''));
-  return Number.isFinite(n) ? n : 0;
+  if (Number.isFinite(n)) return n;
+  const r = evaluateCalcExpression(v);
+  return r.ok && r.value !== null && Number.isFinite(r.value) ? Math.round(r.value * 100) / 100 : 0;
+}
+
+/** 離開欄位時把算式換成結果 */
+function normalizeExpressionField(input: HTMLInputElement): void {
+  const raw = input.value.trim();
+  if (!raw || Number.isFinite(Number(raw.replace(/,/g, '')))) return;
+  const r = evaluateCalcExpression(raw);
+  if (r.ok && r.value !== null && Number.isFinite(r.value)) {
+    input.value = String(Math.round(r.value * 100) / 100);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  } else {
+    showToast(r.error || '算式格式錯誤', 'error');
+  }
 }
 
 function renderPersons(): void {
@@ -167,6 +188,7 @@ function renderItems(): void {
           <input type="checkbox" data-cs-action="toggle-item" ${it.enabled ? 'checked' : ''} aria-label="這次扣除此項目" title="這次扣除此項目" />
           <input type="text" class="cs-input" data-cs-field="name" value="${escapeHtml(it.name)}" placeholder="項目名稱" maxlength="40" />
           <input type="text" class="cs-input cs-amount tnum" data-cs-field="amount" inputmode="decimal" value="${it.amount ? escapeHtml(it.amount) : ''}" placeholder="金額" aria-label="金額" />
+          <button type="button" class="cs-calc-btn sm" data-cs-action="calc" aria-label="用計算機輸入金額" title="計算機">${CALC_SVG}</button>
           <button type="button" class="icon-btn sm" data-cs-action="delete-item" aria-label="刪除項目" title="刪除項目">✕</button>
         </div>
         <div class="cs-item-bearers">
@@ -276,6 +298,8 @@ function bindOnce(ctx: UiContext): void {
   });
   window.addEventListener('pagehide', flushPending);
 
+  el('csTotalCalcBtn').addEventListener('click', () => openCalculatorFor(el<HTMLInputElement>('csTotalInput')));
+  el<HTMLInputElement>('csTotalInput').addEventListener('change', (e) => normalizeExpressionField(e.target as HTMLInputElement));
   el<HTMLInputElement>('csTotalInput').addEventListener('input', (e) => {
     state.total = parseAmount((e.target as HTMLInputElement).value);
     save(ctx);
@@ -353,6 +377,10 @@ function bindOnce(ctx: UiContext): void {
   });
   itemList.addEventListener('change', (e) => {
     const target = e.target as HTMLInputElement;
+    if (target.dataset.csField === 'amount') {
+      normalizeExpressionField(target);
+      return;
+    }
     if (target.dataset.csAction !== 'toggle-item') return;
     const row = target.closest<HTMLElement>('[data-item-id]');
     const it = row && state.items.find((x) => x.id === row.dataset.itemId);
@@ -368,6 +396,11 @@ function bindOnce(ctx: UiContext): void {
     const it = row && state.items.find((x) => x.id === row.dataset.itemId);
     if (!btn || !it) return;
     const action = btn.dataset.csAction;
+    if (action === 'calc') {
+      const input = row!.querySelector<HTMLInputElement>('[data-cs-field="amount"]');
+      if (input) openCalculatorFor(input);
+      return;
+    }
     if (action === 'toggle-bearer') {
       const pid = btn.dataset.personId!;
       it.bearerIds = it.bearerIds.includes(pid) ? it.bearerIds.filter((b) => b !== pid) : [...it.bearerIds, pid];
