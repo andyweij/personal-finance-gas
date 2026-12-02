@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.9.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.10.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0030';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0030';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.10.0：現金分配可以存多份分配單（名稱、日期），用上方選單切換；「＋ 新增」沿用目前的項目與分擔人、金額清空，「複製」整份照抄。主金額改成逐筆記錄收到的現金並自動加總。人員名單所有分配單共用，每份分配單可各自勾選誰參與。原本的資料會自動轉成一份分配單。',
+  'v2.9.1：現金分配的主金額與各項目金額旁加上計算機按鈕（經典版與簡潔版都有），也可以直接輸入算式，例如 15000+5000，離開欄位時自動換成結果。',
   'v2.9.0：Memo 可以放進共同帳本和成員一起用：新增時選帳本，列表可依帳本篩選，並顯示最後由誰編輯；「僅檢視」的成員只能看。共同帳本的 Memo 只能連結同帳本的帳，可用「⋯ → 複製到其他帳本」複製一份。兩台裝置同時改同一則 Memo 時，只勾選待辦的會自動合併；其他情況可選「保留兩份」，自己的版本另存為「（衝突副本）」。不需要資料庫遷移。',
   'v2.8.0：新增 Memo 快速筆記（工具 → Memo，簡潔版在「更多」）：支援清單、編號、待辦勾選與可折疊標題（## 標題，結尾加 > 預設收合），按 Enter 自動接續清單，自動儲存並同步到雲端。置頂的 Memo 會出現在簡潔版首頁，待辦可以直接勾選。Memo 可以連結到流水帳，用來記錄規格、保固、分期等詳細內容：明細會顯示 📝 標記，點開那筆帳可以看到相關 Memo。需執行資料庫遷移 0030。',
   'v2.7.0：現金分配計算機的人員、分擔項目與金額改為同步到雲端，換手機也看得到；頁面底部新增「刪除全部資料」，所有裝置同步後一併清除。v2.6.0 存在手機上的資料第一次打開時會自動搬到雲端。需執行資料庫遷移 0029。',

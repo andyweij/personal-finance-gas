@@ -1,5 +1,6 @@
 /**
- * v2.6.0: 現金分配計算機 —— 收到一筆現金，平分給幾個人，再由指定的人分擔各項費用。
+ * v2.6.0: 現金分配計算機 —— 收到現金，平分給幾個人，再由指定的人分擔各項費用。
+ * v2.10.0: 可以存多份「分配單」；每份的主金額由多筆收到的現金加總。人員名單所有分配單共用。
  *
  * 每人實得 = 主金額 ÷ 參與人數 − Σ（該人分擔的每個費用項目 ÷ 該項目的分擔人數）
  *
@@ -8,11 +9,17 @@
  * 純函式、不碰 DOM，方便測試。
  */
 
+/** 人員（所有分配單共用） */
 export interface CashSplitPerson {
   id: string;
   name: string;
-  /** 這次是否參與分配（取消勾選的人不分錢，也不分擔費用） */
-  included: boolean;
+}
+
+/** 一筆收到的現金 */
+export interface CashSplitIncome {
+  id: string;
+  label: string;
+  amount: number;
 }
 
 export interface CashSplitItem {
@@ -25,10 +32,32 @@ export interface CashSplitItem {
   enabled: boolean;
 }
 
+/** 一份分配單 */
+export interface CashSplitSheet {
+  id: string;
+  name: string;
+  /** YYYY-MM-DD */
+  date: string;
+  incomes: CashSplitIncome[];
+  /** 這份分配單不參與的人員 id（預設所有人都參與，新增的人員也會自動參與） */
+  excludedPersonIds: string[];
+  items: CashSplitItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface CashSplitState {
-  version: 1;
-  total: number;
+  version: 2;
   persons: CashSplitPerson[];
+  sheets: CashSplitSheet[];
+  /** 上次打開的分配單 */
+  activeSheetId: string | null;
+}
+
+/** computeCashSplit 的輸入：一份分配單攤平後的樣子 */
+export interface CashSplitComputeInput {
+  total: number;
+  persons: Array<CashSplitPerson & { included: boolean }>;
   items: CashSplitItem[];
 }
 
@@ -67,8 +96,13 @@ export interface CashSplitResult {
   payoutSum: number;
 }
 
+export const CASH_SPLIT_MAX_PERSONS = 30;
+export const CASH_SPLIT_MAX_ITEMS = 30;
+export const CASH_SPLIT_MAX_INCOMES = 20;
+export const CASH_SPLIT_MAX_SHEETS = 30;
+
 export function createEmptyCashSplitState(): CashSplitState {
-  return { version: 1, total: 0, persons: [], items: [] };
+  return { version: 2, persons: [], sheets: [], activeSheetId: null };
 }
 
 function toAmount(v: unknown): number {
@@ -80,76 +114,220 @@ function cleanText(v: unknown, max: number): string {
   return typeof v === 'string' ? v.trim().slice(0, max) : '';
 }
 
-export const CASH_SPLIT_MAX_PERSONS = 30;
-export const CASH_SPLIT_MAX_ITEMS = 50;
+function cleanDate(v: unknown, fallback: string): string {
+  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : fallback;
+}
 
-/** 把 localStorage 讀到的任意值整理成合法狀態（壞掉的資料不會讓畫面出錯） */
+function newId(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function todayYmd(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function normalizeItems(raw: unknown, personIds: Set<string>): CashSplitItem[] {
+  const out: CashSplitItem[] = [];
+  const seen = new Set<string>();
+  if (!Array.isArray(raw)) return out;
+  for (const it of raw) {
+    if (!it || typeof it !== 'object') continue;
+    const o = it as Record<string, unknown>;
+    const id = cleanText(o.id, 64);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const bearerIds = Array.isArray(o.bearerIds)
+      ? [...new Set(o.bearerIds.filter((b): b is string => typeof b === 'string' && personIds.has(b)))]
+      : [];
+    out.push({ id, name: cleanText(o.name, 40), amount: toAmount(o.amount), bearerIds, enabled: o.enabled !== false });
+    if (out.length >= CASH_SPLIT_MAX_ITEMS) break;
+  }
+  return out;
+}
+
+function normalizeIncomes(raw: unknown): CashSplitIncome[] {
+  const out: CashSplitIncome[] = [];
+  const seen = new Set<string>();
+  if (!Array.isArray(raw)) return out;
+  for (const inc of raw) {
+    if (!inc || typeof inc !== 'object') continue;
+    const o = inc as Record<string, unknown>;
+    const id = cleanText(o.id, 64);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, label: cleanText(o.label, 40), amount: toAmount(o.amount) });
+    if (out.length >= CASH_SPLIT_MAX_INCOMES) break;
+  }
+  return out;
+}
+
+function normalizePersons(raw: unknown): CashSplitPerson[] {
+  const out: CashSplitPerson[] = [];
+  const seen = new Set<string>();
+  if (!Array.isArray(raw)) return out;
+  for (const p of raw) {
+    if (!p || typeof p !== 'object') continue;
+    const o = p as Record<string, unknown>;
+    const id = cleanText(o.id, 64);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, name: cleanText(o.name, 40) || '未命名' });
+    if (out.length >= CASH_SPLIT_MAX_PERSONS) break;
+  }
+  return out;
+}
+
+/**
+ * 把儲存的任意值整理成合法狀態（壞掉的資料不會讓畫面出錯）。
+ * v2.6.0～v2.9.x 的單一分配（version 1）會轉成一份分配單，不遺失資料。
+ */
 export function normalizeCashSplitState(raw: unknown): CashSplitState {
-  const state = createEmptyCashSplitState();
   if (typeof raw === 'string') {
     try {
       raw = JSON.parse(raw);
     } catch {
-      return state;
+      return createEmptyCashSplitState();
     }
   }
+  const state = createEmptyCashSplitState();
   if (!raw || typeof raw !== 'object') return state;
   const r = raw as Record<string, unknown>;
-  state.total = toAmount(r.total);
+  const now = new Date().toISOString();
 
-  const seen = new Set<string>();
-  if (Array.isArray(r.persons)) {
-    for (const p of r.persons) {
-      if (!p || typeof p !== 'object') continue;
-      const o = p as Record<string, unknown>;
-      const id = cleanText(o.id, 64);
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      state.persons.push({ id, name: cleanText(o.name, 40) || '未命名', included: o.included !== false });
-      if (state.persons.length >= CASH_SPLIT_MAX_PERSONS) break;
+  if (r.version !== 2) {
+    // version 1：{ total, persons: [{id,name,included}], items }
+    state.persons = normalizePersons(r.persons);
+    const personIds = new Set(state.persons.map((p) => p.id));
+    const excluded = Array.isArray(r.persons)
+      ? (r.persons as Array<Record<string, unknown>>)
+          .filter((p) => p && p.included === false && personIds.has(String(p.id)))
+          .map((p) => String(p.id))
+      : [];
+    const items = normalizeItems(r.items, personIds);
+    const total = toAmount(r.total);
+    if (state.persons.length || items.length || total) {
+      const sheet: CashSplitSheet = {
+        id: 'sheet-legacy',
+        name: '分配單',
+        date: todayYmd(),
+        incomes: total ? [{ id: 'inc-legacy', label: '', amount: total }] : [],
+        excludedPersonIds: [...new Set(excluded)],
+        items,
+        createdAt: now,
+        updatedAt: now,
+      };
+      state.sheets = [sheet];
+      state.activeSheetId = sheet.id;
     }
+    return state;
   }
 
-  const itemIds = new Set<string>();
-  if (Array.isArray(r.items)) {
-    for (const it of r.items) {
-      if (!it || typeof it !== 'object') continue;
-      const o = it as Record<string, unknown>;
+  state.persons = normalizePersons(r.persons);
+  const personIds = new Set(state.persons.map((p) => p.id));
+  const sheetIds = new Set<string>();
+  if (Array.isArray(r.sheets)) {
+    for (const s of r.sheets) {
+      if (!s || typeof s !== 'object') continue;
+      const o = s as Record<string, unknown>;
       const id = cleanText(o.id, 64);
-      if (!id || itemIds.has(id)) continue;
-      itemIds.add(id);
-      const bearerIds = Array.isArray(o.bearerIds)
-        ? [...new Set(o.bearerIds.filter((b): b is string => typeof b === 'string' && seen.has(b)))]
-        : [];
-      state.items.push({
+      if (!id || sheetIds.has(id)) continue;
+      sheetIds.add(id);
+      state.sheets.push({
         id,
-        name: cleanText(o.name, 40),
-        amount: toAmount(o.amount),
-        bearerIds,
-        enabled: o.enabled !== false,
+        name: cleanText(o.name, 40) || '分配單',
+        date: cleanDate(o.date, todayYmd()),
+        incomes: normalizeIncomes(o.incomes),
+        excludedPersonIds: Array.isArray(o.excludedPersonIds)
+          ? [...new Set(o.excludedPersonIds.filter((x): x is string => typeof x === 'string' && personIds.has(x)))]
+          : [],
+        items: normalizeItems(o.items, personIds),
+        createdAt: typeof o.createdAt === 'string' ? o.createdAt : now,
+        updatedAt: typeof o.updatedAt === 'string' ? o.updatedAt : now,
       });
-      if (state.items.length >= CASH_SPLIT_MAX_ITEMS) break;
+      if (state.sheets.length >= CASH_SPLIT_MAX_SHEETS) break;
     }
   }
+  const active = typeof r.activeSheetId === 'string' ? r.activeSheetId : null;
+  state.activeSheetId = active && sheetIds.has(active) ? active : state.sheets[0]?.id ?? null;
   return state;
 }
 
 export function isEmptyCashSplitState(state: CashSplitState | null | undefined): boolean {
-  return !state || (!state.total && state.persons.length === 0 && state.items.length === 0);
+  if (!state) return true;
+  return (
+    state.persons.length === 0 &&
+    state.sheets.every((s) => s.items.length === 0 && s.incomes.every((i) => !i.amount && !i.label))
+  );
 }
 
-/** 刪除人員時一併從所有項目的分擔名單移除 */
+export function cashSplitSheetTotal(sheet: Pick<CashSplitSheet, 'incomes'>): number {
+  return Math.round(sheet.incomes.reduce((sum, i) => sum + toAmount(i.amount), 0) * 100) / 100;
+}
+
+/** 分配單 → computeCashSplit 的輸入 */
+export function cashSplitComputeInput(state: CashSplitState, sheet: CashSplitSheet): CashSplitComputeInput {
+  const excluded = new Set(sheet.excludedPersonIds);
+  return {
+    total: cashSplitSheetTotal(sheet),
+    persons: state.persons.map((p) => ({ ...p, included: !excluded.has(p.id) })),
+    items: sheet.items,
+  };
+}
+
+/**
+ * 建立新分配單。
+ * - `mode: 'copy'`：整份照抄（含金額）
+ * - `mode: 'template'`：沿用項目名稱與分擔人、不參與的人，金額清空（每月重複的分配）
+ * - `mode: 'blank'`：空白
+ */
+export function createCashSplitSheet(
+  from: CashSplitSheet | null,
+  mode: 'copy' | 'template' | 'blank',
+  name: string,
+  date = todayYmd()
+): CashSplitSheet {
+  const now = new Date().toISOString();
+  const base = mode !== 'blank' ? from : null;
+  return {
+    id: newId(),
+    name: name.trim().slice(0, 40) || '分配單',
+    date,
+    incomes:
+      mode === 'copy' && base
+        ? base.incomes.map((i) => ({ ...i, id: newId() }))
+        : [{ id: newId(), label: '', amount: 0 }],
+    excludedPersonIds: base ? [...base.excludedPersonIds] : [],
+    items: base
+      ? base.items.map((it) => ({ ...it, id: newId(), amount: mode === 'copy' ? it.amount : 0, bearerIds: [...it.bearerIds] }))
+      : [],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/** 刪除人員時一併從所有分配單的分擔名單與不參與名單移除 */
 export function removeCashSplitPerson(state: CashSplitState, personId: string): CashSplitState {
   return {
     ...state,
     persons: state.persons.filter((p) => p.id !== personId),
-    items: state.items.map((it) => ({ ...it, bearerIds: it.bearerIds.filter((b) => b !== personId) })),
+    sheets: state.sheets.map((s) => ({
+      ...s,
+      excludedPersonIds: s.excludedPersonIds.filter((x) => x !== personId),
+      items: s.items.map((it) => ({ ...it, bearerIds: it.bearerIds.filter((b) => b !== personId) })),
+    })),
   };
 }
 
-export function computeCashSplit(state: CashSplitState): CashSplitResult {
-  const total = toAmount(state.total);
-  const participants = state.persons.filter((p) => p.included);
+/** 分配單列表的排序：日期新到舊 */
+export function sortedCashSplitSheets(state: CashSplitState): CashSplitSheet[] {
+  return [...state.sheets].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+}
+
+export function computeCashSplit(input: CashSplitComputeInput): CashSplitResult {
+  const total = toAmount(input.total);
+  const participants = input.persons.filter((p) => p.included);
   const participantIds = new Set(participants.map((p) => p.id));
   const n = participants.length;
 
@@ -157,7 +335,7 @@ export function computeCashSplit(state: CashSplitState): CashSplitResult {
   const unassignedItems: CashSplitResult['unassignedItems'] = [];
   let appliedItemsTotal = 0;
 
-  for (const item of state.items) {
+  for (const item of input.items) {
     const amount = toAmount(item.amount);
     if (!item.enabled || amount === 0) continue;
     const bearers = item.bearerIds.filter((id) => participantIds.has(id));
@@ -218,11 +396,17 @@ function fmt(n: number): string {
   return rounded.toLocaleString('en-US', { maximumFractionDigits: 2 });
 }
 
-/** 可直接貼到 LINE 的結算文字 */
-export function formatCashSplitText(result: CashSplitResult): string {
+/** 可直接貼到 LINE 的結算文字；有傳分配單時加上名稱、日期與每筆收到的現金 */
+export function formatCashSplitText(result: CashSplitResult, sheet?: Pick<CashSplitSheet, 'name' | 'date' | 'incomes'>): string {
   const lines: string[] = [];
-  lines.push('💰 現金分配結算');
-  lines.push(`主金額：${fmt(result.total)} 元（${result.participantCount} 人平分，每人 ${fmt(result.participantCount ? result.total / result.participantCount : 0)} 元）`);
+  lines.push(sheet ? `💰 ${sheet.name}（${sheet.date.replace(/-/g, '/')}）` : '💰 現金分配結算');
+  const incomes = sheet?.incomes.filter((i) => i.amount) || [];
+  if (incomes.length > 1 || incomes.some((i) => i.label)) {
+    for (const i of incomes) lines.push(`  ＋ ${i.label || '現金'} ${fmt(i.amount)}`);
+  }
+  lines.push(
+    `主金額：${fmt(result.total)} 元（${result.participantCount} 人平分，每人 ${fmt(result.participantCount ? result.total / result.participantCount : 0)} 元）`
+  );
   if (result.appliedItemsTotal) lines.push(`分擔費用合計：${fmt(result.appliedItemsTotal)} 元`);
   lines.push('');
   for (const p of result.persons) {

@@ -91,7 +91,7 @@ erDiagram
 | `updated_at` | `TEXT` | `NOT NULL` | 最後更新時間 |
 | `version` | `INTEGER` | `NOT NULL DEFAULT 1` | 樂觀鎖版號 |
 | `budget_scope_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | JSON 物件，預算池：哪些支出類型要從每月預算扣，`{"subscription":bool,"fixedExpense":bool,"sinking":"off"\|"reserve"\|"actual"}`；空物件 = 只有日常花費（`0027`，v2.4.0） |
-| `cash_split_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | JSON 物件，現金分配計算機：`{"version":1,"total":number,"persons":[{id,name,included}],"items":[{id,name,amount,bearerIds,enabled}]}`；空物件 = 沒有資料（`0029`，v2.7.0） |
+| `cash_split_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | JSON 物件，現金分配計算機（`0029`，v2.7.0）。v2.10.0 起為 `{"version":2,"persons":[{id,name}],"sheets":[{id,name,date,incomes:[{id,label,amount}],excludedPersonIds,items:[{id,name,amount,bearerIds,enabled}],createdAt,updatedAt}],"activeSheetId"}`（最多 30 位人員、30 份分配單、每份 20 筆收入與 30 個項目）；舊的 version 1 讀取時自動轉成一份分配單。空物件 = 沒有資料 |
 
 ---
 

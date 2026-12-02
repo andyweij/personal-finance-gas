@@ -819,10 +819,27 @@
               <div class="muted">主金額平分給參與的人，再由指定的人分擔各項費用</div>
             </div>
           </div>
-          <div class="field" style="margin-bottom:0">
-            <label class="section-label" for="csTotalInput">主金額（收到的現金）</label>
-            <input id="csTotalInput" type="text" inputmode="decimal" placeholder="例如 20000" autocomplete="off" class="tnum" />
+          <div class="cs-sheet-bar">
+            <select id="csSheetSelect" class="memo-select" aria-label="選擇分配單"></select>
+            <button type="button" class="btn btn-tinted btn-sm" id="csSheetNewBtn" title="新增分配單（沿用目前的項目與分擔人，金額清空）">＋ 新增</button>
+            <button type="button" class="btn btn-outline btn-sm" id="csSheetCopyBtn" title="整份複製（含金額）">複製</button>
+            <button type="button" class="icon-btn sm" id="csSheetDeleteBtn" aria-label="刪除這份分配單" title="刪除這份分配單">✕</button>
           </div>
+          <div class="cs-sheet-meta">
+            <input id="csSheetName" type="text" maxlength="40" placeholder="分配單名稱，例如 12 月租金" autocomplete="off" aria-label="分配單名稱" />
+            <input id="csSheetDate" type="date" aria-label="日期" />
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-header" style="margin-bottom:8px">
+            <div>
+              <div class="card-title">主金額（收到的現金）</div>
+              <div class="muted">分次收到的現金逐筆記，自動加總；金額可輸入算式</div>
+            </div>
+            <button type="button" class="btn btn-tinted btn-sm" id="csAddIncomeBtn">＋ 新增一筆</button>
+          </div>
+          <div id="csIncomeList" class="cs-income-list"></div>
+          <div class="cs-income-total"><span class="muted">合計</span><strong class="tnum" id="csIncomeTotal">0</strong></div>
         </div>
         <div class="card">
           <div class="card-header" style="margin-bottom:8px">
