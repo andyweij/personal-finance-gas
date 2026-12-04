@@ -7,17 +7,53 @@ export const PET_STORAGE_KEY = 'finance_pet_enabled';
 export const PET_NAME = '小平安';
 
 /** web/public/pet/ 底下的圖檔（去背的 webp，全部同尺寸、同一個腳底基準） */
-export type PetPose = 'idle' | 'waving' | 'jumping' | 'review';
+/**
+ * v2.14.1：
+ * - sleep：坐著閉眼打瞌睡（由往下看的 look-180 修圖，眼睛改成閉上）
+ * - sleep-lying：趴著睡
+ * - hop-left / hop-right：側身往左／往右跳（空中那一格）
+ */
+export type PetPose = 'idle' | 'waving' | 'jumping' | 'review' | 'sleep' | 'sleep-lying' | 'hop-left' | 'hop-right';
 /** 16 個視線方向：0 = 往上看，順時針每 22.5 度一張（以螢幕方向為準） */
 export const PET_LOOK_FRAMES = [
   '000', '022', '045', '067', '090', '112', '135', '157',
   '180', '202', '225', '247', '270', '292', '315', '337',
 ] as const;
 export type PetLookFrame = (typeof PET_LOOK_FRAMES)[number];
-export type PetSprite = PetPose | `look-${PetLookFrame}`;
+/** v2.14.1：多格動作（取自「完整動作定格」總表）：工作中 6 格（同步、更新股價時循環）、失落 8 格（超支、失敗時） */
+export const PET_WORK_FRAMES = ['work-01', 'work-02', 'work-03', 'work-04', 'work-05', 'work-06'] as const;
+export const PET_SAD_FRAMES = ['sad-01', 'sad-02', 'sad-03', 'sad-04', 'sad-05', 'sad-06', 'sad-07', 'sad-08'] as const;
+export type PetFrameSprite = (typeof PET_WORK_FRAMES)[number] | (typeof PET_SAD_FRAMES)[number];
+export type PetSprite = PetPose | `look-${PetLookFrame}` | PetFrameSprite;
 
-export const PET_POSES: PetPose[] = ['idle', 'waving', 'jumping', 'review'];
-export const PET_ALL_SPRITES: PetSprite[] = [...PET_POSES, ...PET_LOOK_FRAMES.map((f) => `look-${f}` as const)];
+export const PET_POSES: PetPose[] = ['idle', 'waving', 'jumping', 'review', 'sleep', 'sleep-lying', 'hop-left', 'hop-right'];
+
+/** 橫向的圖畫在 1.5 倍寬的畫布上（247×202，高度與腳底基準相同），顯示時往左右各多出 25% */
+export const PET_WIDE_SPRITES: ReadonlySet<PetSprite> = new Set<PetSprite>(['sleep-lying', 'hop-left', 'hop-right']);
+
+/** 有方向的圖不能左右翻面（視線圖、側身跳） */
+export function petSpriteHasDirection(sprite: PetSprite): boolean {
+  return sprite.startsWith('look-') || sprite.startsWith('hop-');
+}
+
+/** 往 dx 方向跳時空中用哪一張 */
+export function petHopSprite(dx: number): 'hop-left' | 'hop-right' {
+  return dx < 0 ? 'hop-left' : 'hop-right';
+}
+export const PET_ALL_SPRITES: PetSprite[] = [
+  ...PET_POSES,
+  ...PET_LOOK_FRAMES.map((f) => `look-${f}` as const),
+  ...PET_WORK_FRAMES,
+  ...PET_SAD_FRAMES,
+];
+
+/**
+ * 失落的播放順序：低下頭（01→05）、停在最低的那格一下、再慢慢抬頭（06→08）。
+ * 每一項是 [圖, 停留毫秒]。
+ */
+export function petSadSequence(holdMs = 1400, stepMs = 150): Array<[PetFrameSprite, number]> {
+  return PET_SAD_FRAMES.map((f, i) => [f, i === 4 ? holdMs : stepMs]);
+}
 
 export function petSpriteUrl(sprite: PetSprite): string {
   return `/pet/${sprite}.webp`;

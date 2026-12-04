@@ -65,3 +65,26 @@ describe('pet menu messages', () => {
       for (const p of ['busy', 'done', 'fail'] as const) expect(petTaskMessage(a, p).length).toBeGreaterThan(0);
   });
 });
+
+describe('v2.14.1 sprites', () => {
+  it('hops sideways with the side-view sprites, and never mirrors directional sprites', async () => {
+    const { petHopSprite, petSpriteHasDirection, PET_WIDE_SPRITES } = await import('../web/src/ui/petLogic');
+    expect(petHopSprite(-30)).toBe('hop-left');
+    expect(petHopSprite(30)).toBe('hop-right');
+    expect(petSpriteHasDirection('hop-left')).toBe(true);
+    expect(petSpriteHasDirection('look-090')).toBe(true);
+    expect(petSpriteHasDirection('sleep-lying')).toBe(false);
+    expect([...PET_WIDE_SPRITES].sort()).toEqual(['hop-left', 'hop-right', 'sleep-lying']);
+  });
+});
+
+describe('v2.14.1 multi-frame actions', () => {
+  it('plays 失落 down, holds the lowest frame, then back up', async () => {
+    const { petSadSequence, PET_SAD_FRAMES, PET_WORK_FRAMES, PET_ALL_SPRITES } = await import('../web/src/ui/petLogic');
+    const seq = petSadSequence(1000, 100);
+    expect(seq.map(([f]) => f)).toEqual([...PET_SAD_FRAMES]);
+    expect(seq[4]).toEqual(['sad-05', 1000]);
+    expect(seq.filter(([, ms]) => ms === 100)).toHaveLength(7);
+    for (const f of [...PET_SAD_FRAMES, ...PET_WORK_FRAMES]) expect(PET_ALL_SPRITES).toContain(f);
+  });
+});

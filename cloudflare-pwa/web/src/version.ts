@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.14.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.14.1';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0032';
@@ -10,6 +10,7 @@ export const DB_SCHEMA_VERSION = '0032';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.14.1：小平安睡覺改成真的在睡：先打瞌睡點頭、閉上眼睛，再趴下來睡，頭上慢慢飄出 z（原本是低頭往下看的圖）。左右閒逛時改用側身跳的圖，看得出是往左或往右跳。同步、更新股價時牠會「工作中」前腳忙著動；超支或失敗時「失落」地低下頭再慢慢抬起來。不需要資料庫遷移。',
   'v2.14.0：點小平安會跳出快捷選單：記一筆、立即同步、更新股價（有持股時）、本月預算、隱藏／顯示金額、去睡覺。同步和更新股價時牠會托著下巴等，完成跳一下、失敗垂頭喪氣；離線時這兩項不能按。點牠本身、選單外面或按 Esc 關閉；按住拖曳照舊。不需要資料庫遷移。',
   'v2.13.0：新增推播通知（設定 → 通知）：每日記帳提醒（今天還沒記帳時，在你選的時間提醒一次）與預算提醒（本月預算用到 80%、超過 100% 時各通知一次，晚上 10 點到早上 8 點不打擾）。通知內容不含金額。每台裝置各自開關；iPhone 需先「加入主畫面」並使用 iOS 16.4 以上。需執行資料庫遷移 0032，並設定 VAPID 金鑰與每小時的排程。',
   'v2.12.1：小平安可以按住拖到畫面任何地方，放開後停在那裡，位置會記住（設定裡可以「放回底部」）。轉頭改成一格一格轉過去，換圖改成淡入淡出，跳躍加上蹲下蓄力、空中前傾與落地回彈，看起來更流暢。閒著時會換更多姿勢：歪頭、抬頭、托下巴、小揮手、伸懶腰、抖一抖、轉身，太久沒操作會打瞌睡。捲動畫面時改成變半透明，不再整隻消失。不需要資料庫遷移。',

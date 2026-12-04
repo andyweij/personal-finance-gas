@@ -5,12 +5,13 @@
  * - 手指點畫面（電腦上是滑鼠移動）時，轉頭看向那裡；轉頭會一格一格經過中間的角度（petTurnPath）。
  * - 點牠會跳一下並說一句話，內容跟著本月預算使用率（隱藏金額時不說數字）。
  * - v2.14.0：點牠同時跳出快捷選單（記一筆、立即同步、更新股價、本月預算、隱藏金額、去睡覺）；
- *   同步與更新股價進行中牠會托著下巴等，完成跳一下，失敗垂頭喪氣。實際動作由 main.ts 用 setPetActions 提供。
+ *   同步與更新股價進行中牠會「工作中」（前腳忙著動），完成跳一下，失敗或超支時「失落」低頭再慢慢抬頭。實際動作由 main.ts 用 setPetActions 提供。
  * - 按住可以拖到畫面任何地方，放開後停在那裡（位置記在這台裝置，設定裡可以放回底部）；閒逛時在那一列左右跳。
  * - 打開 App／解鎖時揮手打招呼；記一筆收入會跳起來；超支時垂頭喪氣；打開總覽時托著下巴思考。
  * - 捲動畫面時變半透明、點不到，停下來再恢復，不會擋住要點的東西。
  * - 閒著時輪流換姿勢：歪頭、抬頭看、托下巴想事情、小揮手、伸懶腰、抖一抖、轉身（左右翻面）；
- *   一陣子沒操作會低頭打瞌睡（Zzz），點畫面就醒來。
+ *   一陣子沒操作（或選單按「去睡覺」）會先往下看、點兩下頭、閉上眼睛，再趴下來睡，頭上飄出 z；點畫面就醒來伸懶腰。
+ * - 左右閒逛時先轉頭看要去的方向，空中換成側身跳的圖。
  *
  * 動畫：兩張圖疊在一起交叉淡入換圖（不會一格一格硬切）；跳躍用 requestAnimationFrame 逐格計算
  * 「蹲下蓄力 → 起跳拉長 → 空中弧線＋身體前傾 → 落地壓扁回彈」，只有在空中時水平移動。
@@ -27,6 +28,8 @@ import { todayInTimeZone } from '../../../shared/dates';
 import { resolveActiveLedger } from './ledgerUi';
 import {
   PET_ALL_SPRITES,
+  PET_WORK_FRAMES,
+  PET_WIDE_SPRITES,
   PET_NAME,
   isIncomeType,
   isPetDrag,
@@ -35,11 +38,14 @@ import {
   petFractionToPosition,
   petBudgetMessage,
   petGreeting,
+  petHopSprite,
   petMenuItems,
   petMenuPlacement,
   petMoodFromBudget,
   petPositionToFraction,
   petRoamTarget,
+  petSadSequence,
+  petSpriteHasDirection,
   petSpriteUrl,
   petTaskMessage,
   petTapMessage,
@@ -189,12 +195,13 @@ function showSprite(run: PetRuntime, sprite: PetSprite, fadeMs = FADE_MS): void 
   run.current = sprite;
   run.root.dataset.sprite = sprite;
   run.sprite.classList.toggle('breathing', sprite === 'idle');
-  run.sprite.classList.toggle('mirrored', run.mirrored && !sprite.startsWith('look-'));
+  run.sprite.classList.toggle('mirrored', run.mirrored && !petSpriteHasDirection(sprite));
   const fade = reducedMotion() ? 0 : fadeMs;
   const next = run.front === 0 ? 1 : 0;
   const incoming = run.frames[next];
   const outgoing = run.frames[run.front];
   incoming.src = petSpriteUrl(sprite);
+  incoming.classList.toggle('wide', PET_WIDE_SPRITES.has(sprite));
   incoming.style.transitionDuration = `${fade}ms`;
   outgoing.style.transitionDuration = `${fade}ms`;
   incoming.classList.add('on');
@@ -366,8 +373,10 @@ interface HopPlan {
   stride: number;
   height: number;
   hopMs: number;
-  /** 在地上時的圖（蓄力、落地），空中一律用 jumping */
+  /** 在地上時的圖（蓄力、落地） */
   groundSprite: PetSprite;
+  /** 空中的圖（預設 jumping；左右閒逛時是側身跳） */
+  airSprite?: PetSprite;
 }
 
 /**
@@ -423,7 +432,7 @@ function hop(run: PetRuntime, plan: HopPlan): Promise<boolean> {
         phase = 'ground';
       }
       if (phase !== lastPhase) {
-        setPose(run, phase === 'air' ? 'jumping' : plan.groundSprite, 90);
+        setPose(run, phase === 'air' ? (plan.airSprite ?? 'jumping') : plan.groundSprite, 90);
         lastPhase = phase;
       }
       if (plan.stride !== 0) placeAt(run, startX + plan.stride * travelled);
@@ -480,7 +489,14 @@ async function roam(run: PetRuntime): Promise<void> {
   hideBubble(run);
   if (!(await turnTo(run, facing))) return;
   if (!(await wait(run, 160))) return;
-  const done = await hop(run, { hops, stride: distance / hops, height: 16, hopMs: HOP_MS, groundSprite: facing });
+  const done = await hop(run, {
+    hops,
+    stride: distance / hops,
+    height: 16,
+    hopMs: HOP_MS,
+    groundSprite: facing,
+    airSprite: petHopSprite(distance),
+  });
   if (!done) return;
   savePosition(run);
   if (!(await wait(run, 220))) return;
@@ -569,20 +585,93 @@ async function turnAround(run: PetRuntime): Promise<void> {
   backToIdle(run);
 }
 
+/** 失落（超支、失敗）：低頭、停一下、慢慢抬頭，再坐回去 */
+async function droop(run: PetRuntime): Promise<void> {
+  const token = ++run.motionToken;
+  const seq = petSadSequence();
+  run.busyUntil = Date.now() + seq.reduce((sum, [, ms]) => sum + ms, 0) + 400;
+  setBody(run, 0, 1, 1, 0);
+  for (const [frame, ms] of seq) {
+    if (token !== run.motionToken || run.drag) return;
+    setPose(run, frame, 90);
+    if (!(await wait(run, ms))) return;
+  }
+  if (token === run.motionToken && !run.drag) backToIdle(run);
+}
+
+/** 工作中（同步、更新股價）：6 格循環，直到工作結束 */
+async function workLoop(run: PetRuntime, action: PetMenuAction): Promise<void> {
+  let i = 0;
+  while (rt === run && run.task === action && !run.drag) {
+    setPose(run, PET_WORK_FRAMES[i % PET_WORK_FRAMES.length], 60);
+    i++;
+    if (!(await wait(run, 170))) return;
+  }
+}
+
+/** 打瞌睡：往下看 → 點兩下頭 → 閉上眼睛，頭上飄 z */
 function fallAsleep(run: PetRuntime): void {
   run.sleeping = true;
   run.busyUntil = Number.POSITIVE_INFINITY;
-  run.sprite.classList.add('sleeping');
+  hideBubble(run);
+  const token = ++run.motionToken;
+  const still = () => rt === run && run.sleeping && token === run.motionToken;
   void turnTo(run, 'look-180');
-  say(run, 'Zzz…', 60_000);
+  const nod = (at: number) =>
+    later(run, at, () => {
+      if (!still()) return;
+      animateSprite(
+        run,
+        [
+          { transform: 'translateY(0) rotate(0deg)' },
+          { transform: 'translateY(3px) rotate(2deg)', offset: 0.55 },
+          { transform: 'translateY(0) rotate(0deg)' },
+        ],
+        620
+      );
+    });
+  nod(500);
+  nod(1300);
+  // eyes close while still sitting…
+  later(run, 2100, () => {
+    if (!still()) return;
+    setPose(run, 'sleep', 380);
+  });
+  // …then it lies down: sink a little, swap to the lying sprite, settle
+  later(run, 3500, () => {
+    if (!still()) return;
+    animateSprite(
+      run,
+      [
+        { transform: 'translateY(0) scale(1, 1)' },
+        { transform: 'translateY(4px) scale(1.04, 0.9)', offset: 0.5 },
+        { transform: 'translateY(0) scale(1, 1)' },
+      ],
+      520
+    );
+    later(run, 200, () => {
+      if (!still()) return;
+      setPose(run, 'sleep-lying', 320);
+      run.sprite.classList.add('sleeping');
+      run.root.classList.add('asleep');
+    });
+  });
+}
+
+/** 清掉睡覺狀態（不播醒來動作） */
+function clearSleep(run: PetRuntime): void {
+  run.sleeping = false;
+  run.motionToken++;
+  run.sprite.classList.remove('sleeping');
+  run.root.classList.remove('asleep');
+  hideBubble(run);
+  run.busyUntil = 0;
 }
 
 function wakeUp(run: PetRuntime): void {
   if (!run.sleeping) return;
-  run.sleeping = false;
-  run.sprite.classList.remove('sleeping');
-  hideBubble(run);
-  run.busyUntil = 0;
+  clearSleep(run);
+  backToIdle(run);
   stretch(run);
 }
 
@@ -601,7 +690,7 @@ function idleAction(run: PetRuntime): void {
     return;
   }
   if ((mood === 'sad' || mood === 'worried') && r < 0.15) {
-    holdPose(run, 'look-180', 2200, true); // 垂頭喪氣
+    void droop(run); // 垂頭喪氣
     return;
   }
   // weights: roam 26, glance 18, tilt 12, think 10, look up 8, turn around 8, stretch 7, shake 6, small wave 5
@@ -811,7 +900,7 @@ async function runTask(run: PetRuntime, action: 'sync' | 'stocks', task: () => P
   run.motionToken++;
   run.busyUntil = Number.POSITIVE_INFINITY;
   setBody(run, 0, 1, 1, 0);
-  setPose(run, 'review');
+  void workLoop(run, action);
   say(run, petTaskMessage(action, 'busy'), 60_000);
   let result: PetTaskResult;
   try {
@@ -829,7 +918,7 @@ async function runTask(run: PetRuntime, action: 'sync' | 'stocks', task: () => P
     jump(run, 30);
     say(run, petTaskMessage(action, 'done'));
   } else {
-    holdPose(run, 'look-180', 2400, true);
+    void droop(run);
     say(run, petTaskMessage(action, 'fail'), 3200);
   }
 }
@@ -839,10 +928,8 @@ function onDragStart(run: PetRuntime, e: PointerEvent): void {
   if (e.button !== 0 || isConcealed()) return;
   run.lastActivity = Date.now();
   if (run.sleeping) {
-    run.sleeping = false;
-    run.sprite.classList.remove('sleeping');
-    hideBubble(run);
-    run.busyUntil = 0;
+    clearSleep(run);
+    backToIdle(run);
   }
   e.preventDefault(); // no text selection / image drag ghost
   run.sprite.setPointerCapture(e.pointerId);
@@ -957,6 +1044,14 @@ function mount(): void {
   const frames: [HTMLImageElement, HTMLImageElement] = [makeFrame(true), makeFrame(false)];
   body.appendChild(sprite);
   root.appendChild(bubble);
+  const zzz = document.createElement('div');
+  zzz.className = 'pet-zzz';
+  for (const ch of ['z', 'z', 'Z']) {
+    const z = document.createElement('span');
+    z.textContent = ch;
+    zzz.appendChild(z);
+  }
+  root.appendChild(zzz);
   root.appendChild(body);
   document.body.appendChild(root);
 
@@ -1091,7 +1186,7 @@ export function petOnEntrySaved(type: string): void {
   // let the quick-add sheet close first so the reaction is visible
   later(run, 350, () => {
     if (income) jump(run, 40);
-    else if (mood === 'sad') holdPose(run, 'look-180', 2200, true);
+    else if (mood === 'sad') void droop(run);
     else jump(run, 16);
     say(run, petEntryMessage(income ? 'income' : 'expense', mood));
   });
