@@ -4,6 +4,8 @@
  * - 平常坐著呼吸；每隔幾秒四處張望，或往左右跳幾步換位置。
  * - 手指點畫面（電腦上是滑鼠移動）時，轉頭看向那裡；轉頭會一格一格經過中間的角度（petTurnPath）。
  * - 點牠會跳一下並說一句話，內容跟著本月預算使用率（隱藏金額時不說數字）。
+ * - v2.14.0：點牠同時跳出快捷選單（記一筆、立即同步、更新股價、本月預算、隱藏金額、去睡覺）；
+ *   同步與更新股價進行中牠會托著下巴等，完成跳一下，失敗垂頭喪氣。實際動作由 main.ts 用 setPetActions 提供。
  * - 按住可以拖到畫面任何地方，放開後停在那裡（位置記在這台裝置，設定裡可以放回底部）；閒逛時在那一列左右跳。
  * - 打開 App／解鎖時揮手打招呼；記一筆收入會跳起來；超支時垂頭喪氣；打開總覽時托著下巴思考。
  * - 捲動畫面時變半透明、點不到，停下來再恢復，不會擋住要點的東西。
@@ -31,17 +33,22 @@ import {
   lookFrameForOffset,
   petEntryMessage,
   petFractionToPosition,
+  petBudgetMessage,
   petGreeting,
+  petMenuItems,
+  petMenuPlacement,
   petMoodFromBudget,
   petPositionToFraction,
   petRoamTarget,
   petSpriteUrl,
+  petTaskMessage,
   petTapMessage,
   petTurnPath,
   readPetEnabled,
   readPetPosition,
   writePetEnabled,
   writePetPosition,
+  type PetMenuAction,
   type PetMood,
   type PetSprite,
 } from './petLogic';
@@ -108,12 +115,37 @@ interface PetRuntime {
   abort: AbortController;
   wasConcealed: boolean;
   observer: MutationObserver;
+  menu: PetMenu | null;
+  /** 同步或更新股價進行中 */
+  task: PetMenuAction | null;
+}
+
+interface PetMenu {
+  el: HTMLDivElement;
+  abort: AbortController;
+}
+
+export interface PetTaskResult {
+  ok: boolean;
+  /** 失敗原因（小平安會說出來） */
+  message?: string;
+}
+
+/** main.ts 提供的實際動作：小平安只負責選單和反應 */
+export interface PetActionHandlers {
+  add: () => void;
+  sync: () => Promise<PetTaskResult>;
+  stocks: () => Promise<PetTaskResult>;
+  budget: () => void;
+  mask: () => void;
+  hasStocks: () => boolean;
 }
 
 let petCtx: UiContext | null = null;
 let rt: PetRuntime | null = null;
 let preloaded = false;
 let overviewHintShown = false;
+let actions: PetActionHandlers | null = null;
 
 const reducedMotion = (): boolean =>
   typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -555,7 +587,7 @@ function wakeUp(run: PetRuntime): void {
 }
 
 function idleAction(run: PetRuntime): void {
-  if (run.drag || run.sleeping || document.hidden || isConcealed() || Date.now() < run.busyUntil) return;
+  if (run.drag || run.sleeping || run.menu || run.task || document.hidden || isConcealed() || Date.now() < run.busyUntil) return;
   if (run.root.classList.contains('scrolling')) return;
   if (Date.now() - run.lastActivity > SLEEP_AFTER_MS) {
     fallAsleep(run);
@@ -628,9 +660,178 @@ function onPointer(run: PetRuntime, e: PointerEvent): void {
 
 function onTap(run: PetRuntime): void {
   if (isConcealed()) return;
+  if (run.menu) {
+    closeMenu(run);
+    return;
+  }
   const { mood, pct } = currentMood();
+  const message = petTapMessage(mood, pct, Boolean(petCtx?.state.masked), Math.random());
+  if (run.task) {
+    // still working: just say what it is doing
+    say(run, petTaskMessage(run.task === 'stocks' ? 'stocks' : 'sync', 'busy'));
+    return;
+  }
   jump(run);
-  say(run, petTapMessage(mood, pct, Boolean(petCtx?.state.masked), Math.random()));
+  if (actions) openMenu(run, message);
+  else say(run, message);
+}
+
+/* ------------------------------------------------------------------ 快捷選單 */
+
+function openMenu(run: PetRuntime, message: string): void {
+  closeMenu(run);
+  hideBubble(run);
+  const ctx = petCtx;
+  const items = petMenuItems({
+    authenticated: Boolean(ctx?.state.authenticated),
+    online: typeof navigator === 'undefined' || navigator.onLine !== false,
+    masked: Boolean(ctx?.state.masked),
+    hasStocks: actions?.hasStocks() ?? false,
+    busy: run.task,
+  });
+  const menu = document.createElement('div');
+  menu.className = 'pet-menu';
+  menu.id = 'petMenu';
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', `${PET_NAME}的快捷選單`);
+  const head = document.createElement('div');
+  head.className = 'pet-menu-head';
+  head.textContent = message;
+  menu.appendChild(head);
+  for (const item of items) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pet-menu-item';
+    btn.setAttribute('role', 'menuitem');
+    btn.dataset.petAction = item.action;
+    btn.disabled = item.disabled;
+    const icon = document.createElement('span');
+    icon.className = 'pet-menu-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = item.icon;
+    const label = document.createElement('span');
+    label.className = 'pet-menu-label';
+    label.textContent = item.label;
+    btn.appendChild(icon);
+    btn.appendChild(label);
+    if (item.hint) {
+      const hint = document.createElement('span');
+      hint.className = 'pet-menu-hint';
+      hint.textContent = item.hint;
+      btn.appendChild(hint);
+    }
+    btn.addEventListener('click', () => void runMenuAction(run, item.action));
+    menu.appendChild(btn);
+  }
+  document.body.appendChild(menu);
+
+  const rect = run.sprite.getBoundingClientRect();
+  const place = petMenuPlacement(
+    rect,
+    { width: menu.offsetWidth, height: menu.offsetHeight },
+    { width: window.innerWidth, height: window.innerHeight }
+  );
+  menu.style.left = `${place.left}px`;
+  menu.style.top = `${place.top}px`;
+  menu.classList.toggle('below', place.below);
+  // origin toward the pet so it grows out of it
+  menu.style.transformOrigin = `${Math.round(rect.left + rect.width / 2 - place.left)}px ${place.below ? 0 : '100%'}`;
+  requestAnimationFrame(() => menu.classList.add('open'));
+
+  const abort = new AbortController();
+  const opts = { signal: abort.signal, capture: true } as const;
+  window.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (e.target instanceof Node && (menu.contains(e.target) || run.sprite.contains(e.target))) return;
+      closeMenu(run);
+    },
+    opts
+  );
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key === 'Escape') closeMenu(run);
+    },
+    opts
+  );
+  window.addEventListener('scroll', () => closeMenu(run), { signal: abort.signal, passive: true });
+  window.addEventListener('resize', () => closeMenu(run), { signal: abort.signal });
+  run.menu = { el: menu, abort };
+  run.busyUntil = Math.max(run.busyUntil, Date.now() + 600);
+}
+
+function closeMenu(run: PetRuntime): void {
+  const menu = run.menu;
+  if (!menu) return;
+  run.menu = null;
+  menu.abort.abort();
+  menu.el.classList.remove('open');
+  const node = menu.el;
+  window.setTimeout(() => node.remove(), 160);
+}
+
+async function runMenuAction(run: PetRuntime, action: PetMenuAction): Promise<void> {
+  const handlers = actions;
+  closeMenu(run);
+  if (!handlers || rt !== run) return;
+  run.lastActivity = Date.now();
+  switch (action) {
+    case 'add':
+      handlers.add();
+      return;
+    case 'budget':
+      handlers.budget();
+      run.motionToken++;
+      setBody(run, 0, 1, 1, 0);
+      holdPose(run, 'review', 2400);
+      say(run, petBudgetMessage(petCtx ? currentBudgetUsagePct(petCtx) : null, Boolean(petCtx?.state.masked)));
+      return;
+    case 'mask':
+      handlers.mask();
+      jump(run, 14);
+      say(run, petCtx?.state.masked ? '好，我不偷看' : '數字回來了！');
+      return;
+    case 'sleep':
+      run.motionToken++;
+      setBody(run, 0, 1, 1, 0);
+      fallAsleep(run);
+      return;
+    case 'sync':
+    case 'stocks':
+      await runTask(run, action, action === 'sync' ? handlers.sync : handlers.stocks);
+      return;
+  }
+}
+
+/** 同步／更新股價：等待時托著下巴，成功跳一下，失敗垂頭喪氣 */
+async function runTask(run: PetRuntime, action: 'sync' | 'stocks', task: () => Promise<PetTaskResult>): Promise<void> {
+  if (run.task) return;
+  run.task = action;
+  run.motionToken++;
+  run.busyUntil = Number.POSITIVE_INFINITY;
+  setBody(run, 0, 1, 1, 0);
+  setPose(run, 'review');
+  say(run, petTaskMessage(action, 'busy'), 60_000);
+  let result: PetTaskResult;
+  try {
+    result = await task();
+  } catch (err) {
+    result = { ok: false, message: err instanceof Error ? err.message : undefined };
+  }
+  if (rt !== run) return;
+  run.task = null;
+  run.busyUntil = 0;
+  run.lastActivity = Date.now();
+  if (run.drag) return;
+  if (result.ok) {
+    backToIdle(run);
+    jump(run, 30);
+    say(run, petTaskMessage(action, 'done'));
+  } else {
+    holdPose(run, 'look-180', 2400, true);
+    say(run, petTaskMessage(action, 'fail'), 3200);
+  }
 }
 
 /** 按住小平安：移動超過幾 px 就是拖曳，否則放開時當成點一下 */
@@ -665,6 +866,7 @@ function onDragMove(run: PetRuntime, e: PointerEvent): void {
   if (!d.moved) {
     if (!isPetDrag(dx, dy)) return;
     d.moved = true;
+    closeMenu(run);
     run.motionToken++; // stop any hop in progress
     run.root.classList.add('dragging');
     hideBubble(run);
@@ -782,10 +984,15 @@ function mount(): void {
     scrollTimer: null,
     abort,
     wasConcealed: isConcealed(),
+    menu: null,
+    task: null,
     observer: new MutationObserver(() => {
       const concealed = isConcealed();
       if (run.wasConcealed && !concealed) later(run, 450, () => greet(run)); // just unlocked / signed in
-      if (concealed) hideBubble(run);
+      if (concealed) {
+        hideBubble(run);
+        closeMenu(run);
+      }
       run.wasConcealed = concealed;
     }),
   };
@@ -815,6 +1022,7 @@ function unmount(): void {
   const run = rt;
   if (!run) return;
   rt = null;
+  closeMenu(run);
   run.abort.abort();
   run.observer.disconnect();
   for (const id of run.timers) window.clearTimeout(id);
@@ -846,6 +1054,11 @@ export function setPetEnabled(enabled: boolean): void {
   else unmount();
 }
 
+/** main.ts 提供選單裡各項目的實際動作 */
+export function setPetActions(handlers: PetActionHandlers): void {
+  actions = handlers;
+}
+
 export function initPet(ctx: UiContext): void {
   petCtx = ctx;
   if (isPetEnabled()) mount();
@@ -854,7 +1067,8 @@ export function initPet(ctx: UiContext): void {
 /** 換分頁時：打開總覽／資產時托著下巴看一看 */
 export function petOnTabChange(tab: AppUiState['activeTab']): void {
   const run = rt;
-  if (!run || run.drag || isConcealed()) return;
+  if (run) closeMenu(run);
+  if (!run || run.drag || isConcealed() || run.task) return;
   if (run.sleeping) wakeUp(run);
   if (tab === 'overview' || tab === 'assets') {
     run.motionToken++;
