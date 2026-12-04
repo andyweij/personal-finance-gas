@@ -439,6 +439,16 @@ export interface NetWorthHistory {
   savingsRate: number; // 0..1 ratio stored in DB
   note: string;
   updatedAt: string;
+  /**
+   * v2.11.0 (0031): TWD value per sub-category at snapshot time (資產 under `assets`, 負債 under `liabilities`).
+   * null = snapshot taken before 0031 (only the totals above are known).
+   */
+  breakdown?: NetWorthBreakdown | null;
+}
+
+export interface NetWorthBreakdown {
+  assets: Record<string, number>;
+  liabilities: Record<string, number>;
 }
 
 export interface RentUtilityRecord {

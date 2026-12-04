@@ -347,6 +347,7 @@ async function bootstrap(): Promise<void> {
     networthChartMode: 'line',
     networthChartRange: '12m',
     networthChartSelectedYm: null,
+    networthCustomEditorOpen: false,
     stocksSubtab: 'holdings',
     dividendCalendarYear: getDatePartsInTimeZone(now).year,
     dividendCalendarSelectedMonth: null,

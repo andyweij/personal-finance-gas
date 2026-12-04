@@ -220,7 +220,8 @@ erDiagram
 #### 9. `networth_history`（每月淨資產歷史快照）
 - **主鍵**：`PRIMARY KEY (user_id, year_month)`
 - **索引**：`idx_networth_user_updated (user_id, updated_at)`
-- **欄位**：`user_id`, `year_month`, `snapshot_date`, `total_assets`, `total_liabilities`, `net_worth`, `high_liquidity_assets`, `investment_assets`, `insurance_assets`, `monthly_income`, `monthly_consumption`, `savings_rate`, `note`, `updated_at`。
+- **欄位**：`user_id`, `year_month`, `snapshot_date`, `total_assets`, `total_liabilities`, `net_worth`, `high_liquidity_assets`, `investment_assets`, `insurance_assets`, `monthly_income`, `monthly_consumption`, `savings_rate`, `note`, `updated_at`, `breakdown_json`（`0031`，v2.11.0）。
+- **`breakdown_json`**：`TEXT NOT NULL DEFAULT '{}'`，快照當下各細分類的台幣金額 `{"assets":{"活存":…,"台股":…},"liabilities":{"房貸餘額":…}}`，供「自訂淨資產統計」自由勾選分類；`'{}'` 表示 0031 之前的快照（只有合計，只能推算投資類整組、保單、負債全部的組合）。
 - **口徑**：僅彙總 `isAssetIncludedInNetWorth === true`（排除觀察清單、獨立帳本與單筆排除項目）與 `include_in_net_worth = 1` 帳本的流水收支。
 
 ---
@@ -311,6 +312,7 @@ flowchart LR
 | `0028` | `0028_cashflow_sinking_link.sql` | `cashflow_logs` 新增 `sinking_item_id TEXT`（「稅金與大額」對應的攤提；未對應攤提的大額支出改為當月計入月度總支出，v2.5.0） |
 | `0029` | `0029_cash_split.sql` | `app_settings` 新增 `cash_split_json TEXT NOT NULL DEFAULT '{}'`（現金分配計算機的人員、分擔項目與金額改為同步到雲端，v2.7.0） |
 | `0030` | `0030_memos.sql` | 新增 `memos` 資料表（Memo 快速筆記：Markdown 內文、置頂、顏色、標籤、`linked_cashflow_ids_json` 連結的流水帳 id；複合主鍵 `(user_id, id)`，v2.8.0） |
+| `0031` | `0031_networth_breakdown.sql` | `networth_history` 新增 `breakdown_json TEXT NOT NULL DEFAULT '{}'`（月底快照各細分類金額，供自訂淨資產統計；未遷移時快照照常寫入合計，v2.11.0） |
 
 ---
 
