@@ -1,0 +1,132 @@
+/**
+ * v2.12.0: 小平安（App 裡的巴哥犬）的純函式：開關設定、視線方向、心情與台詞。
+ * 畫面與動畫在 petUi.ts；這裡不碰 DOM，方便測試。
+ */
+
+export const PET_STORAGE_KEY = 'finance_pet_enabled';
+export const PET_NAME = '小平安';
+
+/** web/public/pet/ 底下的圖檔（去背的 webp，全部同尺寸、同一個腳底基準） */
+export type PetPose = 'idle' | 'waving' | 'jumping' | 'review';
+/** 16 個視線方向：0 = 往上看，順時針每 22.5 度一張（以螢幕方向為準） */
+export const PET_LOOK_FRAMES = [
+  '000', '022', '045', '067', '090', '112', '135', '157',
+  '180', '202', '225', '247', '270', '292', '315', '337',
+] as const;
+export type PetLookFrame = (typeof PET_LOOK_FRAMES)[number];
+export type PetSprite = PetPose | `look-${PetLookFrame}`;
+
+export const PET_POSES: PetPose[] = ['idle', 'waving', 'jumping', 'review'];
+export const PET_ALL_SPRITES: PetSprite[] = [...PET_POSES, ...PET_LOOK_FRAMES.map((f) => `look-${f}` as const)];
+
+export function petSpriteUrl(sprite: PetSprite): string {
+  return `/pet/${sprite}.webp`;
+}
+
+/** 預設開啟；只有明確存過 '0' 才關閉 */
+export function readPetEnabled(storage: Pick<Storage, 'getItem'> | null | undefined): boolean {
+  try {
+    return storage?.getItem(PET_STORAGE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function writePetEnabled(storage: Pick<Storage, 'setItem'> | null | undefined, enabled: boolean): void {
+  try {
+    storage?.setItem(PET_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // private mode / blocked storage: the choice only lasts for this page view
+  }
+}
+
+/**
+ * 從小平安的頭看向 (dx, dy)（螢幕座標，y 往下為正）要用哪一張視線圖。
+ * 距離太近（手指就在頭上）回傳 null，維持原本的姿勢。
+ */
+export function lookFrameForOffset(dx: number, dy: number, minDistance = 12): `look-${PetLookFrame}` | null {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return null;
+  if (Math.hypot(dx, dy) < minDistance) return null;
+  // atan2(dx, -dy): 0° = straight up, 90° = right, 180° = down, 270° = left
+  const deg = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
+  const idx = Math.round(deg / 22.5) % PET_LOOK_FRAMES.length;
+  return `look-${PET_LOOK_FRAMES[idx]}`;
+}
+
+export type PetMood = 'happy' | 'worried' | 'sad' | 'neutral';
+
+/** 依本月預算使用率決定心情；沒有預算時是 neutral */
+export function petMoodFromBudget(usagePct: number | null | undefined): PetMood {
+  if (usagePct === null || usagePct === undefined || !Number.isFinite(usagePct)) return 'neutral';
+  if (usagePct >= 100) return 'sad';
+  if (usagePct >= 80) return 'worried';
+  return 'happy';
+}
+
+export function petGreeting(hour: number): string {
+  if (hour >= 5 && hour < 11) return '早安！今天也一起記帳吧';
+  if (hour >= 11 && hour < 14) return '午安～吃飽了嗎？';
+  if (hour >= 14 && hour < 18) return '午後好！記得記帳喔';
+  if (hour >= 18 && hour < 23) return '晚安～今天辛苦了';
+  return '這麼晚還沒睡呀？';
+}
+
+/**
+ * 點小平安時說的話。隱藏金額時不提任何數字（百分比也不提）。
+ * @param pick 0～1 的亂數（測試時可固定）
+ */
+export function petTapMessage(mood: PetMood, usagePct: number | null, masked: boolean, pick: number): string {
+  const choose = (list: string[]) => list[Math.min(list.length - 1, Math.floor(Math.max(0, pick) * list.length))];
+  const pct = usagePct !== null && Number.isFinite(usagePct) ? Math.round(usagePct) : null;
+  const pctText = !masked && pct !== null ? `預算用了 ${pct}%` : '';
+  switch (mood) {
+    case 'sad':
+      return choose([
+        pctText ? `嗚…${pctText}，超支了` : '嗚…這個月超支了',
+        '接下來省一點好不好？',
+        '我陪你一起把錢存回來！',
+      ]);
+    case 'worried':
+      return choose([
+        pctText ? `${pctText}，要小心喔` : '預算快用完了，要小心喔',
+        '最近花比較多，忍一下下！',
+        '嗯…這個月還剩不多了',
+      ]);
+    case 'happy':
+      return choose([
+        pctText ? `${pctText}，很棒！` : '這個月預算控制得很好！',
+        '汪！今天也很會存錢',
+        '摸摸頭～繼續保持',
+        '有記帳的人最棒了',
+      ]);
+    default:
+      return choose(['汪！', '我是小平安，請多指教', '記一筆給我看看嘛']);
+  }
+}
+
+/** 記完一筆後說的話 */
+export function petEntryMessage(kind: 'income' | 'expense', mood: PetMood): string {
+  if (kind === 'income') return '有收入！好耶～';
+  if (mood === 'sad') return '記好了…不過超支了喔';
+  if (mood === 'worried') return '記好了，預算快到了';
+  return '記好了！';
+}
+
+export function isIncomeType(type: string | null | undefined): boolean {
+  return typeof type === 'string' && type.includes('收入');
+}
+
+/**
+ * 閒逛時跳到哪裡：在 [minX, maxX] 之間，離目前位置至少 minStep，最多 maxStep。
+ * @param pick 0～1 的亂數
+ */
+export function petRoamTarget(currentX: number, minX: number, maxX: number, pick: number, minStep = 48, maxStep = 160): number {
+  if (maxX <= minX) return minX;
+  const span = minStep + (maxStep - minStep) * Math.abs(pick * 2 - 1);
+  const goRight = pick >= 0.5;
+  let target = currentX + (goRight ? span : -span);
+  // bounce off the edge instead of getting stuck there
+  if (target > maxX) target = currentX - span;
+  if (target < minX) target = currentX + span;
+  return Math.round(Math.min(maxX, Math.max(minX, target)));
+}

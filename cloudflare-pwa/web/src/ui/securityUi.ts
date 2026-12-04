@@ -31,6 +31,7 @@ import {
   showToast, bindSubmit } from './helpers';
 import { APP_VERSION, BUILD_COMMIT, DB_SCHEMA_VERSION } from '../version';
 import { getCurrentUiVariant } from './uiVariant';
+import { isPetEnabled, setPetEnabled } from './petUi';
 import type { UiContext } from './state';
 import { applyAuthMetaToState } from './state';
 
@@ -858,6 +859,43 @@ export function openSecurityModal(ctx: UiContext): void {
   variantCard.appendChild(variantSub);
   variantCard.appendChild(variantSeg);
   body.appendChild(variantCard);
+
+  // v2.12.0: 小平安（只套用在這台裝置）
+  const petCard = document.createElement('div');
+  petCard.style.cssText = 'padding:12px 13px;border-radius:12px;background:var(--surface-alt);margin-bottom:14px';
+  const petTitle = document.createElement('div');
+  petTitle.style.cssText = 'font-size:13px;font-weight:700;margin-bottom:3px';
+  petTitle.textContent = '小平安（只套用在這台裝置）';
+  const petSub = document.createElement('div');
+  petSub.className = 'muted';
+  petSub.style.cssText = 'font-size:11px;margin-bottom:10px';
+  petSub.textContent = '在畫面底部走來走去的巴哥犬：會看向你點的地方，點牠會跳一下，心情跟著本月預算。';
+  const petSeg = document.createElement('div');
+  petSeg.className = 'mini-seg';
+  petSeg.setAttribute('role', 'radiogroup');
+  petSeg.setAttribute('aria-label', '小平安');
+  const renderPetSeg = () => {
+    petSeg.innerHTML = '';
+    const on = isPetEnabled();
+    for (const [value, label] of [[true, '顯示'], [false, '隱藏']] as const) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mini-seg-btn' + (on === value ? ' active' : '');
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', on === value ? 'true' : 'false');
+      b.textContent = label;
+      b.addEventListener('click', () => {
+        setPetEnabled(value);
+        renderPetSeg();
+      });
+      petSeg.appendChild(b);
+    }
+  };
+  renderPetSeg();
+  petCard.appendChild(petTitle);
+  petCard.appendChild(petSub);
+  petCard.appendChild(petSeg);
+  body.appendChild(petCard);
 
   // 0.5 Display Preference: Positive / Negative Color Scheme (synced per user)
   const schemeCard = document.createElement('div');

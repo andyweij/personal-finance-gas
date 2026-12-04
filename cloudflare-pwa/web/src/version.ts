@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.11.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.12.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0031';
@@ -10,6 +10,7 @@ export const DB_SCHEMA_VERSION = '0031';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.12.0：新增「小平安」：一隻在畫面底部走來走去的巴哥犬。會轉頭看向你點的地方，點牠會跳一下並說一句話；打開 App 或解鎖時揮手打招呼，記一筆收入會跳起來，超支時垂頭喪氣，打開總覽時托著下巴思考。心情跟著本月預算使用率，隱藏金額時不說數字；捲動畫面時會先躲起來。可在「設定」關閉，只套用在這台裝置。不需要資料庫遷移。',
   'v2.11.0：淨資產歷史走勢的折線圖新增「自訂統計」，可以點選要計入哪些資產與負債分類，畫出另一條線（預設「不含投資」：不計台股、美股/ETF、中信基金、結構性商品），看扣掉股市漲跌後資產實際增加多少；也有「不含股票」「全部」快速選項，勾選只存在這台裝置。之後的月底快照會記錄每個分類的金額；之前的快照只有合計，只有投資類整組、保單、負債全部扣或不扣的組合畫得出來。需執行資料庫遷移 0031（沒遷移也能照常記錄快照）。',
   'v2.10.0：現金分配可以存多份分配單（名稱、日期），用上方選單切換；「＋ 新增」沿用目前的項目與分擔人、金額清空，「複製」整份照抄。主金額改成逐筆記錄收到的現金並自動加總。人員名單所有分配單共用，每份分配單可各自勾選誰參與。原本的資料會自動轉成一份分配單。',
   'v2.9.1：現金分配的主金額與各項目金額旁加上計算機按鈕（經典版與簡潔版都有），也可以直接輸入算式，例如 15000+5000，離開欄位時自動換成結果。',

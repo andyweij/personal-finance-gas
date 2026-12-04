@@ -3519,3 +3519,36 @@ body.memo-sheet-open { overflow: hidden; }
 .nw-custom-editor .chip-group { margin-bottom: 10px; }
 .nw-custom-presets { padding-bottom: 10px; border-bottom: 0.5px solid var(--sep); }
 .nw-custom-note { font-size: 11.5px; line-height: 1.45; margin-bottom: 10px; }
+
+/* v2.12.0: 小平安（web/src/ui/petUi.ts）—— 導覽列上方走來走去的巴哥犬 */
+.pet-buddy {
+  position: fixed; left: 0; bottom: calc(80px + env(safe-area-inset-bottom, 0px)); z-index: 45;
+  width: 64px; pointer-events: none; transition: opacity 0.25s ease;
+  will-change: transform;
+}
+.pet-buddy.tucked { opacity: 0; }
+.pet-buddy.tucked .pet-img { pointer-events: none; }
+.pet-body { transform-origin: 50% 100%; }
+.pet-img {
+  display: block; width: 64px; height: auto; pointer-events: auto; cursor: pointer;
+  transform-origin: 50% 100%; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent; filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.18));
+}
+.pet-img.breathing { animation: petBreathe 2.8s ease-in-out infinite; }
+@keyframes petBreathe {
+  0%, 100% { transform: scale(1, 1); }
+  50% { transform: scale(1.015, 0.985); }
+}
+.pet-bubble {
+  position: absolute; bottom: calc(100% + 6px); left: 0; width: max-content; max-width: min(220px, 70vw);
+  padding: 7px 11px; border-radius: 14px; background: var(--surface); color: var(--text);
+  border: 0.5px solid var(--sep); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
+  font-size: 13px; font-weight: 600; line-height: 1.35;
+  opacity: 0; transform: translateY(4px); transition: opacity 0.2s ease, transform 0.2s ease; pointer-events: none;
+}
+.pet-bubble.align-right { left: auto; right: 0; }
+.pet-bubble.show { opacity: 1; transform: translateY(0); }
+@media (prefers-reduced-motion: reduce) {
+  .pet-img.breathing { animation: none; }
+  .pet-buddy, .pet-bubble { transition: none; }
+}
