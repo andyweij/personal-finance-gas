@@ -41,6 +41,7 @@ async function openApp(browser, variant) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  await mockAi(page);
   await page.goto(base + '/', { waitUntil: 'networkidle' });
   // no backend in this test: hide the sign-in / lock overlays and use the app on its local data
   await page.addStyleTag({ content: '#authScreen,#lockScreen,.loading-bar{display:none!important}' });
@@ -115,6 +116,48 @@ async function checkPetMenu(page, variant) {
   await page.waitForTimeout(400); // let the toast from the mask toggle clear
 }
 
+// v2.15.0: AI 一句話記帳 — the backend is mocked: status says a key is set, quick-entry returns two entries
+async function mockAi(page) {
+  await page.route('**/api/ai/status', (route) =>
+    route.fulfill({ json: { available: true, configured: true, keyHint: 'abcd', model: 'gemini-2.5-flash', defaultModel: 'gemini-2.5-flash', usedToday: 0, dailyLimit: 60 } })
+  );
+  await page.route('**/api/ai/quick-entry', (route) =>
+    route.fulfill({
+      json: {
+        usedToday: 1,
+        dailyLimit: 60,
+        entries: [
+          { date: '2026-12-03', type: '日常花費', category: '餐飲', itemName: 'AI測試拉麵', amount: 1200, currency: 'JPY', account: null, note: '' },
+          { date: '2026-12-04', type: '日常花費', category: '不存在的分類', itemName: 'AI測試地鐵', amount: 240, currency: 'JPY', account: null, note: '' },
+        ],
+      },
+    })
+  );
+}
+
+async function checkAiQuickEntry(page, variant) {
+  if (variant === 'simple') {
+    await page.click('#simpleAddBtn');
+  } else {
+    await page.click('#bottomNav .nav-btn[data-tab="log"]');
+  }
+  await page.waitForFunction(() => !document.getElementById('aiQuickEntry')?.hidden, null, { timeout: 5000 }).catch(() => {});
+  check(`${variant}: AI quick entry shown when a key is set`, await isVisible(page, 'aiQuickEntryInput'));
+  await page.fill('#aiQuickEntryInput', '昨天拉麵 1200 日圓、地鐵 240 日圓');
+  await page.press('#aiQuickEntryInput', 'Enter');
+  await page.waitForSelector('#aiQuickEntryList [data-ai-draft]', { timeout: 5000 }).catch(() => {});
+  const cards = await page.$$eval('#aiQuickEntryList [data-ai-draft]', (n) => n.map((c) => c.textContent || ''));
+  check(`${variant}: AI drafts previewed`, cards.length === 2, String(cards.length));
+  check(`${variant}: Enter in the AI box does not submit the entry form`, cards.length === 2 && cards[0].includes('AI測試拉麵'));
+  check(`${variant}: unknown category flagged`, cards[1]?.includes('改為其他') === true, cards[1]);
+  await page.click('#aiQuickEntrySaveAll');
+  await page.waitForTimeout(400);
+  check(`${variant}: AI drafts cleared after saving`, (await page.$$eval('#aiQuickEntryList [data-ai-draft]', (n) => n.length)) === 0);
+  const saved = await page.evaluate(() => document.body.innerText.includes('已記帳 2 筆'));
+  check(`${variant}: AI drafts saved`, saved);
+  await closeOverlays(page);
+}
+
 const browser = await chromium.launch();
 try {
   // ---------- 經典版 ----------
@@ -149,6 +192,7 @@ try {
     check('classic: settings has 介面版本', (await page.textContent('#modalBody'))?.includes('介面版本') === true);
     await closeOverlays(page);
     await checkPetMenu(page, 'classic');
+    await checkAiQuickEntry(page, 'classic');
     check('classic: no page errors', errors.length === 0, errors.join(' | '));
     await context.close();
   }
@@ -263,6 +307,7 @@ try {
     check('memo: task ticked from the home card', (await page.$eval('#homeMemoBlock .memo-line-check', (n) => n.checked)) === true);
 
     await checkPetMenu(page, 'simple');
+    await checkAiQuickEntry(page, 'simple');
 
     // switch back to 經典版 from 更多
     await page.click('#simpleMoreBtn');

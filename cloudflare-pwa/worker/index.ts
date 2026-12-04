@@ -91,6 +91,25 @@ import {
   upsertPushSubscription,
 } from './push';
 import { readVapidKeys } from './webPush';
+import {
+  AiError,
+  addAiTokens,
+  aiDailyLimit,
+  decryptApiKey,
+  defaultGeminiModel,
+  deleteAiKey,
+  geminiQuickEntry,
+  getAiKeyRow,
+  getAiUsage,
+  isAiAvailable,
+  isPlausibleGeminiKey,
+  normalizeModelName,
+  reserveAiRequest,
+  saveAiKey,
+  verifyGeminiKey,
+} from './ai';
+import { sanitizeQuickEntryRequest } from '../shared/aiQuickEntry';
+import { todayInTimeZone } from '../shared/dates';
 import { PUSH_CRON, normalizePushPrefs, testPushPayload } from '../shared/pushNotifications';
 
 type AppVariables = {
@@ -1216,6 +1235,97 @@ export function createApp() {
       return c.json({ ok: true });
     } catch (err) {
       return pushRouteError(c, err, '傳送測試通知失敗');
+    }
+  });
+
+  /* ------------------------------------------------------------------ v2.15.0 AI 一句話記帳（Gemini） */
+
+  const aiRouteError = (c: AppContext, err: unknown, fallback: string) => {
+    if (err instanceof AiError) return c.json({ error: err.message }, err.status);
+    if (err instanceof Error && /no such table: ai_(keys|usage)/i.test(err.message)) {
+      return c.json({ error: '伺服器尚未啟用 AI（需執行資料庫遷移 0033）。' }, 503);
+    }
+    return routeErrorResponse(c, err, fallback);
+  };
+  const aiToday = (c: AppContext) => todayInTimeZone(c.env.APP_TIMEZONE?.trim() || undefined);
+
+  app.get('/api/ai/status', requireAuth, async (c) => {
+    const user = c.get('authUser');
+    try {
+      const available = await isAiAvailable(c.env);
+      const limit = aiDailyLimit(c.env);
+      if (!available) {
+        return c.json({ available: false, configured: false, keyHint: null, model: defaultGeminiModel(c.env), defaultModel: defaultGeminiModel(c.env), usedToday: 0, dailyLimit: limit });
+      }
+      const row = await getAiKeyRow(c.env.DB, user.id);
+      const usedToday = await getAiUsage(c.env.DB, user.id, aiToday(c));
+      return c.json({
+        available: true,
+        configured: Boolean(row),
+        keyHint: row ? row.key_hint : null,
+        model: row?.model || defaultGeminiModel(c.env),
+        defaultModel: defaultGeminiModel(c.env),
+        usedToday,
+        dailyLimit: limit,
+      });
+    } catch (err) {
+      return aiRouteError(c, err, '讀取 AI 設定失敗');
+    }
+  });
+
+  // Save (or replace) this account's own Gemini key; the key is checked with Google first
+  app.put('/api/ai/key', requireAuth, async (c) => {
+    const user = c.get('authUser');
+    try {
+      if (!(await isAiAvailable(c.env))) throw new AiError('伺服器尚未設定 AI 加密金鑰（AI_KEY_ENCRYPTION_KEY）。', 503);
+      const body = (await c.req.json()) as { apiKey?: unknown; model?: unknown };
+      const existing = await getAiKeyRow(c.env.DB, user.id);
+      const rawModel = String(body.model ?? '').trim();
+      const model = rawModel ? normalizeModelName(rawModel) : defaultGeminiModel(c.env);
+      if (!model) throw new AiError('模型名稱格式不對，例如 gemini-2.5-flash。');
+      let apiKey = String(body.apiKey ?? '').trim();
+      if (!apiKey) {
+        // changing only the model: keep the stored key
+        if (!existing) throw new AiError('請貼上 Gemini API 金鑰。');
+        apiKey = await decryptApiKey(c.env, user.id, existing.key_cipher, existing.key_iv);
+      } else if (!isPlausibleGeminiKey(apiKey)) {
+        throw new AiError('這看起來不像 Gemini API 金鑰，請確認是否貼完整。');
+      }
+      await verifyGeminiKey(apiKey, model);
+      await saveAiKey(c.env.DB, c.env, user.id, apiKey, model);
+      return c.json({ ok: true, keyHint: apiKey.slice(-4), model });
+    } catch (err) {
+      return aiRouteError(c, err, '儲存 Gemini 金鑰失敗');
+    }
+  });
+
+  app.delete('/api/ai/key', requireAuth, async (c) => {
+    const user = c.get('authUser');
+    try {
+      await deleteAiKey(c.env.DB, user.id);
+      return c.json({ ok: true });
+    } catch (err) {
+      return aiRouteError(c, err, '刪除 Gemini 金鑰失敗');
+    }
+  });
+
+  // One sentence → structured drafts (nothing is written here; the browser shows a preview first)
+  app.post('/api/ai/quick-entry', requireAuth, async (c) => {
+    const user = c.get('authUser');
+    try {
+      if (!(await isAiAvailable(c.env))) throw new AiError('伺服器尚未設定 AI 加密金鑰（AI_KEY_ENCRYPTION_KEY）。', 503);
+      const req = sanitizeQuickEntryRequest(await c.req.json());
+      const row = await getAiKeyRow(c.env.DB, user.id);
+      if (!row) throw new AiError('請先到「設定 → AI 記帳」輸入你的 Gemini 金鑰。', 400);
+      const apiKey = await decryptApiKey(c.env, user.id, row.key_cipher, row.key_iv);
+      const day = aiToday(c);
+      const limit = aiDailyLimit(c.env);
+      const used = await reserveAiRequest(c.env.DB, user.id, day, limit);
+      const result = await geminiQuickEntry(apiKey, row.model || defaultGeminiModel(c.env), req);
+      await addAiTokens(c.env.DB, user.id, day, result.tokens).catch(() => undefined);
+      return c.json({ entries: result.entries, usedToday: used, dailyLimit: limit });
+    } catch (err) {
+      return aiRouteError(c, err, 'AI 記帳失敗');
     }
   });
 

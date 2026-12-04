@@ -80,6 +80,7 @@ import { renderHomeTab, renderSimpleStocksRow } from './ui/homeTab';
 import { bindBudgetScopeForm, readBudgetScopeForm } from './ui/budgetScopeUi';
 import { bindMoreTabEvents, renderMoreTab } from './ui/moreTab';
 import { initPet, petOnEntrySaved, petOnTabChange, setPetActions } from './ui/petUi';
+import { initAiQuickEntry, maybeRefreshAiStatus } from './ui/aiUi';
 import { THEME_STORAGE_KEY, applyTheme, readTheme } from './ui/themeLogic';
 import { renderLedgerSwitcherBar, resolveActiveLedger } from './ui/ledgerUi';
 import {
@@ -727,6 +728,7 @@ function bindEvents(ctx: UiContext): void {
     document.querySelectorAll('.tab-view').forEach((v) => v.classList.toggle('active', v.id === 'tab-' + tab));
     window.scrollTo({ top: 0, behavior: 'smooth' });
     petOnTabChange(tab);
+    if (tab === 'log') void maybeRefreshAiStatus();
   };
 
   const activateTabByIndex = (idx: number) => {
@@ -838,6 +840,7 @@ function bindEvents(ctx: UiContext): void {
     closeAutocompleteDropdown();
   };
   ctx.openQuickAdd = () => {
+    void maybeRefreshAiStatus();
     if (getCurrentUiVariant() !== 'simple') {
       ctx.navigateToTab('log');
       document.querySelector<HTMLButtonElement>('#logSubtabBar [data-log-sub="entry"]')?.click();
@@ -1643,6 +1646,7 @@ function bindEvents(ctx: UiContext): void {
 
   // v2.12.0: 小平安
   initPet(ctx);
+  initAiQuickEntry(ctx);
 
   // iOS PWA Auto-Sync on reconnect / return to foreground + Idle Auto-Lock
   const checkIdle = () => {

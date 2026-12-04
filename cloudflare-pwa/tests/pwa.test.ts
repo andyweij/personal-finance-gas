@@ -48,7 +48,7 @@ describe('PWA assets & D1 migration integrity', () => {
     expect(code).toContain('caches.open');
   });
 
-  it('initializes all 31 D1 tables cleanly from migrations (including multi-tenant users, invites, resets, ledgers, shared ledgers, financial goals, split receivables, installment plans, memos, push subscriptions, and sync state)', async () => {
+  it('initializes all 33 D1 tables cleanly from migrations (including multi-tenant users, invites, resets, ledgers, shared ledgers, financial goals, split receivables, installment plans, memos, push subscriptions, AI keys and usage, and sync state)', async () => {
     const db = createTestD1();
     const res = await db
       .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
@@ -56,6 +56,8 @@ describe('PWA assets & D1 migration integrity', () => {
     const names = res.results.map((r) => r.name).sort();
 
     expect(names).toEqual([
+      'ai_keys',
+      'ai_usage',
       'app_settings',
       'asset_items',
       'auth_challenges',

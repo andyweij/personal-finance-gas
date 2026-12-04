@@ -14,6 +14,12 @@ export interface WorkerEnv {
   VAPID_PRIVATE_KEY?: string;
   /** contact the push services can reach, e.g. "mailto:you@example.com" */
   VAPID_SUBJECT?: string;
+  /** v2.15.0: 32 bytes base64url; encrypts each account's Gemini key in D1 (`npm run ai:keys`) */
+  AI_KEY_ENCRYPTION_KEY?: string;
+  /** v2.15.0: AI requests per account per day (default 60) */
+  AI_DAILY_LIMIT?: string;
+  /** v2.15.0: default Gemini model (default gemini-2.5-flash) */
+  AI_GEMINI_MODEL?: string;
 }
 
 export interface UserRow {

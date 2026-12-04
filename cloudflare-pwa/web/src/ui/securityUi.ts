@@ -32,6 +32,7 @@ import {
 import { APP_VERSION, BUILD_COMMIT, DB_SCHEMA_VERSION } from '../version';
 import { getCurrentUiVariant } from './uiVariant';
 import { buildPushSettingsCard } from './pushUi';
+import { buildAiSettingsCard } from './aiUi';
 import { hasCustomPetPosition, isPetEnabled, resetPetPosition, setPetEnabled } from './petUi';
 import { THEME_OPTIONS, applyTheme, readTheme, writeTheme } from './themeLogic';
 import type { UiContext } from './state';
@@ -864,6 +865,7 @@ export function openSecurityModal(ctx: UiContext): void {
 
   // v2.13.0: 通知（只套用在這台裝置）
   body.appendChild(buildPushSettingsCard());
+  body.appendChild(buildAiSettingsCard());
 
   // v2.12.0: 外觀（只套用在這台裝置）
   const themeCard = document.createElement('div');

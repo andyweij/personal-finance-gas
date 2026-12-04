@@ -314,6 +314,7 @@ flowchart LR
 | `0030` | `0030_memos.sql` | 新增 `memos` 資料表（Memo 快速筆記：Markdown 內文、置頂、顏色、標籤、`linked_cashflow_ids_json` 連結的流水帳 id；複合主鍵 `(user_id, id)`，v2.8.0） |
 | `0031` | `0031_networth_breakdown.sql` | `networth_history` 新增 `breakdown_json TEXT NOT NULL DEFAULT '{}'`（月底快照各細分類金額，供自訂淨資產統計；未遷移時快照照常寫入合計，v2.11.0） |
 | `0032` | `0032_push_subscriptions.sql` | 新增 `push_subscriptions`：每台裝置的 Web Push 訂閱（endpoint、p256dh、auth）與通知設定（每日記帳提醒、提醒時間、預算提醒），以及避免重複發送的狀態（`last_daily_on`、`budget_month`、`budget_level`、`failure_count`）。刪除使用者時一併刪除（v2.13.0） |
+| `0033` | `0033_ai_assistant.sql` | 新增 `ai_keys`（每個帳號自己的 Gemini API 金鑰，以 Worker secret `AI_KEY_ENCRYPTION_KEY` 做 AES-GCM 加密、附加資料綁 user id；`key_hint` 只存末四碼；`model` 模型名稱）與 `ai_usage`（每人每天的呼叫次數與 token 數，用於每日上限 `AI_DAILY_LIMIT`）。刪除使用者時一併刪除（v2.15.0） |
 
 ---
 
