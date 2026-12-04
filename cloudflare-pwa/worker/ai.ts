@@ -216,7 +216,7 @@ export interface GeminiJsonResult {
 export async function geminiGenerateJson(
   apiKey: string,
   model: string,
-  opts: { system: string; parts: Array<Record<string, unknown>>; schema: unknown; timeoutMs?: number },
+  opts: { system: string; parts: Array<Record<string, unknown>>; schema: unknown; timeoutMs?: number; temperature?: number },
   fetchImpl: typeof fetch = fetch
 ): Promise<GeminiJsonResult> {
   const body = {
@@ -225,7 +225,7 @@ export async function geminiGenerateJson(
     generationConfig: {
       responseMimeType: 'application/json',
       responseSchema: opts.schema,
-      temperature: 0.1,
+      temperature: opts.temperature ?? 0.1,
       maxOutputTokens: 4096,
       // 2.5 Flash thinks before answering by default; these short structured tasks do not need it (faster, fewer tokens).
       // Other models keep their default (some cannot turn thinking off).

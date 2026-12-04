@@ -69,6 +69,9 @@ import {
   type PetMenuAction,
   type PetMood,
   type PetSprite,
+  readPetTalkStyle,
+  writePetTalkStyle,
+  type PetTalkStyle,
 } from './petLogic';
 import type { AppUiState, UiContext } from './state';
 
@@ -158,6 +161,8 @@ export interface PetActionHandlers {
   /** v2.18.0: 問問帳本 */
   ask: () => void;
   aiReady: () => boolean;
+  /** v2.23.0: 小平安 AI 對話；沒有可用的 AI 台詞時回 null（改說內建台詞） */
+  aiLine?: (info: { mood: PetMood; usagePct: number | null; masked: boolean; petName: string; breed: string; style: PetTalkStyle }) => string | null;
   sync: () => Promise<PetTaskResult>;
   stocks: () => Promise<PetTaskResult>;
   budget: () => void;
@@ -815,7 +820,13 @@ function onTap(run: PetRuntime): void {
     return;
   }
   const { mood, pct } = currentMood();
-  const message = petTapMessage(mood, pct, Boolean(petCtx?.state.masked), Math.random(), petSkinInfo(skin).name);
+  const masked = Boolean(petCtx?.state.masked);
+  const info = petSkinInfo(skin);
+  const style = getPetTalkStyle();
+  // v2.23.0: 有 AI 台詞時大多說 AI 的，偶爾穿插內建台詞
+  const aiLine = actions?.aiLine?.({ mood, usagePct: pct, masked, petName: info.name, breed: info.breed, style }) ?? null;
+  const message =
+    aiLine && Math.random() < 0.75 ? aiLine : petTapMessage(mood, pct, masked, Math.random(), info.name, style);
   if (run.task) {
     // still working: just say what it is doing
     say(run, petTaskMessage(run.task === 'stocks' ? 'stocks' : 'sync', 'busy'));
@@ -1222,6 +1233,19 @@ export function setPetEnabled(enabled: boolean): void {
   else unmount();
 }
 
+/** v2.23.0：說話語氣（溫柔誇誇／嚴格守財） */
+export function getPetTalkStyle(): PetTalkStyle {
+  return readPetTalkStyle(safeStorage());
+}
+
+export function setPetTalkStyle(style: PetTalkStyle): void {
+  writePetTalkStyle(safeStorage(), style);
+  const run = rt;
+  if (run && !run.sleeping && !isConcealed()) {
+    say(run, style === 'strict' ? '好，從現在起我會盯緊你的錢包！' : '好～我會多多誇獎你！');
+  }
+}
+
 export function getPetSkin(): PetSkin {
   return readPetSkin(safeStorage());
 }
@@ -1274,6 +1298,6 @@ export function petOnEntrySaved(type: string): void {
     if (income) jump(run, 40);
     else if (mood === 'sad') void droop(run);
     else jump(run, 16);
-    say(run, petEntryMessage(income ? 'income' : 'expense', mood));
+    say(run, petEntryMessage(income ? 'income' : 'expense', mood, getPetTalkStyle()));
   });
 }

@@ -387,6 +387,26 @@ describe('AI API', () => {
     expect((await call('POST', '/api/ai/meter-read', {})).status).toBe(400);
   });
 
+  it('writes pet lines in the chosen tone (v2.23.0)', async () => {
+    await call('PUT', '/api/ai/key', { apiKey: KEY });
+    geminiReply = () =>
+      Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ lines: ['預算用了 84%，踩煞車！', '連續 3 天記帳，不錯'] }) }] } }] });
+    const res = await call('POST', '/api/ai/pet-talk', {
+      style: 'strict',
+      petName: '栗栗',
+      breed: '柴犬',
+      stats: { mood: 'worried', usagePct: 84, streakDays: 3, todayCount: 1, daysSinceLast: 0, dayOfMonth: 4, daysInMonth: 31, hour: 21, topCategories: [{ name: '餐飲', sharePct: 60 }] },
+    });
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { lines: string[]; usedToday: number };
+    expect(json.lines).toEqual(['預算用了 84%，踩煞車！', '連續 3 天記帳，不錯']);
+    expect(json.usedToday).toBe(1);
+    const body = geminiCalls.at(-1)!.body as { systemInstruction: { parts: Array<{ text: string }> }; contents: Array<{ parts: Array<{ text: string }> }>; generationConfig: { temperature: number } };
+    expect(body.systemInstruction.parts[0].text).toContain('嚴格守財');
+    expect(body.contents[0].parts[0].text).toContain('餐飲（60%）');
+    expect(body.generationConfig.temperature).toBe(0.9);
+  });
+
   it('stops at the daily limit', async () => {
     env = { ...env, AI_DAILY_LIMIT: '2' };
     await call('PUT', '/api/ai/key', { apiKey: KEY });

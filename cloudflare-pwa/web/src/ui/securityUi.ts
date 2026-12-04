@@ -33,8 +33,10 @@ import { APP_VERSION, BUILD_COMMIT, DB_SCHEMA_VERSION } from '../version';
 import { getCurrentUiVariant } from './uiVariant';
 import { buildPushSettingsCard } from './pushUi';
 import { buildAiSettingsCard } from './aiUi';
-import { getPetSkin, hasCustomPetPosition, isPetEnabled, resetPetPosition, setPetEnabled, setPetSkin } from './petUi';
-import { PET_SKINS, petSpriteUrl } from './petLogic';
+import { getPetSkin, getPetTalkStyle, hasCustomPetPosition, isPetEnabled, resetPetPosition, setPetEnabled, setPetSkin, setPetTalkStyle } from './petUi';
+import { clearPetTalkCache } from './petTalkAi';
+import { PET_SKINS, petSpriteUrl, readPetAiTalk, writePetAiTalk } from './petLogic';
+import { PET_TALK_STYLES } from '../../../shared/aiPetTalk';
 import { THEME_OPTIONS, applyTheme, readTheme, writeTheme } from './themeLogic';
 import type { UiContext } from './state';
 import { applyAuthMetaToState } from './state';
@@ -980,6 +982,72 @@ export function openSecurityModal(ctx: UiContext): void {
   petCard.appendChild(petSub);
   petCard.appendChild(petSeg);
   petCard.appendChild(skinSeg);
+
+  // v2.23.0: 說話語氣與 AI 台詞
+  const talkLabel = document.createElement('div');
+  talkLabel.style.cssText = 'font-size:12px;font-weight:700;margin:12px 0 6px';
+  talkLabel.textContent = '說話語氣';
+  const styleSeg = document.createElement('div');
+  styleSeg.className = 'mini-seg pet-style-seg';
+  styleSeg.setAttribute('role', 'radiogroup');
+  styleSeg.setAttribute('aria-label', '說話語氣');
+  const renderStyleSeg = () => {
+    styleSeg.innerHTML = '';
+    const current = getPetTalkStyle();
+    for (const st of PET_TALK_STYLES) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mini-seg-btn' + (current === st.id ? ' active' : '');
+      b.dataset.petStyle = st.id;
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', current === st.id ? 'true' : 'false');
+      b.title = st.hint;
+      b.textContent = st.id === 'strict' ? `🧐 ${st.label}` : `🥰 ${st.label}`;
+      b.addEventListener('click', () => {
+        setPetTalkStyle(st.id);
+        renderStyleSeg();
+      });
+      styleSeg.appendChild(b);
+    }
+  };
+  renderStyleSeg();
+  const aiTalkLabel = document.createElement('div');
+  aiTalkLabel.style.cssText = 'font-size:12px;font-weight:700;margin:12px 0 3px';
+  aiTalkLabel.textContent = '✨ AI 客製台詞';
+  const aiTalkSub = document.createElement('div');
+  aiTalkSub.className = 'muted';
+  aiTalkSub.style.cssText = 'font-size:11px;margin-bottom:6px';
+  aiTalkSub.textContent =
+    '設定好 AI 金鑰後，小狗會依本月預算使用率、連續記帳天數與花最多的分類，用你選的語氣說客製台詞。每 6 小時最多更新一次（用 1 次 AI 額度），只送百分比、天數與分類名稱，不送金額。沒開 AI 或離線時說內建台詞。';
+  const aiTalkSeg = document.createElement('div');
+  aiTalkSeg.className = 'mini-seg pet-ai-talk-seg';
+  aiTalkSeg.setAttribute('role', 'radiogroup');
+  aiTalkSeg.setAttribute('aria-label', 'AI 客製台詞');
+  const renderAiTalkSeg = () => {
+    aiTalkSeg.innerHTML = '';
+    const on = readPetAiTalk(localStorageSafe());
+    for (const [value, label] of [[true, '開啟'], [false, '關閉']] as const) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mini-seg-btn' + (on === value ? ' active' : '');
+      b.dataset.petAiTalk = value ? 'on' : 'off';
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', on === value ? 'true' : 'false');
+      b.textContent = label;
+      b.addEventListener('click', () => {
+        writePetAiTalk(localStorageSafe(), value);
+        clearPetTalkCache();
+        renderAiTalkSeg();
+      });
+      aiTalkSeg.appendChild(b);
+    }
+  };
+  renderAiTalkSeg();
+  petCard.appendChild(talkLabel);
+  petCard.appendChild(styleSeg);
+  petCard.appendChild(aiTalkLabel);
+  petCard.appendChild(aiTalkSub);
+  petCard.appendChild(aiTalkSeg);
   body.appendChild(petCard);
 
   // 0.5 Display Preference: Positive / Negative Color Scheme (synced per user)
@@ -1444,4 +1512,12 @@ export function openSecurityModal(ctx: UiContext): void {
   verFooter.className = 'settings-version-footer tnum';
   verFooter.textContent = `金流嶼 v${APP_VERSION} (${BUILD_COMMIT}) · Schema v${DB_SCHEMA_VERSION}`;
   body.appendChild(verFooter);
+}
+
+function localStorageSafe(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
 }

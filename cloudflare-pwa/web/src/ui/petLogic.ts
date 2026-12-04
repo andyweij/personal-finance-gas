@@ -219,8 +219,46 @@ export function petGreeting(hour: number): string {
   return '這麼晚還沒睡呀？';
 }
 
+/** v2.23.0：說話語氣（只存在這台裝置） */
+export type PetTalkStyle = 'gentle' | 'strict';
+export const PET_TALK_STYLE_STORAGE_KEY = 'finance_pet_talk_style';
+export const PET_AI_TALK_STORAGE_KEY = 'finance_pet_ai_talk';
+
+export function readPetTalkStyle(storage: Pick<Storage, 'getItem'> | null | undefined): PetTalkStyle {
+  try {
+    return storage?.getItem(PET_TALK_STYLE_STORAGE_KEY) === 'strict' ? 'strict' : 'gentle';
+  } catch {
+    return 'gentle';
+  }
+}
+
+export function writePetTalkStyle(storage: Pick<Storage, 'setItem'> | null | undefined, style: PetTalkStyle): void {
+  try {
+    storage?.setItem(PET_TALK_STYLE_STORAGE_KEY, style);
+  } catch {
+    /* 無痕模式等情況存不了就算了 */
+  }
+}
+
+/** AI 台詞預設開啟（還要有 AI 金鑰才會真的用到） */
+export function readPetAiTalk(storage: Pick<Storage, 'getItem'> | null | undefined): boolean {
+  try {
+    return storage?.getItem(PET_AI_TALK_STORAGE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function writePetAiTalk(storage: Pick<Storage, 'setItem'> | null | undefined, on: boolean): void {
+  try {
+    storage?.setItem(PET_AI_TALK_STORAGE_KEY, on ? '1' : '0');
+  } catch {
+    /* ignore */
+  }
+}
+
 /**
- * 點小平安時說的話。隱藏金額時不提任何數字（百分比也不提）。
+ * 點小平安時說的話（內建台詞）。隱藏金額時不提任何數字（百分比也不提）。
  * @param pick 0～1 的亂數（測試時可固定）
  */
 export function petTapMessage(
@@ -229,10 +267,36 @@ export function petTapMessage(
   masked: boolean,
   pick: number,
   name: string = PET_NAME,
+  style: PetTalkStyle = 'gentle',
 ): string {
   const choose = (list: string[]) => list[Math.min(list.length - 1, Math.floor(Math.max(0, pick) * list.length))];
   const pct = usagePct !== null && Number.isFinite(usagePct) ? Math.round(usagePct) : null;
   const pctText = !masked && pct !== null ? `預算用了 ${pct}%` : '';
+  if (style === 'strict') {
+    switch (mood) {
+      case 'sad':
+        return choose([
+          pctText ? `${pctText}！超支了，錢包禁足` : '超支了！錢包先禁足',
+          '這個月不准再亂買了，汪！',
+          '想買的東西，先放購物車三天',
+        ]);
+      case 'worried':
+        return choose([
+          pctText ? `${pctText}，該踩煞車了` : '預算快見底，該踩煞車了',
+          '手放開那個購物車！',
+          '剩下的日子，能省則省',
+        ]);
+      case 'happy':
+        return choose([
+          pctText ? `${pctText}，守得不錯，別鬆懈` : '預算守得不錯，別鬆懈',
+          '今天的帳記了沒？我在盯著喔',
+          '存下來的錢才是你的',
+          '很好，繼續保持紀律',
+        ]);
+      default:
+        return choose(['汪！帳記了沒？', `我是${name}，負責看緊你的錢包`, '先設個預算，我才好幫你把關']);
+    }
+  }
   switch (mood) {
     case 'sad':
       return choose([
@@ -259,7 +323,13 @@ export function petTapMessage(
 }
 
 /** 記完一筆後說的話 */
-export function petEntryMessage(kind: 'income' | 'expense', mood: PetMood): string {
+export function petEntryMessage(kind: 'income' | 'expense', mood: PetMood, style: PetTalkStyle = 'gentle'): string {
+  if (style === 'strict') {
+    if (kind === 'income') return '有收入！記得先存起來';
+    if (mood === 'sad') return '記好了。已經超支，不能再花了';
+    if (mood === 'worried') return '記好了，預算快到了，收手吧';
+    return '記好了，很好';
+  }
   if (kind === 'income') return '有收入！好耶～';
   if (mood === 'sad') return '記好了…不過超支了喔';
   if (mood === 'worried') return '記好了，預算快到了';

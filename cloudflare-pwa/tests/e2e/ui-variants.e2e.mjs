@@ -117,7 +117,15 @@ async function checkPetMenu(page, variant) {
 }
 
 // v2.15.0: AI 一句話記帳 — the backend is mocked: status says a key is set, quick-entry returns two entries
+const petTalkRequests = [];
 async function mockAi(page) {
+  // v2.23.0 小平安 AI 對話: lines follow the chosen tone
+  await page.route('**/api/ai/pet-talk', (route) => {
+    const body = route.request().postDataJSON() || {};
+    petTalkRequests.push(body);
+    const tag = body.style === 'strict' ? 'AI嚴格' : 'AI溫柔';
+    return route.fulfill({ json: { usedToday: 8, dailyLimit: 60, lines: [1, 2, 3, 4].map((i) => `${tag}台詞${i}`) } });
+  });
   // v2.21.0 水電分攤拍照帶入
   await page.route('**/api/ai/meter-read', (route) =>
     route.fulfill({ json: { usedToday: 7, dailyLimit: 60, reading: { kind: 'meter', reading: 1250, digits: 4, confidence: 'high', label: '', period: '' } } })
@@ -193,6 +201,46 @@ const TINY_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
   'base64'
 );
+
+// v2.23.0: 設定 → 說話語氣「嚴格守財」，點小狗會說 AI 依語氣寫的台詞（只送百分比／天數，不送金額）
+async function checkPetTalk(page, variant) {
+  await closeOverlays(page);
+  // 簡潔版把設定放在「更多」裡（頂端按鈕藏起來），直接叫出同一個設定視窗
+  await page.evaluate(() => document.getElementById('securityBtn').click());
+  const strictBtn = '#modalBody .pet-style-seg [data-pet-style="strict"]';
+  await page.waitForSelector(strictBtn, { timeout: 3000 }).catch(() => {});
+  check(`${variant}: pet talk style setting shown`, (await page.$(strictBtn)) !== null);
+  check(`${variant}: pet AI talk toggle shown`, (await page.$('#modalBody .pet-ai-talk-seg [data-pet-ai-talk="on"].active')) !== null);
+  await page.click(strictBtn);
+  const saved = await page.evaluate(() => localStorage.getItem('finance_pet_talk_style'));
+  check(`${variant}: pet talk style saved`, saved === 'strict' && (await page.$eval(strictBtn, (n) => n.classList.contains('active'))), saved);
+  await closeOverlays(page);
+
+  const pet = page.locator('#petBuddy .pet-sprite');
+  let said = '';
+  for (let i = 0; i < 10 && !said.startsWith('AI嚴格'); i++) {
+    await page.waitForFunction(() => !document.getElementById('petBuddy')?.classList.contains('scrolling'), null, { timeout: 3000 }).catch(() => {});
+    await pet.click({ force: true });
+    await page.waitForTimeout(250);
+    said = await page.evaluate(() => document.querySelector('#petMenu .pet-menu-head')?.textContent || '');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(150);
+  }
+  check(`${variant}: pet says an AI line in the chosen tone`, said.startsWith('AI嚴格'), said);
+  const req = petTalkRequests.filter((r) => r.style === 'strict').at(-1);
+  check(
+    `${variant}: pet talk sends stats without amounts`,
+    !!req && typeof req.stats?.streakDays === 'number' && !JSON.stringify(req).match(/amount|twd/i),
+    JSON.stringify(req)
+  );
+  check(`${variant}: pet talk is cached (one request per tone)`, petTalkRequests.filter((r) => r.style === 'strict').length === 1, String(petTalkRequests.length));
+  // back to the default tone so the other variant starts clean
+  await page.evaluate(() => {
+    localStorage.removeItem('finance_pet_talk_style');
+    localStorage.removeItem('finance_pet_ai_lines');
+  });
+  petTalkRequests.length = 0;
+}
 
 async function checkAiQuickEntry(page, variant) {
   if (variant === 'simple') {
@@ -399,6 +447,7 @@ try {
     await closeOverlays(page);
     await checkPetMenu(page, 'classic');
     await checkAiQuickEntry(page, 'classic');
+    await checkPetTalk(page, 'classic');
     check('classic: no page errors', errors.length === 0, errors.join(' | '));
     await context.close();
   }
@@ -514,6 +563,7 @@ try {
 
     await checkPetMenu(page, 'simple');
     await checkAiQuickEntry(page, 'simple');
+    await checkPetTalk(page, 'simple');
 
     // switch back to 經典版 from 更多
     await page.click('#simpleMoreBtn');
