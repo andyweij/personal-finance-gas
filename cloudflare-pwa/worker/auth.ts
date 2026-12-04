@@ -988,7 +988,7 @@ export async function createPasskeyRegistrationOptions(
     .all<PasskeyRow>();
 
   const options = await generateRegistrationOptions({
-    rpName: '財務管家 PWA',
+    rpName: '金流嶼',
     rpID,
     userID: new TextEncoder().encode(user.id),
     userName: user.username,

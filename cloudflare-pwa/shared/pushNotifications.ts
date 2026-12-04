@@ -84,7 +84,7 @@ export function budgetAlertPayload(level: Exclude<BudgetAlertLevel, 0>, month: n
 }
 
 export function testPushPayload(): PushPayload {
-  return { title: '財務管家', body: '汪！通知設定成功，之後我會在這裡提醒你', tag: 'test', url: '/' };
+  return { title: '金流嶼', body: '汪！通知設定成功，之後我會在這裡提醒你', tag: 'test', url: '/' };
 }
 
 /** 本地時區的「時」(0–23) */
