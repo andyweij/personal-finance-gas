@@ -140,6 +140,10 @@ export interface PetTaskResult {
 /** main.ts 提供的實際動作：小平安只負責選單和反應 */
 export interface PetActionHandlers {
   add: () => void;
+  /** v2.16.0: AI 一句話記帳／拍收據（打開記帳表單） */
+  ai: () => void;
+  photo: () => void;
+  aiReady: () => boolean;
   sync: () => Promise<PetTaskResult>;
   stocks: () => Promise<PetTaskResult>;
   budget: () => void;
@@ -777,6 +781,7 @@ function openMenu(run: PetRuntime, message: string): void {
     masked: Boolean(ctx?.state.masked),
     hasStocks: actions?.hasStocks() ?? false,
     busy: run.task,
+    ai: actions?.aiReady() ?? false,
   });
   const menu = document.createElement('div');
   menu.className = 'pet-menu';
@@ -868,6 +873,13 @@ async function runMenuAction(run: PetRuntime, action: PetMenuAction): Promise<vo
   switch (action) {
     case 'add':
       handlers.add();
+      return;
+    case 'ai':
+      handlers.ai();
+      return;
+    case 'photo':
+      // still inside the tap, so the browser lets the photo picker open
+      handlers.photo();
       return;
     case 'budget':
       handlers.budget();

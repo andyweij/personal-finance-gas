@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.15.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.16.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0033';
@@ -10,6 +10,7 @@ export const DB_SCHEMA_VERSION = '0033';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.16.0：AI 記帳可以拍照了：按 📷 拍收據、發票或選付款截圖，AI 會讀出日期、店名與實付金額（民國年自動換算），一樣先出草稿、確認後才記帳；可在輸入框補一句「用玉山卡」「分開記」。AI 入口更好找：簡潔版首頁多了「✨ 說一句話記帳／📷」，小平安選單有「AI 記帳」「拍收據記帳」，記帳表單上方的 AI 區塊也更醒目；還沒設定金鑰時會提示去設定（可關閉）。照片只轉交給 Gemini，不會存在伺服器。不需要資料庫遷移。',
   'v2.15.0：新增 AI 一句話記帳（Google Gemini）：在記帳表單最上方輸入「昨天午餐 120、捷運 30」這類句子，AI 會拆成一筆筆草稿，自動對應你的分類、活存與信用卡，支援外幣；確認後按「全部記帳」，或按「編輯」帶進表單再改。每個帳號在「設定 → AI 記帳」輸入自己的 Gemini API 金鑰（加密保存，只顯示末四碼），每天有使用次數上限。需執行資料庫遷移 0033，並設定 AI_KEY_ENCRYPTION_KEY。',
   'v2.14.2：App 正式更名為「金流嶼」，並換上全新的毛玻璃皮夾 × 淨值成長箭頭 App 圖示（包含 iOS 主畫面圖示、Android 圖示與瀏覽器分頁圖示）。已加入主畫面的裝置若圖示尚未更新，重新「加入主畫面」即可顯示新圖示與名稱。不需要資料庫遷移。',
   'v2.14.1：小平安睡覺改成真的在睡：先打瞌睡點頭、閉上眼睛，再趴下來睡，頭上慢慢飄出 z（原本是低頭往下看的圖）。左右閒逛時改用側身跳的圖，看得出是往左或往右跳。同步、更新股價時牠會「工作中」前腳忙著動；超支或失敗時「失落」地低下頭再慢慢抬起來。不需要資料庫遷移。',

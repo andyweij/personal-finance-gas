@@ -1,7 +1,13 @@
 /**
  * v2.15.0: AI 一句話記帳的前端 API 與上下文（分類、帳戶名稱）。
  */
-import type { AiAccountRef, AiDraftAccount, AiQuickEntryContext, AiRawEntry } from '../../../shared/aiQuickEntry';
+import type {
+  AiAccountRef,
+  AiDraftAccount,
+  AiQuickEntryContext,
+  AiQuickEntryImage,
+  AiRawEntry,
+} from '../../../shared/aiQuickEntry';
 import { computeAllSavingsSummary } from '../../../shared/calculations';
 import { computeAllCreditCardsSummary } from '../../../shared/creditCard';
 import { ALL_CASHFLOW_TYPES } from '../../../shared/constants';
@@ -49,8 +55,8 @@ export const fetchAiStatus = () => api<AiStatus>('GET', '/api/ai/status');
 export const saveAiKey = (apiKey: string, model: string) =>
   api<{ ok: true; keyHint: string; model: string }>('PUT', '/api/ai/key', { apiKey, model });
 export const deleteAiKey = () => api<{ ok: true }>('DELETE', '/api/ai/key');
-export const requestQuickEntry = (text: string, context: AiQuickEntryContext) =>
-  api<QuickEntryResponse>('POST', '/api/ai/quick-entry', { text, context });
+export const requestQuickEntry = (text: string, context: AiQuickEntryContext, image?: AiQuickEntryImage) =>
+  api<QuickEntryResponse>('POST', '/api/ai/quick-entry', image ? { text, image, context } : { text, context });
 
 export interface AiFormContext {
   request: AiQuickEntryContext;

@@ -219,8 +219,17 @@ export async function geminiQuickEntry(
   fetchImpl: typeof fetch = fetch
 ): Promise<QuickEntryResult> {
   const body = {
-    systemInstruction: { parts: [{ text: buildQuickEntrySystemPrompt(req.context) }] },
-    contents: [{ role: 'user', parts: [{ text: req.text }] }],
+    systemInstruction: { parts: [{ text: buildQuickEntrySystemPrompt(req.context, { hasImage: Boolean(req.image) }) }] },
+    contents: [
+      {
+        role: 'user',
+        // image first, then the (optional) hint text
+        parts: [
+          ...(req.image ? [{ inlineData: { mimeType: req.image.mimeType, data: req.image.data } }] : []),
+          { text: req.text || '請依照圖片記帳。' },
+        ],
+      },
+    ],
     generationConfig: {
       responseMimeType: 'application/json',
       responseSchema: GEMINI_QUICK_ENTRY_SCHEMA,
@@ -237,7 +246,7 @@ export async function geminiQuickEntry(
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(req.image ? 45_000 : 30_000),
     });
   } catch {
     throw new AiError('Gemini 回應逾時，請稍後再試。', 502);

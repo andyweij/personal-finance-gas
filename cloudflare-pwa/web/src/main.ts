@@ -80,7 +80,7 @@ import { renderHomeTab, renderSimpleStocksRow } from './ui/homeTab';
 import { bindBudgetScopeForm, readBudgetScopeForm } from './ui/budgetScopeUi';
 import { bindMoreTabEvents, renderMoreTab } from './ui/moreTab';
 import { initPet, petOnEntrySaved, petOnTabChange, setPetActions } from './ui/petUi';
-import { initAiQuickEntry, maybeRefreshAiStatus } from './ui/aiUi';
+import { initAiHomeEntry, initAiQuickEntry, isAiQuickEntryReady, maybeRefreshAiStatus, openAiQuickEntry } from './ui/aiUi';
 import { THEME_STORAGE_KEY, applyTheme, readTheme } from './ui/themeLogic';
 import { renderLedgerSwitcherBar, resolveActiveLedger } from './ui/ledgerUi';
 import {
@@ -1538,6 +1538,9 @@ function bindEvents(ctx: UiContext): void {
   // v2.14.0: 小平安的快捷選單用的動作
   setPetActions({
     add: () => ctx.openQuickAdd(),
+    ai: () => openAiQuickEntry(ctx, 'text'),
+    photo: () => openAiQuickEntry(ctx, 'photo'),
+    aiReady: isAiQuickEntryReady,
     sync: async () => {
       const res = await ctx.engine.syncNow();
       if (res.ok) showToast('已同步最新資料', 'success');
@@ -1647,6 +1650,7 @@ function bindEvents(ctx: UiContext): void {
   // v2.12.0: 小平安
   initPet(ctx);
   initAiQuickEntry(ctx);
+  initAiHomeEntry(ctx);
 
   // iOS PWA Auto-Sync on reconnect / return to foreground + Idle Auto-Lock
   const checkIdle = () => {
