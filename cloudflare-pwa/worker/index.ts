@@ -111,6 +111,13 @@ import {
 } from './ai';
 import { sanitizeQuickEntryRequest } from '../shared/aiQuickEntry';
 import {
+  GEMINI_HEALTH_CHECK_SCHEMA,
+  buildHealthCheckSystemPrompt,
+  buildHealthCheckUserText,
+  parseHealthReport,
+  sanitizeHealthStats,
+} from '../shared/aiHealthCheck';
+import {
   GEMINI_LEDGER_QUERY_SCHEMA,
   buildLedgerQuerySystemPrompt,
   parseLedgerQuery,
@@ -1378,6 +1385,28 @@ export function createApp() {
       );
     } catch (err) {
       return aiRouteError(c, err, 'AI 查詢失敗');
+    }
+  });
+
+  // v2.19.0 月度健檢: monthly statistics (computed in the browser) → 2–3 plain-language insights
+  app.post('/api/ai/health-check', requireAuth, async (c) => {
+    try {
+      await requireAiAvailable(c);
+      const parsed = await readJsonBodyLimited(c, 64 * 1024, '內容太長了。');
+      if (!parsed.ok) return parsed.response;
+      const stats = sanitizeHealthStats((parsed.body as { stats?: unknown } | null)?.stats);
+      return c.json(
+        await withAiKey(c, async (apiKey, model) => {
+          const r = await geminiGenerateJson(apiKey, model, {
+            system: buildHealthCheckSystemPrompt(),
+            parts: [{ text: buildHealthCheckUserText(stats) }],
+            schema: GEMINI_HEALTH_CHECK_SCHEMA,
+          });
+          return { result: { report: parseHealthReport(r.text) }, tokens: r.tokens };
+        })
+      );
+    } catch (err) {
+      return aiRouteError(c, err, 'AI 健檢失敗');
     }
   });
 

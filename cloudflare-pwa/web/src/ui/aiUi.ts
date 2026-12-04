@@ -27,6 +27,8 @@ import {
 import { petOnEntrySaved } from './petUi';
 import { openCreateSplitModal } from './splitsUi';
 import { openAiAskModal } from './aiAskUi';
+import { defaultHealthMonth, openAiHealthCheck } from './aiHealthUi';
+import { todayInTimeZone } from '../../../shared/dates';
 import { closeAutocompleteDropdown, syncLogFormTypeAndCurrencyDom } from './quickTemplatesUi';
 import type { UiContext } from './state';
 
@@ -172,6 +174,17 @@ export function initAiHomeEntry(ctx: UiContext): void {
       askBtn.appendChild(div('home-ai-ask-label', '問問帳本'));
       askBtn.appendChild(div('muted home-ai-ask-example', '「這個月吃飯花了多少？」'));
       wrap.appendChild(askBtn);
+      // v2.19.0: around the end / start of a month, point to that month's 財務健檢
+      const day = Number(todayInTimeZone().slice(8, 10));
+      if (day <= 7 || day >= 25) {
+        const ym = defaultHealthMonth();
+        const healthBtn = button('', 'home-ai-ask home-ai-health', () => openAiHealthCheck(ctx, ym));
+        healthBtn.id = 'homeAiHealthBtn';
+        healthBtn.appendChild(div('home-ai-ask-icon', '🩺'));
+        healthBtn.appendChild(div('home-ai-ask-label', `${Number(ym.slice(5))} 月財務健檢`));
+        healthBtn.appendChild(div('muted home-ai-ask-example', 'AI 幫你看這個月花得怎麼樣'));
+        wrap.appendChild(healthBtn);
+      }
     } else if (setupTipVisible()) {
       wrap.hidden = false;
       wrap.appendChild(buildSetupTip());

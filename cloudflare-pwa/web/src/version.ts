@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.18.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.19.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0033';
@@ -10,6 +10,7 @@ export const DB_SCHEMA_VERSION = '0033';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.19.0：新增「🩺 月度財務健檢」：總覽頁選好月份按「產生健檢」，App 先算出儲蓄率、各分類跟前 3 個月比的增減、新的訂閱、預算使用率，再請 AI 寫成 2～3 點白話建議（做得好／要注意／小建議）。只把統計數字交給 AI，不含明細與帳戶；結果存在這台裝置，帳目有變動會提示重新產生。月底與月初時簡潔版首頁也會出現入口。不需要資料庫遷移。',
   'v2.18.0：新增「🔎 問問帳本」：直接問「去年車子相關花了多少？」「上個月哪一類花最多？」「今年最大筆的支出是什麼？」，AI 只負責把問題轉成查詢條件（期間、分類、關鍵字…），金額由 App 在你的帳目上加總，不會算錯，AI 也看不到帳目；結果會列出條件讓你核對，並依分類或月份分組、列出明細。入口在簡潔版首頁、明細頁搜尋列的「✨ 問 AI」與小平安選單。不需要資料庫遷移。',
   'v2.17.0：AI 記帳會拆帳了：說「昨天跟小明、阿華吃燒肉 3600 均分」，草稿會顯示「🤝 3 人均分：我 1,200・小明 1,200・阿華 1,200」，記帳時你的部分記成消費、其他人記成代墊應收（跟手動拆帳一樣）；也聽得懂「幫小明代墊 500」「小明出 400、阿華出 300」。拍收據時在輸入框打「跟小明均分」也可以。按「編輯」會打開拆帳表單讓你調整。不需要資料庫遷移。',
   'v2.16.0：AI 記帳可以拍照了：按 📷 拍收據、發票或選付款截圖，AI 會讀出日期、店名與實付金額（民國年自動換算），一樣先出草稿、確認後才記帳；可在輸入框補一句「用玉山卡」「分開記」。AI 入口更好找：簡潔版首頁多了「✨ 說一句話記帳／📷」，小平安選單有「AI 記帳」「拍收據記帳」，記帳表單上方的 AI 區塊也更醒目；還沒設定金鑰時會提示去設定（可關閉）。照片只轉交給 Gemini，不會存在伺服器。不需要資料庫遷移。',

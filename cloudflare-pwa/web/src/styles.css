@@ -3795,6 +3795,20 @@ body.memo-sheet-open { overflow: hidden; }
 .ai-ask-item-cat { font-size: 11.5px; }
 .ai-ask-item-amt { flex: none; font-weight: 600; }
 .ai-ask-more { font-size: 12px; padding-top: 6px; }
+/* v2.19.0: AI 月度健檢 */
+.ai-health { display: flex; flex-direction: column; gap: 10px; }
+.ai-health[hidden] { display: none; }
+.ai-health-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.ai-health-title { font-size: 15px; font-weight: 700; }
+.ai-health-partial { font-size: 12px; }
+.ai-health-report { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 14px; background: linear-gradient(135deg, var(--primary-soft), var(--surface-alt)); }
+.ai-health-headline { font-size: 15px; font-weight: 700; line-height: 1.45; }
+.ai-health-insight { display: flex; gap: 10px; align-items: flex-start; }
+.ai-health-icon { flex: none; font-size: 16px; line-height: 1.4; }
+.ai-health-body { min-width: 0; }
+.ai-health-ititle { font-size: 14px; font-weight: 600; line-height: 1.4; }
+.ai-health-detail { font-size: 13px; line-height: 1.5; margin-top: 1px; }
+.ai-health-stale { font-size: 12px; align-self: center; }
 .ai-qe-bar { display: flex; gap: 8px; align-items: center; }
 .ai-qe-input {
   flex: 1; min-width: 0; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--primary-soft);
