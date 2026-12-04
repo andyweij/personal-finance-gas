@@ -100,6 +100,26 @@ npm run deploy
 2. 在 iPhone Safari 開啟該網址 → 底部「分享」→ **「加入主畫面」**。
 3. 進入右上角「安全設定」一鍵綁定 **Face ID / Touch ID Passkey**，並可選擇開啟離線 PIN 鎖。
 
+### 6. （選用）合併到 main 後自動部署（GitHub Actions）
+`.github/workflows/deploy.yml` 會在 `main` 的 CI（型別檢查、單元測試、建置、兩個介面版本的端到端測試）全部通過後，依序執行：
+1. `wrangler d1 migrations apply finance-db --remote`（只套用還沒套用的遷移）
+2. `npm run build:web`
+3. `wrangler deploy`
+
+也可以在 GitHub 的 **Actions → Deploy cloudflare-pwa → Run workflow** 手動部署。第一次使用前先在 repo 的 **Settings → Secrets and variables → Actions** 設定：
+
+| 種類 | 名稱 | 內容 |
+| --- | --- | --- |
+| Secret | `CLOUDFLARE_API_TOKEN` | 在 Cloudflare **My Profile → API Tokens** 建立，權限選 Account › **Workers Scripts: Edit** 與 Account › **D1: Edit** |
+| Secret | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 帳號 ID（Workers 總覽頁右側） |
+| Variable | `CF_D1_DATABASE_ID` | `npx wrangler d1 list` 看到的 `finance-db` database_id |
+| Secret（選用） | `WRANGLER_TOML` | 整份 `wrangler.toml` 內容。本機的 `wrangler.toml` 改過 `wrangler.toml.example` 以外的設定（例如 `D1_QUERY_BUDGET`、Worker 名稱）時設定這個，否則 CI 會用範本產生、你的自訂設定會在部署時被蓋掉 |
+
+- 沒設定 `CLOUDFLARE_API_TOKEN` 時，workflow 只會略過部署、不會失敗。
+- 部署的 job 使用 GitHub 的 `production` environment。想在每次部署前手動核准，可在 **Settings → Environments → production** 加上 Required reviewers。
+- `SETUP_SECRET` 仍用 `npx wrangler secret put` 設定，`wrangler deploy` 不會覆蓋它。
+- 出問題時，本機執行 `npm run rollback` 回到上一版 Worker；資料庫可用 Cloudflare D1 的 Time Travel 還原到部署前的時間點。這個 repo 是公開的，所以 workflow 不會把資料庫備份上傳成 Actions artifact。
+
 ---
 
 ## 從原本 Google Sheets 遷移資料（支援全部 5 大分頁自動辨識）

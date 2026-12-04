@@ -1,0 +1,111 @@
+name: Deploy cloudflare-pwa
+
+# 在 main 上的 CI 全部通過後自動部署；也可以在 Actions 頁手動執行（Run workflow）。
+# 需要的設定（Settings → Secrets and variables → Actions）：
+#   secrets.CLOUDFLARE_API_TOKEN   Cloudflare API Token，權限：Account › Workers Scripts:Edit、Account › D1:Edit
+#   secrets.CLOUDFLARE_ACCOUNT_ID  Cloudflare 帳號 ID
+#   vars.CF_D1_DATABASE_ID         `wrangler d1 list` 看到的 finance-db database_id
+#   secrets.WRANGLER_TOML          （選用）整份 wrangler.toml 內容；有設定時直接使用，不再由 wrangler.toml.example 產生
+# 沒有設定 CLOUDFLARE_API_TOKEN 時，這個 workflow 會略過部署，不會失敗。
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 一次只跑一個部署；新的部署排隊等前一個完成，不會中途取消正在套用的遷移
+concurrency:
+  group: deploy-cloudflare-pwa
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Migrate D1 and deploy Worker
+    # 只部署 main 上 push 觸發、而且成功的 CI（不部署 PR 的 CI）
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    defaults:
+      run:
+        working-directory: cloudflare-pwa
+    steps:
+      - name: Check Cloudflare credentials
+        id: creds
+        working-directory: .
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice::未設定 CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID，略過部署。"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.creds.outputs.ready == 'true'
+        with:
+          # 部署 CI 實際驗證過的那個 commit，而不是 main 目前的最新版
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: actions/setup-node@v4
+        if: steps.creds.outputs.ready == 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cloudflare-pwa/package-lock.json
+
+      - if: steps.creds.outputs.ready == 'true'
+        run: npm ci
+
+      - name: Write wrangler.toml
+        if: steps.creds.outputs.ready == 'true'
+        env:
+          WRANGLER_TOML: ${{ secrets.WRANGLER_TOML }}
+          CF_D1_DATABASE_ID: ${{ vars.CF_D1_DATABASE_ID }}
+        run: |
+          if [ -n "$WRANGLER_TOML" ]; then
+            printf '%s\n' "$WRANGLER_TOML" > wrangler.toml
+            echo "使用 secrets.WRANGLER_TOML"
+          else
+            if ! printf '%s' "$CF_D1_DATABASE_ID" | grep -Eq '^[0-9a-fA-F-]{36}$'; then
+              echo "::error::請在 Actions variables 設定 CF_D1_DATABASE_ID（finance-db 的 database_id），或改設 secrets.WRANGLER_TOML。"
+              exit 1
+            fi
+            sed "s/REPLACE_WITH_YOUR_D1_DATABASE_ID/$CF_D1_DATABASE_ID/" wrangler.toml.example > wrangler.toml
+            echo "由 wrangler.toml.example 產生"
+          fi
+          grep -q 'REPLACE_WITH_YOUR_D1_DATABASE_ID' wrangler.toml && { echo "::error::wrangler.toml 仍是範本的 database_id"; exit 1; } || true
+
+      # 遷移都是只新增欄位／資料表的向後相容變更，所以先遷移再部署新版 Worker
+      - name: Apply D1 migrations
+        if: steps.creds.outputs.ready == 'true'
+        run: npx wrangler d1 migrations apply finance-db --remote
+
+      - name: Build web
+        if: steps.creds.outputs.ready == 'true'
+        run: npm run build:web
+
+      - name: Deploy Worker
+        if: steps.creds.outputs.ready == 'true'
+        run: npx wrangler deploy
+
+      - name: Summary
+        if: steps.creds.outputs.ready == 'true'
+        run: |
+          {
+            echo "### 已部署 cloudflare-pwa v$(node -p "require('./package.json').version")"
+            echo "- commit: \`${{ github.event.workflow_run.head_sha || github.sha }}\`"
+            echo "- 出問題時：本機執行 \`npm run rollback\` 回到上一版 Worker；資料庫可用 D1 Time Travel 還原到部署前的時間點。"
+          } >> "$GITHUB_STEP_SUMMARY"
