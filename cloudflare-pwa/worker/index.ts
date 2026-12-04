@@ -111,6 +111,12 @@ import {
 } from './ai';
 import { sanitizeQuickEntryRequest } from '../shared/aiQuickEntry';
 import {
+  GEMINI_METER_READ_SCHEMA,
+  buildMeterReadSystemPrompt,
+  parseMeterRead,
+  sanitizeMeterReadRequest,
+} from '../shared/aiMeterRead';
+import {
   GEMINI_HEALTH_CHECK_SCHEMA,
   buildHealthCheckSystemPrompt,
   buildHealthCheckUserText,
@@ -1407,6 +1413,32 @@ export function createApp() {
       );
     } catch (err) {
       return aiRouteError(c, err, 'AI 健檢失敗');
+    }
+  });
+
+  // v2.21.0 水電分攤: a photo of a meter or a bill → the reading or amount (the browser asks which field to fill)
+  app.post('/api/ai/meter-read', requireAuth, async (c) => {
+    try {
+      await requireAiAvailable(c);
+      const parsed = await readJsonBodyLimited(c, 3 * 1024 * 1024, '照片太大了，請重新拍一張或裁切後再試。');
+      if (!parsed.ok) return parsed.response;
+      const req = sanitizeMeterReadRequest(parsed.body);
+      return c.json(
+        await withAiKey(c, async (apiKey, model) => {
+          const r = await geminiGenerateJson(apiKey, model, {
+            system: buildMeterReadSystemPrompt(),
+            parts: [
+              { inlineData: { mimeType: req.image.mimeType, data: req.image.data } },
+              { text: req.hint ? `補充：${req.hint}` : '請讀出這張圖片。' },
+            ],
+            schema: GEMINI_METER_READ_SCHEMA,
+            timeoutMs: 45_000,
+          });
+          return { result: { reading: parseMeterRead(r.text) }, tokens: r.tokens };
+        })
+      );
+    } catch (err) {
+      return aiRouteError(c, err, 'AI 讀取失敗');
     }
   });
 

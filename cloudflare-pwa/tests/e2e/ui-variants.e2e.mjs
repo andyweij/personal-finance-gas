@@ -118,6 +118,10 @@ async function checkPetMenu(page, variant) {
 
 // v2.15.0: AI 一句話記帳 — the backend is mocked: status says a key is set, quick-entry returns two entries
 async function mockAi(page) {
+  // v2.21.0 水電分攤拍照帶入
+  await page.route('**/api/ai/meter-read', (route) =>
+    route.fulfill({ json: { usedToday: 7, dailyLimit: 60, reading: { kind: 'meter', reading: 1250, digits: 4, confidence: 'high', label: '', period: '' } } })
+  );
   // v2.19.0 月度健檢: the page sends statistics, the AI writes the insights
   await page.route('**/api/ai/health-check', (route) => {
     const stats = route.request().postDataJSON()?.stats || {};
@@ -299,6 +303,32 @@ async function checkAiQuickEntry(page, variant) {
     button: document.getElementById('aiHealthGo')?.textContent || '',
   }));
   check(`${variant}: 健檢 report shown and kept`, health.headline === 'AI健檢 2026-12' && health.insights === 2 && health.button === '重新產生', JSON.stringify(health));
+
+  // v2.21.0: 水電分攤 photo → pick the meter (classic: 工具 → 水電分攤)
+  if (variant === 'classic') {
+    await page.click('#bottomNav .nav-btn[data-tab="tools"]');
+    // 水電分攤 is shown per account (showUtilityTab); there is no signed-in user here, so reveal it directly
+    await page.evaluate(() => {
+      const b = document.querySelector('#toolsSubtabBar [data-tools-sub="utility"]');
+      b.style.display = '';
+      b.click();
+    });
+    await page.waitForTimeout(200);
+    check('classic: 水電 photo button shown', await isVisible(page, 'utAiPhotoBtn'));
+    // last period's readings (normally filled from the previous record; the inputs sit in a folded section)
+    await page.evaluate(() => {
+      document.getElementById('utPrevB').value = '1200';
+      document.getElementById('utPrevA').value = '5000';
+    });
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 3000 }), page.click('#utAiPhotoBtn')]);
+    await chooser.setFiles({ name: 'meter.png', mimeType: 'image/png', buffer: TINY_PNG });
+    await page.waitForSelector('#modalBody .ai-meter-field.suggested', { timeout: 5000 }).catch(() => {});
+    const suggested = await page.$eval('#modalBody .ai-meter-field.suggested', (n) => n.dataset.meterField).catch(() => '');
+    check('classic: 水電 photo suggests the meter by last reading', suggested === 'utCurB', suggested);
+    await page.click('#modalBody .ai-meter-field.suggested');
+    await page.waitForTimeout(200);
+    check('classic: 水電 photo fills the reading', (await page.$eval('#utCurB', (n) => n.value)) === '1250');
+  }
   await closeOverlays(page);
 }
 

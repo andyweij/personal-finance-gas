@@ -115,7 +115,7 @@ const IMAGE_MAGIC: Record<AiImageMimeType, string> = {
   'image/webp': 'UklGR',
 };
 
-function sanitizeImage(raw: unknown): AiQuickEntryImage | undefined {
+export function sanitizeImage(raw: unknown): AiQuickEntryImage | undefined {
   if (raw === undefined || raw === null) return undefined;
   const r = (typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const mimeType = String(r.mimeType ?? '') as AiImageMimeType;

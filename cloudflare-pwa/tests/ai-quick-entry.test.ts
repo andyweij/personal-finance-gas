@@ -375,6 +375,18 @@ describe('AI API', () => {
     expect((await call('POST', '/api/ai/health-check', { stats: { month: '2026-11', entryCount: 0 } })).status).toBe(400);
   });
 
+  it('reads a meter photo (v2.21.0)', async () => {
+    await call('PUT', '/api/ai/key', { apiKey: KEY });
+    geminiReply = () =>
+      Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ kind: 'meter', reading: 3482, digits: 4, confidence: 'high' }) }] } }] });
+    const res = await call('POST', '/api/ai/meter-read', { image: { mimeType: 'image/jpeg', data: JPEG_B64 } });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { reading: { reading: number } }).reading.reading).toBe(3482);
+    const parts = (geminiCalls.at(-1)!.body as { contents: Array<{ parts: Array<{ inlineData?: unknown }> }> }).contents[0].parts;
+    expect(parts[0].inlineData).toEqual({ mimeType: 'image/jpeg', data: JPEG_B64 });
+    expect((await call('POST', '/api/ai/meter-read', {})).status).toBe(400);
+  });
+
   it('stops at the daily limit', async () => {
     env = { ...env, AI_DAILY_LIMIT: '2' };
     await call('PUT', '/api/ai/key', { apiKey: KEY });
