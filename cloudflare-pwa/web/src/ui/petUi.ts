@@ -1,13 +1,18 @@
 /**
- * v2.12.0: 小平安 —— 在畫面底部（導覽列上方）走來走去的巴哥犬。
+ * v2.12.0: 小平安 —— 在畫面上走來走去的巴哥犬。
  *
  * - 平常坐著呼吸；每隔幾秒四處張望，或往左右跳幾步換位置。
- * - 手指點畫面（電腦上是滑鼠移動）時，轉頭看向那裡。
+ * - 手指點畫面（電腦上是滑鼠移動）時，轉頭看向那裡；轉頭會一格一格經過中間的角度（petTurnPath）。
  * - 點牠會跳一下並說一句話，內容跟著本月預算使用率（隱藏金額時不說數字）。
+ * - 按住可以拖到畫面任何地方，放開後停在那裡（位置記在這台裝置，設定裡可以放回底部）；閒逛時在那一列左右跳。
  * - 打開 App／解鎖時揮手打招呼；記一筆收入會跳起來；超支時垂頭喪氣；打開總覽時托著下巴思考。
- * - 捲動畫面時先躲起來，停下來再出現，避免擋住內容。
- * - 只用換圖與 Web Animations，不需要放寬 CSP；系統開了「減少動態效果」時不跳、不走，只換表情。
- * - 開關存在這台裝置（設定 → 小平安）。
+ * - 捲動畫面時變半透明、點不到，停下來再恢復，不會擋住要點的東西。
+ * - 閒著時輪流換姿勢：歪頭、抬頭看、托下巴想事情、小揮手、伸懶腰、抖一抖、轉身（左右翻面）；
+ *   一陣子沒操作會低頭打瞌睡（Zzz），點畫面就醒來。
+ *
+ * 動畫：兩張圖疊在一起交叉淡入換圖（不會一格一格硬切）；跳躍用 requestAnimationFrame 逐格計算
+ * 「蹲下蓄力 → 起跳拉長 → 空中弧線＋身體前傾 → 落地壓扁回彈」，只有在空中時水平移動。
+ * 只用換圖、inline style 與 Web Animations，不需要放寬 CSP；系統開了「減少動態效果」時不跳、不走，只換表情。
  */
 import { computeBudgetUsage } from '../../../shared/budget';
 import {
@@ -22,38 +27,81 @@ import {
   PET_ALL_SPRITES,
   PET_NAME,
   isIncomeType,
+  isPetDrag,
   lookFrameForOffset,
   petEntryMessage,
+  petFractionToPosition,
   petGreeting,
   petMoodFromBudget,
+  petPositionToFraction,
   petRoamTarget,
   petSpriteUrl,
   petTapMessage,
+  petTurnPath,
   readPetEnabled,
+  readPetPosition,
   writePetEnabled,
+  writePetPosition,
   type PetMood,
   type PetSprite,
 } from './petLogic';
 import type { AppUiState, UiContext } from './state';
 
 const PET_WIDTH = 64;
+/** 圖片 165×202 縮成寬 64 */
+const PET_HEIGHT_FALLBACK = 79;
 const EDGE_GAP = 8;
+/** 離底部基準線這麼近才需要避開計算機按鈕 */
+const FAB_ROW_PX = 70;
 /** 經典版右下角計算機按鈕（right 16px、寬 46px）留出的空間 */
 const CALC_FAB_SPACE = 16 + 46 + 10;
 const LOOK_HOLD_MS = 2000;
-const SCROLL_SHOW_DELAY_MS = 900;
+const SCROLL_SHOW_DELAY_MS = 700;
+/** 轉頭時每一格停多久、換圖淡入多久 */
+const TURN_STEP_MS = 55;
+const FADE_MS = 110;
+const TURN_FADE_MS = 70;
+/** 閒逛時每一跳 */
+const HOP_MS = 460;
+const HOP_STRIDE_PX = 46;
+/** 沒有操作多久後打瞌睡 */
+const SLEEP_AFTER_MS = 40_000;
+
+interface DragState {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  originX: number;
+  originY: number;
+  moved: boolean;
+  lastX: number;
+  tilt: number;
+}
 
 interface PetRuntime {
   root: HTMLDivElement;
+  /** 跳躍的位移、壓扁拉長與前傾 */
   body: HTMLDivElement;
-  img: HTMLImageElement;
+  /** 兩張疊在一起的圖片：揮手搖擺、呼吸、拖曳都作用在這一層 */
+  sprite: HTMLDivElement;
+  frames: [HTMLImageElement, HTMLImageElement];
+  front: 0 | 1;
   bubble: HTMLDivElement;
   x: number;
-  sprite: PetSprite;
+  /** 從底部基準位置（導覽列上方）往上移了多少 px */
+  y: number;
+  current: PetSprite;
+  /** 左右翻面（只套用在正面姿勢，視線圖本身有方向，不翻） */
+  mirrored: boolean;
+  sleeping: boolean;
+  lastActivity: number;
+  drag: DragState | null;
   /** 動作（揮手、跳、閒逛）進行中，視線跟隨與閒置動作先不打擾 */
   busyUntil: number;
+  /** 換新動作時遞增，舊的轉頭／跳躍迴圈看到就停 */
+  motionToken: number;
+  turnToken: number;
   timers: Set<number>;
-  idleTimer: number | null;
   lookTimer: number | null;
   bubbleTimer: number | null;
   scrollTimer: number | null;
@@ -83,6 +131,14 @@ function later(run: PetRuntime, ms: number, fn: () => void): number {
 
 const wait = (run: PetRuntime, ms: number) => new Promise<boolean>((resolve) => later(run, ms, () => resolve(rt === run)));
 
+function safeStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
 function preloadSprites(): void {
   if (preloaded) return;
   preloaded = true;
@@ -93,13 +149,69 @@ function preloadSprites(): void {
   }
 }
 
-function setSprite(run: PetRuntime, sprite: PetSprite): void {
-  if (run.sprite === sprite) return;
-  run.sprite = sprite;
-  run.img.src = petSpriteUrl(sprite);
+/* ------------------------------------------------------------------ 換圖 */
+
+/** 交叉淡入換圖：後面那張換成新圖後淡入、前面那張淡出 */
+function showSprite(run: PetRuntime, sprite: PetSprite, fadeMs = FADE_MS): void {
+  if (run.current === sprite) return;
+  run.current = sprite;
   run.root.dataset.sprite = sprite;
-  run.img.classList.toggle('breathing', sprite === 'idle');
+  run.sprite.classList.toggle('breathing', sprite === 'idle');
+  run.sprite.classList.toggle('mirrored', run.mirrored && !sprite.startsWith('look-'));
+  const fade = reducedMotion() ? 0 : fadeMs;
+  const next = run.front === 0 ? 1 : 0;
+  const incoming = run.frames[next];
+  const outgoing = run.frames[run.front];
+  incoming.src = petSpriteUrl(sprite);
+  incoming.style.transitionDuration = `${fade}ms`;
+  outgoing.style.transitionDuration = `${fade}ms`;
+  incoming.classList.add('on');
+  outgoing.classList.remove('on');
+  run.front = next;
 }
+
+/** 轉頭：一格一格經過中間的角度 */
+function turnTo(run: PetRuntime, target: PetSprite): Promise<boolean> {
+  const token = ++run.turnToken;
+  const path = petTurnPath(run.current, target);
+  if (!path.length) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let i = 0;
+    const step = () => {
+      if (rt !== run || token !== run.turnToken) return resolve(false);
+      const sprite = path[i];
+      const last = i === path.length - 1;
+      showSprite(run, sprite, last ? FADE_MS : TURN_FADE_MS);
+      i++;
+      if (last) resolve(true);
+      else later(run, TURN_STEP_MS, step);
+    };
+    step();
+  });
+}
+
+/** 直接換到某個姿勢（揮手、跳等不是轉頭的換圖），並停下進行中的轉頭 */
+function setPose(run: PetRuntime, sprite: PetSprite, fadeMs = FADE_MS): void {
+  run.turnToken++;
+  showSprite(run, sprite, fadeMs);
+}
+
+function backToIdle(run: PetRuntime): void {
+  void turnTo(run, 'idle');
+}
+
+/** 保持某個姿勢一段時間後回到待機 */
+function holdPose(run: PetRuntime, sprite: PetSprite, ms: number, turn = false): void {
+  if (turn) void turnTo(run, sprite);
+  else setPose(run, sprite);
+  run.busyUntil = Date.now() + ms;
+  const token = run.motionToken;
+  later(run, ms, () => {
+    if (run.motionToken === token && !run.drag) backToIdle(run);
+  });
+}
+
+/* ------------------------------------------------------------------ 預算與台詞 */
 
 /** 本月（今天所在月份）目前帳本的預算使用率；沒有預算時回傳 null。算法同首頁預算卡。 */
 export function currentBudgetUsagePct(ctx: UiContext): number | null {
@@ -128,8 +240,9 @@ function currentMood(): { mood: PetMood; pct: number | null } {
 
 function say(run: PetRuntime, text: string, ms = 2600): void {
   run.bubble.textContent = text;
-  // keep the bubble on screen: open it toward the side with more room
+  // keep the bubble on screen: open it toward the side with more room, and below the pet near the top
   run.bubble.classList.toggle('align-right', run.x + PET_WIDTH / 2 > window.innerWidth / 2);
+  run.bubble.classList.toggle('below', run.sprite.getBoundingClientRect().top < 72);
   run.bubble.classList.add('show');
   if (run.bubbleTimer !== null) window.clearTimeout(run.bubbleTimer);
   run.bubbleTimer = later(run, ms, () => run.bubble.classList.remove('show'));
@@ -139,28 +252,154 @@ function hideBubble(run: PetRuntime): void {
   run.bubble.classList.remove('show');
 }
 
-function maxX(): number {
+/* ------------------------------------------------------------------ 位置 */
+
+/** 拖曳時可以到的最右邊 */
+function dragMaxX(): number {
+  return Math.max(EDGE_GAP, window.innerWidth - PET_WIDTH - EDGE_GAP);
+}
+
+/** 閒逛時的最右邊：在底部那一列時避開經典版的計算機按鈕 */
+function roamMaxX(run: PetRuntime): number {
   const fab = document.getElementById('calcFabBtn');
   const fabShown = Boolean(fab && fab.offsetParent !== null);
-  return Math.max(EDGE_GAP, window.innerWidth - PET_WIDTH - (fabShown ? CALC_FAB_SPACE : EDGE_GAP + 4));
+  if (!fabShown || run.y > FAB_ROW_PX) return dragMaxX();
+  return Math.max(EDGE_GAP, window.innerWidth - PET_WIDTH - CALC_FAB_SPACE);
 }
 
-function placeAt(run: PetRuntime, x: number, animateMs = 0): void {
-  run.x = Math.round(Math.min(maxX(), Math.max(EDGE_GAP, x)));
-  run.root.style.transition = animateMs > 0 ? `transform ${animateMs}ms linear, opacity 0.25s ease` : '';
-  run.root.style.transform = `translate3d(${run.x}px, 0, 0)`;
+/** 最多可以往上移多少：底部基準位置的上緣到畫面頂端（留一點邊） */
+function maxY(run: PetRuntime): number {
+  const height = run.sprite.offsetHeight || PET_HEIGHT_FALLBACK;
+  const baseTop = run.root.getBoundingClientRect().bottom + run.y - height;
+  return Math.max(0, Math.round(baseTop - EDGE_GAP));
 }
 
-function backToIdle(run: PetRuntime): void {
-  setSprite(run, 'idle');
+function placeAt(run: PetRuntime, x: number, y = run.y): void {
+  run.x = Math.min(dragMaxX(), Math.max(EDGE_GAP, x));
+  run.y = Math.min(maxY(run), Math.max(0, y));
+  run.root.style.transform = `translate3d(${run.x.toFixed(1)}px, ${(-run.y).toFixed(1)}px, 0)`;
 }
 
-/** 保持某個姿勢一段時間後回到待機 */
-function holdPose(run: PetRuntime, sprite: PetSprite, ms: number): void {
-  setSprite(run, sprite);
-  run.busyUntil = Date.now() + ms;
-  later(run, ms, () => {
-    if (run.sprite === sprite) backToIdle(run);
+function savePosition(run: PetRuntime): void {
+  writePetPosition(safeStorage(), petPositionToFraction(run.x - EDGE_GAP, run.y, dragMaxX() - EDGE_GAP, maxY(run)));
+}
+
+function restorePosition(run: PetRuntime): void {
+  const saved = readPetPosition(safeStorage());
+  if (!saved) {
+    placeAt(run, Math.round(window.innerWidth * 0.12), 0);
+    return;
+  }
+  // measure from the bottom row: maxY depends on where the pet is now
+  placeAt(run, run.x, 0);
+  const pos = petFractionToPosition(saved, dragMaxX() - EDGE_GAP, maxY(run));
+  placeAt(run, pos.x + EDGE_GAP, pos.y);
+}
+
+/** 從目前位置滑到 (x, y)，用 rAF 逐格移動（放回底部時用） */
+function glideTo(run: PetRuntime, x: number, y: number, ms: number): void {
+  const token = ++run.motionToken;
+  const fromX = run.x;
+  const fromY = run.y;
+  if (reducedMotion() || ms <= 0) {
+    placeAt(run, x, y);
+    return;
+  }
+  const start = performance.now();
+  const frame = (now: number) => {
+    if (rt !== run || token !== run.motionToken) return;
+    const t = Math.min(1, (now - start) / ms);
+    const e = 1 - Math.pow(1 - t, 3);
+    placeAt(run, fromX + (x - fromX) * e, fromY + (y - fromY) * e);
+    if (t < 1) requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
+/* ------------------------------------------------------------------ 跳躍 */
+
+const easeOutQuad = (t: number) => 1 - (1 - t) * (1 - t);
+const easeInOutSine = (t: number) => -(Math.cos(Math.PI * t) - 1) / 2;
+
+function setBody(run: PetRuntime, lift: number, sx: number, sy: number, tilt: number): void {
+  run.body.style.transform =
+    lift === 0 && sx === 1 && sy === 1 && tilt === 0
+      ? ''
+      : `translateY(${(-lift).toFixed(2)}px) rotate(${tilt.toFixed(2)}deg) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`;
+}
+
+interface HopPlan {
+  hops: number;
+  /** 每一跳水平移動多少 px（負數往左） */
+  stride: number;
+  height: number;
+  hopMs: number;
+  /** 在地上時的圖（蓄力、落地），空中一律用 jumping */
+  groundSprite: PetSprite;
+}
+
+/**
+ * 逐格計算的連續跳躍。每一跳分成：
+ *   0.00–0.18 蹲下蓄力（壓扁）→ 0.18–0.80 空中（拋物線、拉長再恢復、朝前進方向前傾、水平移動）
+ *   → 0.80–1.00 落地壓扁再回彈。
+ */
+function hop(run: PetRuntime, plan: HopPlan): Promise<boolean> {
+  const token = ++run.motionToken;
+  const total = plan.hops * plan.hopMs;
+  const startX = run.x;
+  const dir = Math.sign(plan.stride);
+  run.busyUntil = Date.now() + total + 150;
+  return new Promise((resolve) => {
+    const start = performance.now();
+    let lastPhase: 'ground' | 'air' | null = null;
+    const frame = (now: number) => {
+      if (rt !== run || token !== run.motionToken) return resolve(false);
+      const elapsed = Math.min(total, now - start);
+      const k = Math.min(plan.hops - 1, Math.floor(elapsed / plan.hopMs));
+      const p = (elapsed - k * plan.hopMs) / plan.hopMs;
+      let lift = 0;
+      let sx = 1;
+      let sy = 1;
+      let tilt = 0;
+      let travelled = k; // finished hops
+      let phase: 'ground' | 'air' = 'ground';
+      if (p < 0.18) {
+        const c = easeInOutSine(p / 0.18);
+        sx = 1 + 0.07 * c;
+        sy = 1 - 0.1 * c;
+        tilt = -dir * 2 * c; // lean back a little before pushing off
+      } else if (p < 0.8) {
+        phase = 'air';
+        const q = (p - 0.18) / 0.62;
+        lift = plan.height * Math.sin(Math.PI * q);
+        const stretch = Math.max(0, 1 - q * 2.2); // stretched at take-off, round at the top
+        sx = 1 - 0.04 * stretch;
+        sy = 1 + 0.07 * stretch;
+        tilt = dir * 6 * Math.sin(Math.PI * q);
+        travelled = k + easeInOutSine(q);
+      } else {
+        const c = 1 - easeOutQuad((p - 0.8) / 0.2); // 1 → 0
+        sx = 1 + 0.08 * c;
+        sy = 1 - 0.1 * c;
+        travelled = k + 1;
+      }
+      if (elapsed >= total) {
+        lift = 0;
+        sx = sy = 1;
+        tilt = 0;
+        travelled = plan.hops;
+        phase = 'ground';
+      }
+      if (phase !== lastPhase) {
+        setPose(run, phase === 'air' ? 'jumping' : plan.groundSprite, 90);
+        lastPhase = phase;
+      }
+      if (plan.stride !== 0) placeAt(run, startX + plan.stride * travelled);
+      setBody(run, lift, sx, sy, tilt);
+      if (elapsed < total) requestAnimationFrame(frame);
+      else resolve(true);
+    };
+    requestAnimationFrame(frame);
   });
 }
 
@@ -169,117 +408,221 @@ function jump(run: PetRuntime, height = 34): void {
     holdPose(run, 'jumping', 700);
     return;
   }
-  setSprite(run, 'jumping');
-  run.busyUntil = Date.now() + 700;
-  run.body.animate(
-    [
-      { transform: 'translateY(0) scale(1, 1)' },
-      { transform: 'translateY(2px) scale(1.07, 0.9)', offset: 0.12 },
-      { transform: `translateY(-${height}px) scale(0.96, 1.05)`, offset: 0.48 },
-      { transform: 'translateY(0) scale(1.07, 0.92)', offset: 0.86 },
-      { transform: 'translateY(0) scale(1, 1)' },
-    ],
-    { duration: 640, easing: 'ease-out' }
-  );
-  later(run, 660, () => {
-    if (run.sprite === 'jumping') backToIdle(run);
+  void hop(run, { hops: 1, stride: 0, height, hopMs: 640, groundSprite: 'idle' }).then((done) => {
+    if (done) backToIdle(run);
   });
 }
 
 function wave(run: PetRuntime, text?: string): void {
-  setSprite(run, 'waving');
-  run.busyUntil = Date.now() + 1700;
+  run.motionToken++;
+  setPose(run, 'waving');
+  run.busyUntil = Date.now() + 1800;
   if (!reducedMotion()) {
-    run.img.animate(
+    run.sprite.animate(
       [
         { transform: 'rotate(0deg)' },
-        { transform: 'rotate(-4deg)' },
-        { transform: 'rotate(3deg)' },
-        { transform: 'rotate(-4deg)' },
-        { transform: 'rotate(3deg)' },
+        { transform: 'rotate(-4deg)', offset: 0.18 },
+        { transform: 'rotate(3deg)', offset: 0.38 },
+        { transform: 'rotate(-4deg)', offset: 0.58 },
+        { transform: 'rotate(3deg)', offset: 0.78 },
         { transform: 'rotate(0deg)' },
       ],
-      { duration: 1400, easing: 'ease-in-out' }
+      { duration: 1500, easing: 'ease-in-out' }
     );
   }
   if (text) say(run, text, 2800);
-  later(run, 1700, () => {
-    if (run.sprite === 'waving') backToIdle(run);
+  const token = run.motionToken;
+  later(run, 1800, () => {
+    if (run.motionToken === token && run.current === 'waving') backToIdle(run);
   });
 }
 
-/** 先轉頭看要去的方向，再一小步一小步跳過去 */
+/** 先轉頭看要去的方向，再一小步一小步跳過去，最後轉回正面 */
 async function roam(run: PetRuntime): Promise<void> {
-  const target = petRoamTarget(run.x, EDGE_GAP, maxX(), Math.random());
+  const target = petRoamTarget(run.x, EDGE_GAP, roamMaxX(run), Math.random());
   const distance = target - run.x;
   if (Math.abs(distance) < 8) return;
-  const steps = Math.max(1, Math.ceil(Math.abs(distance) / 44));
-  const hopMs = 340;
-  run.busyUntil = Date.now() + 320 + steps * (hopMs + 30) + 200;
+  const hops = Math.max(1, Math.round(Math.abs(distance) / HOP_STRIDE_PX));
+  const facing: PetSprite = distance > 0 ? 'look-090' : 'look-270';
+  run.busyUntil = Date.now() + 600 + hops * HOP_MS + 400;
   hideBubble(run);
-  setSprite(run, distance > 0 ? 'look-090' : 'look-270');
-  if (!(await wait(run, 320))) return;
-  for (let i = 1; i <= steps; i++) {
-    if (isConcealed()) break;
-    setSprite(run, 'jumping');
-    placeAt(run, run.x + distance / steps, hopMs);
-    run.body.animate(
-      [
-        { transform: 'translateY(0) scale(1, 1)' },
-        { transform: 'translateY(-14px) scale(0.98, 1.03)', offset: 0.5 },
-        { transform: 'translateY(0) scale(1.05, 0.94)', offset: 0.9 },
-        { transform: 'translateY(0) scale(1, 1)' },
-      ],
-      { duration: hopMs, easing: 'ease-in-out' }
-    );
-    if (!(await wait(run, hopMs + 30))) return;
-  }
-  placeAt(run, target);
+  if (!(await turnTo(run, facing))) return;
+  if (!(await wait(run, 160))) return;
+  const done = await hop(run, { hops, stride: distance / hops, height: 16, hopMs: HOP_MS, groundSprite: facing });
+  if (!done) return;
+  savePosition(run);
+  if (!(await wait(run, 220))) return;
   backToIdle(run);
 }
 
 function glance(run: PetRuntime): void {
-  const options: PetSprite[] = ['look-090', 'look-270', 'look-045', 'look-315', 'look-000'];
-  holdPose(run, options[Math.floor(Math.random() * options.length)], 1100);
+  const options: PetSprite[] = ['look-090', 'look-270', 'look-045', 'look-315', 'look-000', 'look-112', 'look-247'];
+  holdPose(run, options[Math.floor(Math.random() * options.length)], 1300, true);
+}
+
+/** 在原地用動畫做出的姿勢（同一張圖，靠旋轉、壓扁拉長變化） */
+function animateSprite(run: PetRuntime, keyframes: Keyframe[], ms: number): void {
+  if (reducedMotion()) return;
+  run.sprite.animate(keyframes, { duration: ms, easing: 'ease-in-out' });
+}
+
+/** 歪頭：整隻往一邊傾、停一下再回正 */
+function tiltHead(run: PetRuntime): void {
+  const side = Math.random() < 0.5 ? -1 : 1;
+  void turnTo(run, 'idle');
+  run.busyUntil = Date.now() + 1700;
+  animateSprite(
+    run,
+    [
+      { transform: 'rotate(0deg)' },
+      { transform: `rotate(${side * 9}deg)`, offset: 0.25 },
+      { transform: `rotate(${side * 8}deg)`, offset: 0.7 },
+      { transform: 'rotate(0deg)' },
+    ],
+    1600
+  );
+}
+
+/** 伸懶腰：先往上拉長、再壓低、回彈 */
+function stretch(run: PetRuntime): void {
+  void turnTo(run, 'look-000');
+  run.busyUntil = Date.now() + 1900;
+  animateSprite(
+    run,
+    [
+      { transform: 'scale(1, 1)' },
+      { transform: 'scale(0.94, 1.1)', offset: 0.35 },
+      { transform: 'scale(0.95, 1.09)', offset: 0.55 },
+      { transform: 'scale(1.08, 0.92)', offset: 0.78 },
+      { transform: 'scale(1, 1)' },
+    ],
+    1600
+  );
+  const token = run.motionToken;
+  later(run, 1700, () => {
+    if (run.motionToken === token && !run.drag) backToIdle(run);
+  });
+}
+
+/** 抖一抖：快速左右晃 */
+function shake(run: PetRuntime): void {
+  void turnTo(run, 'idle');
+  run.busyUntil = Date.now() + 800;
+  animateSprite(
+    run,
+    [
+      { transform: 'rotate(0deg)' },
+      { transform: 'rotate(-6deg)', offset: 0.12 },
+      { transform: 'rotate(6deg)', offset: 0.26 },
+      { transform: 'rotate(-5deg)', offset: 0.4 },
+      { transform: 'rotate(5deg)', offset: 0.54 },
+      { transform: 'rotate(-3deg)', offset: 0.68 },
+      { transform: 'rotate(2deg)', offset: 0.82 },
+      { transform: 'rotate(0deg)' },
+    ],
+    700
+  );
+}
+
+/** 轉身：側過去再翻成另一面（之後的坐姿、揮手、思考都是反過來的） */
+async function turnAround(run: PetRuntime): Promise<void> {
+  run.busyUntil = Date.now() + 1200;
+  const side: PetSprite = run.mirrored ? 'look-270' : 'look-090';
+  if (!(await turnTo(run, side))) return;
+  if (!(await wait(run, 180))) return;
+  run.mirrored = !run.mirrored;
+  const back: PetSprite = run.mirrored ? 'look-270' : 'look-090';
+  if (!(await turnTo(run, back))) return;
+  if (!(await wait(run, 120))) return;
+  backToIdle(run);
+}
+
+function fallAsleep(run: PetRuntime): void {
+  run.sleeping = true;
+  run.busyUntil = Number.POSITIVE_INFINITY;
+  run.sprite.classList.add('sleeping');
+  void turnTo(run, 'look-180');
+  say(run, 'Zzz…', 60_000);
+}
+
+function wakeUp(run: PetRuntime): void {
+  if (!run.sleeping) return;
+  run.sleeping = false;
+  run.sprite.classList.remove('sleeping');
+  hideBubble(run);
+  run.busyUntil = 0;
+  stretch(run);
 }
 
 function idleAction(run: PetRuntime): void {
-  if (document.hidden || isConcealed() || Date.now() < run.busyUntil || run.root.classList.contains('tucked')) return;
+  if (run.drag || run.sleeping || document.hidden || isConcealed() || Date.now() < run.busyUntil) return;
+  if (run.root.classList.contains('scrolling')) return;
+  if (Date.now() - run.lastActivity > SLEEP_AFTER_MS) {
+    fallAsleep(run);
+    return;
+  }
   const { mood } = currentMood();
   const r = Math.random();
   if (reducedMotion()) {
-    if (r < 0.6) glance(run);
+    if (r < 0.4) glance(run);
+    else if (r < 0.6) holdPose(run, 'review', 2600);
     return;
   }
-  if (r < 0.5) {
-    void roam(run);
-  } else if (r < 0.8) {
-    glance(run);
-  } else if (mood === 'sad' || mood === 'worried') {
-    holdPose(run, 'look-180', 1800); // 垂頭喪氣
-  } else {
-    jump(run, 14);
+  if ((mood === 'sad' || mood === 'worried') && r < 0.15) {
+    holdPose(run, 'look-180', 2200, true); // 垂頭喪氣
+    return;
+  }
+  // weights: roam 26, glance 18, tilt 12, think 10, look up 8, turn around 8, stretch 7, shake 6, small wave 5
+  const actions: Array<[number, () => void]> = [
+    [26, () => void roam(run)],
+    [18, () => glance(run)],
+    [12, () => tiltHead(run)],
+    [10, () => holdPose(run, 'review', 2800)],
+    [8, () => holdPose(run, 'look-000', 1800, true)],
+    [8, () => void turnAround(run)],
+    [7, () => stretch(run)],
+    [6, () => shake(run)],
+    [5, () => wave(run)],
+  ];
+  const total = actions.reduce((sum, [w]) => sum + w, 0);
+  let pick = Math.random() * total;
+  for (const [w, act] of actions) {
+    pick -= w;
+    if (pick <= 0) {
+      act();
+      return;
+    }
   }
 }
 
 function scheduleIdle(run: PetRuntime): void {
-  run.idleTimer = later(run, 6000 + Math.random() * 6000, () => {
+  later(run, 4500 + Math.random() * 5000, () => {
     idleAction(run);
     scheduleIdle(run);
   });
 }
 
+/* ------------------------------------------------------------------ 互動 */
+
 function onPointer(run: PetRuntime, e: PointerEvent): void {
+  if (e.type === 'pointerdown') {
+    run.lastActivity = Date.now();
+    if (run.sleeping) {
+      wakeUp(run);
+      return;
+    }
+  }
+  if (run.drag || run.sleeping) return;
   if (e.type === 'pointermove' && e.pointerType !== 'mouse') return;
-  if (Date.now() < run.busyUntil || isConcealed() || run.root.classList.contains('tucked')) return;
+  if (Date.now() < run.busyUntil || isConcealed()) return;
   if (e.target instanceof Node && run.root.contains(e.target)) return;
-  const rect = run.img.getBoundingClientRect();
+  const rect = run.sprite.getBoundingClientRect();
   const frame = lookFrameForOffset(e.clientX - (rect.left + rect.width / 2), e.clientY - (rect.top + rect.height * 0.32), 24);
   if (!frame) return;
-  setSprite(run, frame);
+  void turnTo(run, frame);
   if (run.lookTimer !== null) window.clearTimeout(run.lookTimer);
   run.lookTimer = later(run, LOOK_HOLD_MS, () => {
-    if (run.sprite.startsWith('look-')) backToIdle(run);
+    if (!run.drag && run.current.startsWith('look-') && Date.now() >= run.busyUntil) backToIdle(run);
   });
 }
 
@@ -290,16 +633,100 @@ function onTap(run: PetRuntime): void {
   say(run, petTapMessage(mood, pct, Boolean(petCtx?.state.masked), Math.random()));
 }
 
+/** 按住小平安：移動超過幾 px 就是拖曳，否則放開時當成點一下 */
+function onDragStart(run: PetRuntime, e: PointerEvent): void {
+  if (e.button !== 0 || isConcealed()) return;
+  run.lastActivity = Date.now();
+  if (run.sleeping) {
+    run.sleeping = false;
+    run.sprite.classList.remove('sleeping');
+    hideBubble(run);
+    run.busyUntil = 0;
+  }
+  e.preventDefault(); // no text selection / image drag ghost
+  run.sprite.setPointerCapture(e.pointerId);
+  run.drag = {
+    pointerId: e.pointerId,
+    startX: e.clientX,
+    startY: e.clientY,
+    originX: run.x,
+    originY: run.y,
+    moved: false,
+    lastX: e.clientX,
+    tilt: 0,
+  };
+}
+
+function onDragMove(run: PetRuntime, e: PointerEvent): void {
+  const d = run.drag;
+  if (!d || d.pointerId !== e.pointerId) return;
+  const dx = e.clientX - d.startX;
+  const dy = e.clientY - d.startY;
+  if (!d.moved) {
+    if (!isPetDrag(dx, dy)) return;
+    d.moved = true;
+    run.motionToken++; // stop any hop in progress
+    run.root.classList.add('dragging');
+    hideBubble(run);
+    setPose(run, 'jumping', 90); // lifted: feet off the ground
+    run.busyUntil = Number.POSITIVE_INFINITY;
+  }
+  // swing a little toward the direction it is being pulled, easing back when the finger stops
+  const vx = e.clientX - d.lastX;
+  d.lastX = e.clientX;
+  d.tilt = d.tilt * 0.7 + Math.max(-14, Math.min(14, vx * 1.6)) * 0.3;
+  placeAt(run, d.originX + dx, d.originY - dy);
+  if (!reducedMotion()) setBody(run, 0, 1.06, 1.06, d.tilt);
+}
+
+function onDragEnd(run: PetRuntime, e: PointerEvent, cancelled: boolean): void {
+  const d = run.drag;
+  if (!d || d.pointerId !== e.pointerId) return;
+  run.drag = null;
+  if (run.sprite.hasPointerCapture(e.pointerId)) run.sprite.releasePointerCapture(e.pointerId);
+  if (!d.moved) {
+    if (!cancelled) onTap(run);
+    return;
+  }
+  run.root.classList.remove('dragging');
+  run.busyUntil = Date.now() + 500;
+  savePosition(run);
+  if (reducedMotion()) {
+    setBody(run, 0, 1, 1, 0);
+    backToIdle(run);
+    return;
+  }
+  // set down: a small squash and settle, then back to sitting
+  const token = ++run.motionToken;
+  const tilt0 = d.tilt;
+  const start = performance.now();
+  const frame = (now: number) => {
+    if (rt !== run || token !== run.motionToken) return;
+    const t = Math.min(1, (now - start) / 320);
+    const squash = Math.sin(Math.PI * Math.min(1, t * 1.4)) * (1 - t);
+    setBody(run, 0, 1 + 0.08 * squash, 1 - 0.1 * squash, tilt0 * (1 - easeOutQuad(t)));
+    if (t < 1) requestAnimationFrame(frame);
+    else setBody(run, 0, 1, 1, 0);
+  };
+  requestAnimationFrame(frame);
+  later(run, 120, () => backToIdle(run));
+}
+
+/** 捲動時變半透明、點不到，停下來再恢復（不再整隻消失） */
 function onScroll(run: PetRuntime): void {
-  run.root.classList.add('tucked');
+  if (run.drag) return;
+  run.lastActivity = Date.now();
+  run.root.classList.add('scrolling');
   hideBubble(run);
   if (run.scrollTimer !== null) window.clearTimeout(run.scrollTimer);
-  run.scrollTimer = later(run, SCROLL_SHOW_DELAY_MS, () => run.root.classList.remove('tucked'));
+  run.scrollTimer = later(run, SCROLL_SHOW_DELAY_MS, () => run.root.classList.remove('scrolling'));
 }
 
 function greet(run: PetRuntime): void {
   wave(run, petGreeting(new Date().getHours()));
 }
+
+/* ------------------------------------------------------------------ 掛載 */
 
 function mount(): void {
   if (rt) return;
@@ -312,14 +739,21 @@ function mount(): void {
   bubble.className = 'pet-bubble';
   const body = document.createElement('div');
   body.className = 'pet-body';
-  const img = document.createElement('img');
-  img.className = 'pet-img breathing';
-  img.alt = '';
-  img.draggable = false;
-  img.width = PET_WIDTH;
-  img.src = petSpriteUrl('idle');
-  img.title = PET_NAME;
-  body.appendChild(img);
+  const sprite = document.createElement('div');
+  sprite.className = 'pet-sprite breathing';
+  sprite.title = PET_NAME;
+  const makeFrame = (on: boolean) => {
+    const img = document.createElement('img');
+    img.className = 'pet-frame' + (on ? ' on' : '');
+    img.alt = '';
+    img.draggable = false;
+    img.decoding = 'async';
+    img.src = petSpriteUrl('idle');
+    sprite.appendChild(img);
+    return img;
+  };
+  const frames: [HTMLImageElement, HTMLImageElement] = [makeFrame(true), makeFrame(false)];
+  body.appendChild(sprite);
   root.appendChild(bubble);
   root.appendChild(body);
   document.body.appendChild(root);
@@ -328,13 +762,21 @@ function mount(): void {
   const run: PetRuntime = {
     root,
     body,
-    img,
+    sprite,
+    frames,
+    front: 0,
     bubble,
     x: EDGE_GAP,
-    sprite: 'idle',
+    y: 0,
+    current: 'idle',
+    mirrored: false,
+    sleeping: false,
+    lastActivity: Date.now(),
+    drag: null,
     busyUntil: 0,
+    motionToken: 0,
+    turnToken: 0,
     timers: new Set(),
-    idleTimer: null,
     lookTimer: null,
     bubbleTimer: null,
     scrollTimer: null,
@@ -349,14 +791,20 @@ function mount(): void {
   };
   rt = run;
   root.dataset.sprite = 'idle';
-  placeAt(run, Math.round(window.innerWidth * 0.12));
+  restorePosition(run);
 
+  const own = { signal: abort.signal };
   const opts = { signal: abort.signal, passive: true } as const;
-  img.addEventListener('click', () => onTap(run), { signal: abort.signal });
+  sprite.addEventListener('pointerdown', (e) => onDragStart(run, e), own);
+  sprite.addEventListener('pointermove', (e) => onDragMove(run, e), own);
+  sprite.addEventListener('pointerup', (e) => onDragEnd(run, e, false), own);
+  sprite.addEventListener('pointercancel', (e) => onDragEnd(run, e, true), own);
+  sprite.addEventListener('dragstart', (e) => e.preventDefault(), own);
   window.addEventListener('pointermove', (e) => onPointer(run, e), opts);
   window.addEventListener('pointerdown', (e) => onPointer(run, e), opts);
   window.addEventListener('scroll', () => onScroll(run), opts);
-  window.addEventListener('resize', () => placeAt(run, run.x), opts);
+  window.addEventListener('keydown', () => (run.lastActivity = Date.now()), opts);
+  window.addEventListener('resize', () => restorePosition(run), opts);
   run.observer.observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
   if (!run.wasConcealed) later(run, 900, () => greet(run));
@@ -374,6 +822,20 @@ function unmount(): void {
   run.root.remove();
 }
 
+/* ------------------------------------------------------------------ 對外 */
+
+/** 設定裡的「放回底部」 */
+export function resetPetPosition(): void {
+  writePetPosition(safeStorage(), null);
+  const run = rt;
+  if (!run) return;
+  glideTo(run, Math.round(window.innerWidth * 0.12), 0, 420);
+}
+
+export function hasCustomPetPosition(): boolean {
+  return readPetPosition(safeStorage()) !== null;
+}
+
 export function isPetEnabled(): boolean {
   return readPetEnabled(safeStorage());
 }
@@ -384,14 +846,6 @@ export function setPetEnabled(enabled: boolean): void {
   else unmount();
 }
 
-function safeStorage(): Storage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
 export function initPet(ctx: UiContext): void {
   petCtx = ctx;
   if (isPetEnabled()) mount();
@@ -400,8 +854,11 @@ export function initPet(ctx: UiContext): void {
 /** 換分頁時：打開總覽／資產時托著下巴看一看 */
 export function petOnTabChange(tab: AppUiState['activeTab']): void {
   const run = rt;
-  if (!run || isConcealed()) return;
+  if (!run || run.drag || isConcealed()) return;
+  if (run.sleeping) wakeUp(run);
   if (tab === 'overview' || tab === 'assets') {
+    run.motionToken++;
+    setBody(run, 0, 1, 1, 0);
     holdPose(run, 'review', 2200);
     if (tab === 'overview' && !overviewHintShown) {
       overviewHintShown = true;
@@ -413,13 +870,14 @@ export function petOnTabChange(tab: AppUiState['activeTab']): void {
 /** 記完一筆：收入跳起來，超支就垂頭喪氣 */
 export function petOnEntrySaved(type: string): void {
   const run = rt;
-  if (!run || isConcealed()) return;
+  if (!run || run.drag || isConcealed()) return;
+  if (run.sleeping) wakeUp(run);
   const { mood } = currentMood();
   const income = isIncomeType(type);
   // let the quick-add sheet close first so the reaction is visible
   later(run, 350, () => {
     if (income) jump(run, 40);
-    else if (mood === 'sad') holdPose(run, 'look-180', 2200);
+    else if (mood === 'sad') holdPose(run, 'look-180', 2200, true);
     else jump(run, 16);
     say(run, petEntryMessage(income ? 'income' : 'expense', mood));
   });

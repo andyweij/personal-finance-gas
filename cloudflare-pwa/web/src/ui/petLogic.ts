@@ -130,3 +130,98 @@ export function petRoamTarget(currentX: number, minX: number, maxX: number, pick
   if (target < minX) target = currentX + span;
   return Math.round(Math.min(maxX, Math.max(minX, target)));
 }
+
+/**
+ * 拖曳後的位置，存成「可移動範圍內的比例」(0～1)，換方向或換螢幕大小也能放在相對的位置。
+ * fx：0 = 最左、1 = 最右；fy：0 = 底部（導覽列上方）、1 = 最上面。
+ */
+export const PET_POSITION_STORAGE_KEY = 'finance_pet_position';
+export interface PetPosition {
+  fx: number;
+  fy: number;
+}
+
+const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
+
+export function normalizePetPosition(raw: unknown): PetPosition | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const { fx, fy } = raw as Record<string, unknown>;
+  if (typeof fx !== 'number' || typeof fy !== 'number' || !Number.isFinite(fx) || !Number.isFinite(fy)) return null;
+  return { fx: clamp01(fx), fy: clamp01(fy) };
+}
+
+export function readPetPosition(storage: Pick<Storage, 'getItem'> | null | undefined): PetPosition | null {
+  try {
+    const text = storage?.getItem(PET_POSITION_STORAGE_KEY);
+    return text ? normalizePetPosition(JSON.parse(text)) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writePetPosition(storage: Pick<Storage, 'setItem' | 'removeItem'> | null | undefined, pos: PetPosition | null): void {
+  try {
+    if (pos) storage?.setItem(PET_POSITION_STORAGE_KEY, JSON.stringify({ fx: clamp01(pos.fx), fy: clamp01(pos.fy) }));
+    else storage?.removeItem(PET_POSITION_STORAGE_KEY);
+  } catch {
+    // private mode / blocked storage: the position only lasts for this page view
+  }
+}
+
+/** 像素位置 ↔ 比例；範圍是 0 時一律當成 0 */
+export function petPositionToFraction(x: number, y: number, maxX: number, maxY: number): PetPosition {
+  return { fx: maxX > 0 ? clamp01(x / maxX) : 0, fy: maxY > 0 ? clamp01(y / maxY) : 0 };
+}
+
+export function petFractionToPosition(pos: PetPosition, maxX: number, maxY: number): { x: number; y: number } {
+  return { x: Math.round(clamp01(pos.fx) * Math.max(0, maxX)), y: Math.round(clamp01(pos.fy) * Math.max(0, maxY)) };
+}
+
+/** 手指移動超過這個距離才算拖曳，否則放開時當成點一下 */
+export const PET_DRAG_THRESHOLD_PX = 6;
+export function isPetDrag(dx: number, dy: number): boolean {
+  return Math.hypot(dx, dy) > PET_DRAG_THRESHOLD_PX;
+}
+
+function lookIndex(sprite: PetSprite): number | null {
+  if (!sprite.startsWith('look-')) return null;
+  const idx = PET_LOOK_FRAMES.indexOf(sprite.slice(5) as PetLookFrame);
+  return idx >= 0 ? idx : null;
+}
+
+/** 從 from 往 to 一格一格走（最短方向），不含 from、含 to */
+function stepFrames(from: number, to: number): PetSprite[] {
+  const n = PET_LOOK_FRAMES.length;
+  const forward = (to - from + n) % n;
+  const dir = forward <= n / 2 ? 1 : -1;
+  const steps = dir === 1 ? forward : n - forward;
+  const out: PetSprite[] = [];
+  for (let i = 1; i <= steps; i++) out.push(`look-${PET_LOOK_FRAMES[(from + dir * i + n) % n]}`);
+  return out;
+}
+
+/**
+ * 轉頭的分解畫格：從目前的圖到目標，中間經過哪些視線方向（每 22.5 度一張），讓轉頭是連續的而不是直接跳過去。
+ * - 兩張都是視線圖：沿最短方向一格一格轉。
+ * - 從正面姿勢（idle 等）轉去看某個方向：從正上或正下（較近的一邊）開始轉，最多經過 3 張。
+ * - 從視線圖轉回正面：先往正上／正下轉回最多 2 張，再換回正面。
+ * 回傳的陣列不含目前的圖、最後一張一定是目標。
+ */
+export function petTurnPath(from: PetSprite, to: PetSprite, maxLead = 3): PetSprite[] {
+  if (from === to) return [];
+  const a = lookIndex(from);
+  const b = lookIndex(to);
+  const n = PET_LOOK_FRAMES.length;
+  if (a !== null && b !== null) return stepFrames(a, b);
+  if (a === null && b !== null) {
+    // upper half (incl. straight left / right) starts from looking up, lower half from looking down
+    const start = b <= n / 4 || b >= (3 * n) / 4 ? 0 : n / 2;
+    const path = start === b ? [] : [`look-${PET_LOOK_FRAMES[start]}` as PetSprite, ...stepFrames(start, b)];
+    return path.length ? path.slice(-maxLead) : [to];
+  }
+  if (a !== null && b === null) {
+    const home = a <= n / 4 || a >= (3 * n) / 4 ? 0 : n / 2;
+    return [...stepFrames(a, home).slice(0, 2), to];
+  }
+  return [to];
+}
