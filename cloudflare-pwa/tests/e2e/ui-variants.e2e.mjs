@@ -136,6 +136,18 @@ async function mockAi(page) {
         },
       });
     }
+    // v2.17.0: AA split
+    if (String(req.text || '').includes('均分')) {
+      return route.fulfill({
+        json: {
+          usedToday: 3,
+          dailyLimit: 60,
+          entries: [
+            { date: '2026-12-03', type: '日常花費', category: '餐飲', itemName: 'AI拆帳燒肉', amount: 3600, currency: 'TWD', account: null, note: '', splitWith: [{ name: '小明', amount: null }, { name: '阿華', amount: null }], myShare: null },
+          ],
+        },
+      });
+    }
     return route.fulfill({
       json: {
         usedToday: 1,
@@ -175,6 +187,24 @@ async function checkAiQuickEntry(page, variant) {
   check(`${variant}: AI drafts cleared after saving`, (await page.$$eval('#aiQuickEntryList [data-ai-draft]', (n) => n.length)) === 0);
   const saved = await page.evaluate(() => document.body.innerText.includes('已記帳 2 筆'));
   check(`${variant}: AI drafts saved`, saved);
+
+  // v2.17.0: AA split draft → 編輯 opens the 拆帳 form filled in; 全部記帳 writes it as a split
+  if (variant === 'simple' && !(await isOpen(page, 'quickAddBackdrop'))) await page.click('#simpleAddBtn');
+  await page.fill('#aiQuickEntryInput', '昨天跟小明、阿華吃燒肉 3600 均分');
+  await page.press('#aiQuickEntryInput', 'Enter');
+  await page.waitForSelector('#aiQuickEntryList .ai-draft-split', { timeout: 5000 }).catch(() => {});
+  const splitText = await page.$eval('#aiQuickEntryList .ai-draft-split', (n) => n.textContent || '').catch(() => '');
+  check(`${variant}: AI split draft shows 3-way split`, splitText.includes('3 人均分') && splitText.includes('小明') && splitText.includes('1,200'), splitText);
+  await page.click('#aiQuickEntryList [data-ai-draft] .ai-draft-actions button:first-child');
+  await page.waitForTimeout(250);
+  const names = await page.$$eval('#modalBody .split-part-row input[type="text"]', (n) => n.map((i) => i.value));
+  check(`${variant}: AI split 編輯 opens the 拆帳 form filled in`, names.join(',') === '小明,阿華', names.join(','));
+  await page.click('#closeModalBtn');
+  await page.waitForTimeout(150);
+  await page.click('#aiQuickEntrySaveAll');
+  await page.waitForTimeout(500);
+  const splitSaved = await page.evaluate(() => document.body.innerText.includes('含 1 筆拆帳'));
+  check(`${variant}: AI split saved as a split`, splitSaved);
 
   // v2.16.0: receipt photo → draft (simple: from the 首頁 button, which also reopens the sheet; classic: the 📷 next to the box)
   const receipt = { name: 'receipt.png', mimeType: 'image/png', buffer: TINY_PNG };
