@@ -1,0 +1,275 @@
+// v2.15.0: AI 一句話記帳（Gemini）：草稿正規化、金鑰加密、API 流程與每日上限
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CASHFLOW_TYPES } from '../shared/constants';
+import {
+  buildQuickEntrySystemPrompt,
+  normalizeAiDrafts,
+  parseGeminiEntries,
+  sanitizeQuickEntryRequest,
+  weekdayOf,
+} from '../shared/aiQuickEntry';
+import { validateCashFlowInput } from '../shared/validation';
+import { decryptApiKey, encryptApiKey, normalizeModelName } from '../worker/ai';
+import { createApp } from '../worker/index';
+import { base64UrlEncode } from '../worker/webPush';
+import type { WorkerEnv } from '../worker/types';
+import { createTestD1 } from './helpers/mockD1';
+
+const BASE = 'https://finance.example.com';
+const TZ = 'Asia/Taipei';
+const KEY = 'AIzaSyTestKey_0123456789abcdefghijklmn';
+const ENC_KEY = base64UrlEncode(new Uint8Array(32).fill(7));
+
+const cats = {
+  [CASHFLOW_TYPES.DAILY_EXPENSE]: ['餐飲', '交通', '其他'],
+  [CASHFLOW_TYPES.OTHER_INCOME]: ['獎金', '其他'],
+};
+const accounts = [
+  { id: 'acc-1', name: '台新活存', kind: '活存' as const },
+  { id: 'card-1', name: '中信卡', kind: '信用卡' as const },
+  { id: 'card-2', name: '國泰卡', kind: '信用卡' as const },
+];
+const opts = { today: '2026-12-04', categoriesByType: cats, accounts, defaultAccountId: 'acc-1' };
+
+describe('normalizeAiDrafts', () => {
+  it('keeps valid entries and maps the account name to its id', () => {
+    const drafts = normalizeAiDrafts(
+      [
+        { date: '2026-12-03', type: '日常花費', category: '餐飲', itemName: '燒肉', amount: 3600, currency: 'TWD', account: '中信卡', note: '跟小明、阿華' },
+        { date: '2026-12-04', type: '日常花費', category: '交通', itemName: '地鐵', amount: 240, currency: 'JPY', account: null, note: '' },
+      ],
+      opts
+    );
+    expect(drafts).toHaveLength(2);
+    expect(drafts[0]).toMatchObject({ linkedAccountId: 'card-1', amount: 3600, warnings: [] });
+    expect(drafts[1]).toMatchObject({ currency: 'JPY', linkedAccountId: 'acc-1' }); // not mentioned → default account
+    for (const d of drafts) expect(() => validateCashFlowInput({ ...d, source: '手機記帳' })).not.toThrow();
+  });
+
+  it('fixes or drops what it cannot use, and says so', () => {
+    const drafts = normalizeAiDrafts(
+      [
+        { date: '昨天', type: '亂寫', category: '寵物', itemName: '', amount: 99.999, currency: 'BTC', account: '玉山卡' },
+        { date: '2026-12-04', type: '日常花費', category: '餐飲', itemName: '水', amount: 0, currency: 'TWD' },
+        { date: '2026-12-04', type: '日常花費', category: '餐飲', itemName: '水', amount: 'abc', currency: 'TWD' },
+      ],
+      opts
+    );
+    expect(drafts).toHaveLength(1);
+    const d = drafts[0];
+    expect(d).toMatchObject({ date: '2026-12-04', type: '日常花費', category: '其他', itemName: '其他', amount: 100, currency: 'TWD', linkedAccountId: 'acc-1' });
+    expect(d.warnings.length).toBe(5);
+    expect(() => validateCashFlowInput({ ...d, source: '手機記帳' })).not.toThrow();
+  });
+
+  it('matches a partial account name only when it is unambiguous', () => {
+    expect(normalizeAiDrafts([{ date: '2026-12-04', type: '日常花費', category: '餐飲', itemName: 'x', amount: 1, currency: 'TWD', account: '中信' }], opts)[0].linkedAccountId).toBe('card-1');
+    const amb = normalizeAiDrafts([{ date: '2026-12-04', type: '日常花費', category: '餐飲', itemName: 'x', amount: 1, currency: 'TWD', account: '卡' }], opts)[0];
+    expect(amb.linkedAccountId).toBe('acc-1');
+    expect(amb.warnings[0]).toMatch(/找不到帳戶/);
+  });
+});
+
+describe('request and prompt', () => {
+  it('validates and trims the request', () => {
+    expect(() => sanitizeQuickEntryRequest({ text: '', context: { today: '2026-12-04' } })).toThrow('請輸入');
+    expect(() => sanitizeQuickEntryRequest({ text: 'x'.repeat(501), context: { today: '2026-12-04' } })).toThrow('太長');
+    expect(() => sanitizeQuickEntryRequest({ text: '午餐 100', context: { today: '2026-13-01' } })).toThrow('日期');
+    const r = sanitizeQuickEntryRequest({
+      text: ' 午餐 100 ',
+      context: { today: '2026-12-04', categoriesByType: cats, accounts: [{ name: '中信卡', kind: '信用卡' }, { name: '' }, 5] },
+    });
+    expect(r.text).toBe('午餐 100');
+    expect(r.context.accounts).toEqual([{ name: '中信卡', kind: '信用卡' }]);
+    expect(r.context.categoriesByType[CASHFLOW_TYPES.TAX_LARGE]).toEqual(['其他']);
+  });
+
+  it('gives the model the date, categories and account names', () => {
+    const p = buildQuickEntrySystemPrompt({ today: '2026-12-04', categoriesByType: cats, accounts: [{ name: '中信卡', kind: '信用卡' }] });
+    expect(weekdayOf('2026-12-04')).toBe('五');
+    expect(p).toContain('2026-12-04（星期五）');
+    expect(p).toContain('餐飲、交通、其他');
+    expect(p).toContain('中信卡（信用卡）');
+  });
+
+  it('parses the model output defensively', () => {
+    expect(parseGeminiEntries('{"entries":[{"amount":1}],"x":1}')).toHaveLength(1);
+    expect(parseGeminiEntries('{"nope":1}')).toEqual([]);
+    expect(() => parseGeminiEntries('not json')).toThrow('無法解讀');
+    expect(parseGeminiEntries(JSON.stringify({ entries: Array.from({ length: 30 }, () => ({})) }))).toHaveLength(10);
+  });
+
+  it('only accepts safe model names', () => {
+    expect(normalizeModelName('models/gemini-2.5-flash')).toBe('gemini-2.5-flash');
+    expect(normalizeModelName('../evil')).toBe('');
+    expect(normalizeModelName('gemini flash')).toBe('');
+  });
+});
+
+describe('key encryption', () => {
+  it('round-trips, and a row copied to another user does not decrypt', async () => {
+    const env = { AI_KEY_ENCRYPTION_KEY: ENC_KEY };
+    const { cipher, iv } = await encryptApiKey(env, 'user-a', KEY);
+    expect(cipher).not.toContain(KEY.slice(0, 10));
+    expect(await decryptApiKey(env, 'user-a', cipher, iv)).toBe(KEY);
+    await expect(decryptApiKey(env, 'user-b', cipher, iv)).rejects.toThrow('重新輸入');
+  });
+});
+
+describe('AI API', () => {
+  const app = createApp();
+  let db: D1Database;
+  let env: WorkerEnv;
+  let cookie = '';
+  let geminiCalls: Array<{ url: string; key: string | null; body: unknown }> = [];
+  let geminiReply: () => Response;
+
+  async function call(method: string, path: string, body?: unknown) {
+    return app.request(
+      BASE + path,
+      {
+        method,
+        headers: { 'content-type': 'application/json', cookie, origin: BASE },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      },
+      env
+    );
+  }
+
+  const quickBody = {
+    text: '昨天跟小明吃燒肉刷中信卡 3600',
+    context: { today: '2026-12-04', categoriesByType: cats, accounts: [{ name: '中信卡', kind: '信用卡' }] },
+  };
+
+  beforeEach(async () => {
+    db = createTestD1();
+    env = { DB: db, SETUP_SECRET: 'test-bootstrap-secret-123', APP_TIMEZONE: TZ, AI_KEY_ENCRYPTION_KEY: ENC_KEY };
+    const res = await app.request(
+      BASE + '/api/auth/setup',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ setupSecret: 'test-bootstrap-secret-123', password: 'StrongPassword!2026' }),
+      },
+      env
+    );
+    expect(res.status).toBe(200);
+    cookie = `pf_session=${/pf_session=([^;]+)/.exec(res.headers.get('set-cookie') || '')![1]}`;
+    geminiCalls = [];
+    geminiReply = () =>
+      Response.json({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    entries: [{ date: '2026-12-03', type: '日常花費', category: '餐飲', itemName: '燒肉', amount: 3600, currency: 'TWD', account: '中信卡', note: '跟小明' }],
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+        usageMetadata: { totalTokenCount: 321 },
+      });
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      geminiCalls.push({ url: String(url), key: headers.get('x-goog-api-key'), body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (String(url).endsWith(':generateContent')) return geminiReply();
+      return Response.json({ name: 'models/gemini-2.5-flash' });
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('is off until the server has an encryption key', async () => {
+    env = { ...env, AI_KEY_ENCRYPTION_KEY: undefined };
+    const status = (await (await call('GET', '/api/ai/status')).json()) as { available: boolean };
+    expect(status.available).toBe(false);
+    expect((await call('PUT', '/api/ai/key', { apiKey: KEY })).status).toBe(503);
+    expect((await call('POST', '/api/ai/quick-entry', quickBody)).status).toBe(503);
+  });
+
+  it('saves the key encrypted after checking it with Google, and never returns it', async () => {
+    const res = await call('PUT', '/api/ai/key', { apiKey: KEY });
+    expect(res.status).toBe(200);
+    expect(geminiCalls[0]).toMatchObject({ url: expect.stringContaining('/models/gemini-2.5-flash'), key: KEY });
+    const row = await db.prepare('SELECT key_cipher, key_hint, model FROM ai_keys').first<{ key_cipher: string; key_hint: string; model: string }>();
+    expect(row!.key_cipher).not.toContain(KEY);
+    expect(row!.key_hint).toBe(KEY.slice(-4));
+    const status = await (await call('GET', '/api/ai/status')).text();
+    expect(status).not.toContain(KEY);
+    expect(JSON.parse(status)).toMatchObject({ available: true, configured: true, keyHint: KEY.slice(-4), usedToday: 0, dailyLimit: 60 });
+  });
+
+  it('rejects a key Google says is invalid', async () => {
+    vi.stubGlobal('fetch', async () =>
+      Response.json({ error: { status: 'INVALID_ARGUMENT', message: 'API key not valid. Please pass a valid API key.' } }, { status: 400 })
+    );
+    const res = await call('PUT', '/api/ai/key', { apiKey: KEY });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toMatch(/金鑰無效/);
+    expect(await db.prepare('SELECT COUNT(*) AS n FROM ai_keys').first<{ n: number }>()).toEqual({ n: 0 });
+  });
+
+  it('can change only the model, keeping the stored key', async () => {
+    await call('PUT', '/api/ai/key', { apiKey: KEY });
+    const res = await call('PUT', '/api/ai/key', { model: 'gemini-2.5-flash-lite' });
+    expect(res.status).toBe(200);
+    expect(geminiCalls.at(-1)).toMatchObject({ url: expect.stringContaining('/models/gemini-2.5-flash-lite'), key: KEY });
+    expect((await call('PUT', '/api/ai/key', { model: 'bad name!' })).status).toBe(400);
+  });
+
+  it('turns a sentence into drafts with the user’s own key, without writing anything', async () => {
+    expect((await call('POST', '/api/ai/quick-entry', quickBody)).status).toBe(400); // no key yet
+    await call('PUT', '/api/ai/key', { apiKey: KEY });
+    const res = await call('POST', '/api/ai/quick-entry', quickBody);
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { entries: Array<Record<string, unknown>>; usedToday: number };
+    expect(data.entries[0]).toMatchObject({ itemName: '燒肉', amount: 3600, account: '中信卡' });
+    expect(data.usedToday).toBe(1);
+    const gen = geminiCalls.at(-1)!;
+    expect(gen.key).toBe(KEY);
+    const body = gen.body as { contents: Array<{ parts: Array<{ text: string }> }>; generationConfig: { responseMimeType: string } };
+    expect(body.contents[0].parts[0].text).toBe(quickBody.text);
+    expect(body.generationConfig.responseMimeType).toBe('application/json');
+    expect((body.generationConfig as { thinkingConfig?: unknown }).thinkingConfig).toEqual({ thinkingBudget: 0 });
+    expect(await db.prepare('SELECT COUNT(*) AS n FROM cashflow_logs').first<{ n: number }>()).toEqual({ n: 0 });
+    expect(await db.prepare('SELECT requests, tokens FROM ai_usage').first()).toEqual({ requests: 1, tokens: 321 });
+  });
+
+  it('stops at the daily limit', async () => {
+    env = { ...env, AI_DAILY_LIMIT: '2' };
+    await call('PUT', '/api/ai/key', { apiKey: KEY });
+    expect((await call('POST', '/api/ai/quick-entry', quickBody)).status).toBe(200);
+    expect((await call('POST', '/api/ai/quick-entry', quickBody)).status).toBe(200);
+    const third = await call('POST', '/api/ai/quick-entry', quickBody);
+    expect(third.status).toBe(429);
+    expect(((await third.json()) as { error: string }).error).toMatch(/上限（2 次）/);
+  });
+
+  it('passes on Gemini quota errors and deletes the key on request', async () => {
+    await call('PUT', '/api/ai/key', { apiKey: KEY });
+    geminiReply = () => Response.json({ error: { status: 'RESOURCE_EXHAUSTED' } }, { status: 429 });
+    expect((await call('POST', '/api/ai/quick-entry', quickBody)).status).toBe(429);
+    expect((await call('DELETE', '/api/ai/key')).status).toBe(200);
+    expect(((await (await call('GET', '/api/ai/status')).json()) as { configured: boolean }).configured).toBe(false);
+  });
+
+  it('explains when migration 0033 has not been run', async () => {
+    db = createTestD1({ stopBefore: '0033' });
+    env = { ...env, DB: db };
+    const res = await app.request(
+      BASE + '/api/auth/setup',
+      { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ setupSecret: 'test-bootstrap-secret-123', password: 'StrongPassword!2026' }) },
+      env
+    );
+    cookie = `pf_session=${/pf_session=([^;]+)/.exec(res.headers.get('set-cookie') || '')![1]}`;
+    const status = await call('GET', '/api/ai/status');
+    expect(status.status).toBe(503);
+    expect(((await status.json()) as { error: string }).error).toMatch(/0033/);
+  });
+});

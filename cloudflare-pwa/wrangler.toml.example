@@ -32,3 +32,7 @@ APP_TIMEZONE = "Asia/Taipei"
 # 部署前請使用 `npx wrangler secret put SETUP_SECRET` 設定首次初始化密鑰
 # v2.13.0 推播：`npm run push:keys` 產生金鑰後，用 `npx wrangler secret put VAPID_PUBLIC_KEY`、
 # `npx wrangler secret put VAPID_PRIVATE_KEY`、`npx wrangler secret put VAPID_SUBJECT`（例如 mailto:you@example.com）設定；沒設定時推播功能自動關閉
+# v2.15.0 AI 記帳：`npm run ai:keys` 產生主金鑰後，用 `npx wrangler secret put AI_KEY_ENCRYPTION_KEY` 設定；沒設定時 AI 功能自動關閉。
+#   每個帳號在 App「設定 → AI 記帳」輸入自己的 Gemini API 金鑰（用這把主金鑰加密後存在 D1）。
+# AI_DAILY_LIMIT = "60"                 # 每個帳號每天可用次數（預設 60）
+# AI_GEMINI_MODEL = "gemini-2.5-flash"  # 預設模型；每個人也能在設定裡改

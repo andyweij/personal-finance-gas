@@ -29,7 +29,7 @@ export function closeAutocompleteDropdown(): void {
   dropdown.innerHTML = '';
 }
 
-function syncLogFormTypeAndCurrencyDom(ctx: UiContext): void {
+export function syncLogFormTypeAndCurrencyDom(ctx: UiContext): void {
   document.querySelectorAll<HTMLButtonElement>('#logTypeChips .chip-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.type === ctx.state.logType);
   });

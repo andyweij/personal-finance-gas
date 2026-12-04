@@ -1,0 +1,255 @@
+/**
+ * v2.15.0: AI 一句話記帳（Google Gemini）的伺服器端。
+ *
+ * - 每個帳號用自己的 Gemini API 金鑰：存進 D1 前以 AES-GCM 加密（主金鑰是 Worker secret AI_KEY_ENCRYPTION_KEY，
+ *   附加資料綁 user id），之後只回傳末四碼，不會再把完整金鑰交給瀏覽器。
+ * - 呼叫 Gemini 時要求固定的 JSON 結構（responseSchema），只轉發結構化的草稿；寫入帳本仍由前端確認後走一般記帳流程。
+ * - 每人每天的呼叫次數上限：AI_DAILY_LIMIT（預設 60）。
+ */
+import {
+  GEMINI_QUICK_ENTRY_SCHEMA,
+  buildQuickEntrySystemPrompt,
+  parseGeminiEntries,
+  type AiQuickEntryRequest,
+  type AiRawEntry,
+} from '../shared/aiQuickEntry';
+import { base64UrlDecode, base64UrlEncode } from './webPush';
+
+export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_AI_DAILY_LIMIT = 60;
+const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+export interface AiEnv {
+  AI_KEY_ENCRYPTION_KEY?: string;
+  AI_DAILY_LIMIT?: string;
+  AI_GEMINI_MODEL?: string;
+}
+
+/** 用戶看得懂的錯誤（帶 HTTP 狀態碼） */
+export class AiError extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 403 | 404 | 429 | 502 | 503 = 400
+  ) {
+    super(message);
+  }
+}
+
+export function aiDailyLimit(env: AiEnv): number {
+  const n = Number(env.AI_DAILY_LIMIT);
+  return Number.isInteger(n) && n > 0 ? Math.min(n, 10_000) : DEFAULT_AI_DAILY_LIMIT;
+}
+
+export function defaultGeminiModel(env: AiEnv): string {
+  return normalizeModelName(env.AI_GEMINI_MODEL) || DEFAULT_GEMINI_MODEL;
+}
+
+/** "models/gemini-x" or "gemini-x" → "gemini-x"; only safe characters */
+export function normalizeModelName(raw: unknown): string {
+  const s = String(raw ?? '')
+    .trim()
+    .replace(/^models\//, '');
+  return /^[a-z0-9][a-z0-9.\-]{1,62}$/i.test(s) ? s : '';
+}
+
+export function isPlausibleGeminiKey(key: string): boolean {
+  return /^[A-Za-z0-9_\-]{20,128}$/.test(key);
+}
+
+async function encryptionKey(env: AiEnv): Promise<CryptoKey | null> {
+  const raw = String(env.AI_KEY_ENCRYPTION_KEY || '').trim();
+  if (!raw) return null;
+  let bytes: Uint8Array<ArrayBuffer>;
+  try {
+    bytes = base64UrlDecode(raw);
+  } catch {
+    return null;
+  }
+  if (bytes.length !== 32) return null;
+  return crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+
+export async function isAiAvailable(env: AiEnv): Promise<boolean> {
+  return (await encryptionKey(env)) !== null;
+}
+
+export async function encryptApiKey(env: AiEnv, userId: string, apiKey: string): Promise<{ cipher: string; iv: string }> {
+  const key = await encryptionKey(env);
+  if (!key) throw new AiError('伺服器尚未設定 AI 加密金鑰（AI_KEY_ENCRYPTION_KEY）。', 503);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: enc.encode(`ai-key:${userId}`) },
+    key,
+    enc.encode(apiKey)
+  );
+  return { cipher: base64UrlEncode(new Uint8Array(cipher)), iv: base64UrlEncode(iv) };
+}
+
+export async function decryptApiKey(env: AiEnv, userId: string, cipher: string, iv: string): Promise<string> {
+  const key = await encryptionKey(env);
+  if (!key) throw new AiError('伺服器尚未設定 AI 加密金鑰（AI_KEY_ENCRYPTION_KEY）。', 503);
+  try {
+    const plain = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: base64UrlDecode(iv), additionalData: enc.encode(`ai-key:${userId}`) },
+      key,
+      base64UrlDecode(cipher)
+    );
+    return dec.decode(plain);
+  } catch {
+    throw new AiError('讀不到你儲存的金鑰（伺服器的加密金鑰可能換過了），請重新輸入 Gemini 金鑰。', 400);
+  }
+}
+
+/* ------------------------------------------------------------------ D1 */
+
+export interface AiKeyRow {
+  user_id: string;
+  key_cipher: string;
+  key_iv: string;
+  key_hint: string;
+  model: string;
+  updated_at: string;
+}
+
+export async function getAiKeyRow(db: D1Database, userId: string): Promise<AiKeyRow | null> {
+  return db
+    .prepare('SELECT user_id, key_cipher, key_iv, key_hint, model, updated_at FROM ai_keys WHERE user_id = ?')
+    .bind(userId)
+    .first<AiKeyRow>();
+}
+
+export async function saveAiKey(
+  db: D1Database,
+  env: AiEnv,
+  userId: string,
+  apiKey: string,
+  model: string,
+  now = new Date()
+): Promise<void> {
+  const { cipher, iv } = await encryptApiKey(env, userId, apiKey);
+  const iso = now.toISOString();
+  await db
+    .prepare(
+      `INSERT INTO ai_keys (user_id, provider, key_cipher, key_iv, key_hint, model, created_at, updated_at)
+       VALUES (?, 'gemini', ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET key_cipher = excluded.key_cipher, key_iv = excluded.key_iv,
+         key_hint = excluded.key_hint, model = excluded.model, updated_at = excluded.updated_at`
+    )
+    .bind(userId, cipher, iv, apiKey.slice(-4), model, iso, iso)
+    .run();
+}
+
+export async function deleteAiKey(db: D1Database, userId: string): Promise<void> {
+  await db.prepare('DELETE FROM ai_keys WHERE user_id = ?').bind(userId).run();
+}
+
+export async function getAiUsage(db: D1Database, userId: string, day: string): Promise<number> {
+  const row = await db
+    .prepare('SELECT requests FROM ai_usage WHERE user_id = ? AND day = ?')
+    .bind(userId, day)
+    .first<{ requests: number }>();
+  return row?.requests ?? 0;
+}
+
+/** Counts one request before calling Gemini; throws 429 once the daily limit is used up. */
+export async function reserveAiRequest(db: D1Database, userId: string, day: string, limit: number): Promise<number> {
+  const row = await db
+    .prepare(
+      `INSERT INTO ai_usage (user_id, day, requests, tokens) VALUES (?, ?, 1, 0)
+       ON CONFLICT(user_id, day) DO UPDATE SET requests = ai_usage.requests + 1
+       RETURNING requests`
+    )
+    .bind(userId, day)
+    .first<{ requests: number }>();
+  const used = row?.requests ?? 1;
+  if (used > limit) throw new AiError(`今天的 AI 使用次數已達上限（${limit} 次），明天再試。`, 429);
+  return used;
+}
+
+export async function addAiTokens(db: D1Database, userId: string, day: string, tokens: number): Promise<void> {
+  if (!Number.isFinite(tokens) || tokens <= 0) return;
+  await db
+    .prepare('UPDATE ai_usage SET tokens = tokens + ? WHERE user_id = ? AND day = ?')
+    .bind(Math.round(tokens), userId, day)
+    .run();
+}
+
+/* ------------------------------------------------------------------ Gemini */
+
+async function geminiError(res: Response): Promise<AiError> {
+  const body = (await res.json().catch(() => ({}))) as { error?: { status?: string; message?: string } };
+  const status = body.error?.status || '';
+  const message = body.error?.message || '';
+  if (res.status === 400 && /API_KEY_INVALID|API key not valid/i.test(`${status} ${message}`)) {
+    return new AiError('Gemini 金鑰無效，請確認是否貼錯。', 400);
+  }
+  if (res.status === 401 || res.status === 403) {
+    return new AiError('這把 Gemini 金鑰沒有使用權限（請確認已啟用 Generative Language API）。', 403);
+  }
+  if (res.status === 404) return new AiError('找不到這個 Gemini 模型，請到設定換一個模型名稱。', 404);
+  if (res.status === 429) return new AiError('Gemini 額度用完或太頻繁了，請稍後再試。', 429);
+  return new AiError(`Gemini 暫時無法使用（${res.status}），請稍後再試。`, 502);
+}
+
+/** Checks that the key works with this model (reads the model's info; costs no tokens). */
+export async function verifyGeminiKey(apiKey: string, model: string, fetchImpl: typeof fetch = fetch): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetchImpl(`${GEMINI_BASE}/models/${encodeURIComponent(model)}`, {
+      headers: { 'x-goog-api-key': apiKey },
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    throw new AiError('連不上 Gemini，請稍後再試。', 502);
+  }
+  if (!res.ok) throw await geminiError(res);
+}
+
+export interface QuickEntryResult {
+  entries: AiRawEntry[];
+  tokens: number;
+}
+
+export async function geminiQuickEntry(
+  apiKey: string,
+  model: string,
+  req: AiQuickEntryRequest,
+  fetchImpl: typeof fetch = fetch
+): Promise<QuickEntryResult> {
+  const body = {
+    systemInstruction: { parts: [{ text: buildQuickEntrySystemPrompt(req.context) }] },
+    contents: [{ role: 'user', parts: [{ text: req.text }] }],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      responseSchema: GEMINI_QUICK_ENTRY_SCHEMA,
+      temperature: 0.1,
+      maxOutputTokens: 4096,
+      // 2.5 Flash thinks before answering by default; parsing one sentence does not need it (faster, fewer tokens).
+      // Other models keep their default (some cannot turn thinking off).
+      ...(/^gemini-2\.5-flash/.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+    },
+  };
+  let res: Response;
+  try {
+    res = await fetchImpl(`${GEMINI_BASE}/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch {
+    throw new AiError('Gemini 回應逾時，請稍後再試。', 502);
+  }
+  if (!res.ok) throw await geminiError(res);
+  const data = (await res.json().catch(() => ({}))) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> }; finishReason?: string }>;
+    promptFeedback?: { blockReason?: string };
+    usageMetadata?: { totalTokenCount?: number };
+  };
+  if (data.promptFeedback?.blockReason) throw new AiError('Gemini 拒絕處理這段內容，請換個說法。', 400);
+  const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
+  if (!text) throw new AiError('Gemini 沒有回傳內容，請再試一次。', 502);
+  return { entries: parseGeminiEntries(text), tokens: Number(data.usageMetadata?.totalTokenCount) || 0 };
+}
