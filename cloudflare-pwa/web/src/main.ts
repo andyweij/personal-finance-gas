@@ -79,7 +79,7 @@ import { readLastAutoRefresh, shouldAutoRefreshQuotes, writeLastAutoRefresh } fr
 import { renderHomeTab, renderSimpleStocksRow } from './ui/homeTab';
 import { bindBudgetScopeForm, readBudgetScopeForm } from './ui/budgetScopeUi';
 import { bindMoreTabEvents, renderMoreTab } from './ui/moreTab';
-import { initPet, petOnEntrySaved, petOnTabChange } from './ui/petUi';
+import { initPet, petOnEntrySaved, petOnTabChange, setPetActions } from './ui/petUi';
 import { THEME_STORAGE_KEY, applyTheme, readTheme } from './ui/themeLogic';
 import { renderLedgerSwitcherBar, resolveActiveLedger } from './ui/ledgerUi';
 import {
@@ -1470,8 +1470,8 @@ function bindEvents(ctx: UiContext): void {
     btn.classList.toggle('spinning', busy);
     el('stocksHeroRefreshLabel').textContent = busy ? '更新中…' : '更新報價';
   };
-  const refreshMarketAction = async (opts: { silent?: boolean } = {}) => {
-    if (marketRefreshing) return;
+  const refreshMarketAction = async (opts: { silent?: boolean } = {}): Promise<{ ok: boolean; message?: string }> => {
+    if (marketRefreshing) return { ok: false, message: '報價正在更新中' };
     marketRefreshing = true;
     if (!opts.silent) setLoading(true);
     setHeroRefreshState(true);
@@ -1503,8 +1503,11 @@ function bindEvents(ctx: UiContext): void {
       } else {
         showToast(`匯率 ${json.usdTwdRate}｜已更新 ${updatedCount} 檔台美股價`, 'success');
       }
+      return { ok: updatedCount > 0 || failed.length === 0 };
     } catch (err) {
-      if (!opts.silent) showToast(err instanceof Error ? err.message : '行情更新需要網路連線', 'error');
+      const message = err instanceof Error ? err.message : '行情更新需要網路連線';
+      if (!opts.silent) showToast(message, 'error');
+      return { ok: false, message };
     } finally {
       marketRefreshing = false;
       setHeroRefreshState(false);
@@ -1528,6 +1531,28 @@ function bindEvents(ctx: UiContext): void {
     void refreshMarketAction({ silent: true });
   };
   el('stocksHeroRefreshBtn').addEventListener('click', () => void refreshMarketAction());
+
+  // v2.14.0: 小平安的快捷選單用的動作
+  setPetActions({
+    add: () => ctx.openQuickAdd(),
+    sync: async () => {
+      const res = await ctx.engine.syncNow();
+      if (res.ok) showToast('已同步最新資料', 'success');
+      else if (!res.authRequired) showToast(res.error || '同步失敗', 'error');
+      return { ok: res.ok, message: res.error };
+    },
+    stocks: () => refreshMarketAction(),
+    budget: () => {
+      const simple = getCurrentUiVariant() === 'simple';
+      ctx.navigateToTab(simple ? 'home' : 'log');
+      if (!simple) document.getElementById('logBudgetCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    },
+    mask: () => el('maskBtn').click(),
+    hasStocks: () => {
+      const snap = ctx.engine.getSnapshot();
+      return computeStockPortfolioSummary(snap.assetItems, snap.stockTransactions || [], snap.settings).positions.length > 0;
+    },
+  });
 
   // Tab 3 Assets events
   document.querySelectorAll<HTMLButtonElement>('#allocModeToggle .mini-seg-btn').forEach((btn) => {

@@ -65,6 +65,56 @@ async function closeOverlays(page) {
   await page.waitForTimeout(100);
 }
 
+// v2.14.0: tapping 小平安 opens its quick menu; the menu stays on screen and each action does what it says
+async function checkPetMenu(page, variant) {
+  const pet = page.locator('#petBuddy .pet-sprite');
+  const menuOpen = () => page.evaluate(() => document.getElementById('petMenu')?.classList.contains('open') === true);
+  const openMenu = async () => {
+    if (await menuOpen()) return;
+    // the pet can't be tapped while the page is scrolling (it turns see-through)
+    await page.waitForFunction(() => !document.getElementById('petBuddy')?.classList.contains('scrolling'), null, { timeout: 3000 });
+    await pet.click({ force: true });
+    await page.waitForTimeout(250);
+  };
+  await openMenu();
+  check(`${variant}: pet tap opens quick menu`, await menuOpen());
+  const box = await page.evaluate(() => {
+    const r = document.getElementById('petMenu')?.getBoundingClientRect();
+    return r ? { l: r.left, t: r.top, r: r.right, b: r.bottom, w: innerWidth, h: innerHeight } : null;
+  });
+  check(`${variant}: pet menu inside the screen`, !!box && box.l >= 0 && box.t >= 0 && box.r <= box.w && box.b <= box.h, JSON.stringify(box));
+  const actions = await page.$$eval('#petMenu [data-pet-action]', (bs) => bs.map((b) => b.dataset.petAction));
+  check(`${variant}: pet menu items`, ['add', 'budget', 'mask', 'sleep'].every((a) => actions.includes(a)), actions.join(','));
+  await page.waitForFunction(() => !document.getElementById('petBuddy')?.classList.contains('scrolling'), null, { timeout: 3000 });
+  await pet.click({ force: true });
+  await page.waitForTimeout(250);
+  check(`${variant}: tapping the pet again closes the menu`, !(await menuOpen()));
+
+  await openMenu();
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(100);
+  check(`${variant}: Escape closes the pet menu`, !(await menuOpen()));
+
+  const masked = () => page.evaluate(() => document.getElementById('maskBtn')?.classList.contains('active') === true);
+  const before = await masked();
+  await openMenu();
+  await page.click('#petMenu [data-pet-action="mask"]');
+  await page.waitForTimeout(150);
+  check(`${variant}: pet menu toggles 隱藏金額`, (await masked()) !== before);
+  await openMenu();
+  await page.click('#petMenu [data-pet-action="mask"]');
+  await page.waitForTimeout(150);
+  check(`${variant}: pet menu toggles it back`, (await masked()) === before);
+
+  await openMenu();
+  await page.click('#petMenu [data-pet-action="add"]');
+  await page.waitForTimeout(250);
+  if (variant === 'simple') check('simple: pet 記一筆 opens the sheet', await isOpen(page, 'quickAddBackdrop'));
+  else check('classic: pet 記一筆 goes to the entry form', (await activeTab(page)) === 'tab-log', await activeTab(page));
+  await closeOverlays(page);
+  await page.waitForTimeout(400); // let the toast from the mask toggle clear
+}
+
 const browser = await chromium.launch();
 try {
   // ---------- 經典版 ----------
@@ -98,6 +148,7 @@ try {
     await page.waitForTimeout(200);
     check('classic: settings has 介面版本', (await page.textContent('#modalBody'))?.includes('介面版本') === true);
     await closeOverlays(page);
+    await checkPetMenu(page, 'classic');
     check('classic: no page errors', errors.length === 0, errors.join(' | '));
     await context.close();
   }
@@ -210,6 +261,8 @@ try {
     await page.click('#homeMemoBlock .memo-line-check');
     await page.waitForTimeout(400);
     check('memo: task ticked from the home card', (await page.$eval('#homeMemoBlock .memo-line-check', (n) => n.checked)) === true);
+
+    await checkPetMenu(page, 'simple');
 
     // switch back to 經典版 from 更多
     await page.click('#simpleMoreBtn');

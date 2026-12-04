@@ -7,17 +7,53 @@ export const PET_STORAGE_KEY = 'finance_pet_enabled';
 export const PET_NAME = '小平安';
 
 /** web/public/pet/ 底下的圖檔（去背的 webp，全部同尺寸、同一個腳底基準） */
-export type PetPose = 'idle' | 'waving' | 'jumping' | 'review';
+/**
+ * v2.14.1：
+ * - sleep：坐著閉眼打瞌睡（由往下看的 look-180 修圖，眼睛改成閉上）
+ * - sleep-lying：趴著睡
+ * - hop-left / hop-right：側身往左／往右跳（空中那一格）
+ */
+export type PetPose = 'idle' | 'waving' | 'jumping' | 'review' | 'sleep' | 'sleep-lying' | 'hop-left' | 'hop-right';
 /** 16 個視線方向：0 = 往上看，順時針每 22.5 度一張（以螢幕方向為準） */
 export const PET_LOOK_FRAMES = [
   '000', '022', '045', '067', '090', '112', '135', '157',
   '180', '202', '225', '247', '270', '292', '315', '337',
 ] as const;
 export type PetLookFrame = (typeof PET_LOOK_FRAMES)[number];
-export type PetSprite = PetPose | `look-${PetLookFrame}`;
+/** v2.14.1：多格動作（取自「完整動作定格」總表）：工作中 6 格（同步、更新股價時循環）、失落 8 格（超支、失敗時） */
+export const PET_WORK_FRAMES = ['work-01', 'work-02', 'work-03', 'work-04', 'work-05', 'work-06'] as const;
+export const PET_SAD_FRAMES = ['sad-01', 'sad-02', 'sad-03', 'sad-04', 'sad-05', 'sad-06', 'sad-07', 'sad-08'] as const;
+export type PetFrameSprite = (typeof PET_WORK_FRAMES)[number] | (typeof PET_SAD_FRAMES)[number];
+export type PetSprite = PetPose | `look-${PetLookFrame}` | PetFrameSprite;
 
-export const PET_POSES: PetPose[] = ['idle', 'waving', 'jumping', 'review'];
-export const PET_ALL_SPRITES: PetSprite[] = [...PET_POSES, ...PET_LOOK_FRAMES.map((f) => `look-${f}` as const)];
+export const PET_POSES: PetPose[] = ['idle', 'waving', 'jumping', 'review', 'sleep', 'sleep-lying', 'hop-left', 'hop-right'];
+
+/** 橫向的圖畫在 1.5 倍寬的畫布上（247×202，高度與腳底基準相同），顯示時往左右各多出 25% */
+export const PET_WIDE_SPRITES: ReadonlySet<PetSprite> = new Set<PetSprite>(['sleep-lying', 'hop-left', 'hop-right']);
+
+/** 有方向的圖不能左右翻面（視線圖、側身跳） */
+export function petSpriteHasDirection(sprite: PetSprite): boolean {
+  return sprite.startsWith('look-') || sprite.startsWith('hop-');
+}
+
+/** 往 dx 方向跳時空中用哪一張 */
+export function petHopSprite(dx: number): 'hop-left' | 'hop-right' {
+  return dx < 0 ? 'hop-left' : 'hop-right';
+}
+export const PET_ALL_SPRITES: PetSprite[] = [
+  ...PET_POSES,
+  ...PET_LOOK_FRAMES.map((f) => `look-${f}` as const),
+  ...PET_WORK_FRAMES,
+  ...PET_SAD_FRAMES,
+];
+
+/**
+ * 失落的播放順序：低下頭（01→05）、停在最低的那格一下、再慢慢抬頭（06→08）。
+ * 每一項是 [圖, 停留毫秒]。
+ */
+export function petSadSequence(holdMs = 1400, stepMs = 150): Array<[PetFrameSprite, number]> {
+  return PET_SAD_FRAMES.map((f, i) => [f, i === 4 ? holdMs : stepMs]);
+}
 
 export function petSpriteUrl(sprite: PetSprite): string {
   return `/pet/${sprite}.webp`;
@@ -224,4 +260,98 @@ export function petTurnPath(from: PetSprite, to: PetSprite, maxLead = 3): PetSpr
     return [...stepFrames(a, home).slice(0, 2), to];
   }
   return [to];
+}
+
+/* ------------------------------------------------------------------ v2.14.0 快捷選單 */
+
+export type PetMenuAction = 'add' | 'sync' | 'stocks' | 'budget' | 'mask' | 'sleep';
+
+export interface PetMenuItem {
+  action: PetMenuAction;
+  icon: string;
+  label: string;
+  disabled: boolean;
+  /** 不能按時顯示的原因（離線、進行中） */
+  hint?: string;
+}
+
+export interface PetMenuOptions {
+  /** 已登入（同步、更新股價需要伺服器） */
+  authenticated: boolean;
+  online: boolean;
+  masked: boolean;
+  /** 有持股才顯示「更新股價」 */
+  hasStocks: boolean;
+  /** 同步或更新股價進行中 */
+  busy: PetMenuAction | null;
+}
+
+/** 點小平安時跳出的選單項目，依登入、連線、持股狀態增減 */
+export function petMenuItems(opts: PetMenuOptions): PetMenuItem[] {
+  const remote = (action: PetMenuAction, icon: string, label: string): PetMenuItem => {
+    if (opts.busy === action) return { action, icon, label, disabled: true, hint: '進行中…' };
+    if (opts.busy) return { action, icon, label, disabled: true, hint: '請稍候' };
+    if (!opts.online) return { action, icon, label, disabled: true, hint: '離線' };
+    return { action, icon, label, disabled: false };
+  };
+  const items: PetMenuItem[] = [{ action: 'add', icon: '➕', label: '記一筆', disabled: false }];
+  if (opts.authenticated) items.push(remote('sync', '🔄', '立即同步'));
+  if (opts.authenticated && opts.hasStocks) items.push(remote('stocks', '📈', '更新股價'));
+  items.push({ action: 'budget', icon: '📊', label: '本月預算', disabled: false });
+  items.push({ action: 'mask', icon: opts.masked ? '👀' : '🙈', label: opts.masked ? '顯示金額' : '隱藏金額', disabled: false });
+  items.push({ action: 'sleep', icon: '💤', label: '去睡覺', disabled: false });
+  return items;
+}
+
+export interface PetRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/**
+ * 選單放在小平安上方（空間不夠時放下方），水平對齊牠的中心，並且整個留在畫面內。
+ */
+export function petMenuPlacement(
+  anchor: PetRect,
+  size: { width: number; height: number },
+  view: { width: number; height: number },
+  gap = 8,
+  edge = 8
+): { left: number; top: number; below: boolean } {
+  const center = (anchor.left + anchor.right) / 2;
+  const maxLeft = Math.max(edge, view.width - edge - size.width);
+  const left = Math.round(Math.min(maxLeft, Math.max(edge, center - size.width / 2)));
+  const above = anchor.top - gap - size.height;
+  if (above >= edge) return { left, top: Math.round(above), below: false };
+  const maxTop = Math.max(edge, view.height - edge - size.height);
+  return { left, top: Math.round(Math.min(maxTop, anchor.bottom + gap)), below: true };
+}
+
+/** 同步／更新股價時小平安說的話 */
+export function petTaskMessage(action: 'sync' | 'stocks', phase: 'busy' | 'done' | 'fail'): string {
+  if (action === 'sync') {
+    if (phase === 'busy') return '同步中，等我一下…';
+    if (phase === 'done') return '同步好了！';
+    return '嗚…同步失敗了';
+  }
+  if (phase === 'busy') return '去看看股價…';
+  if (phase === 'done') return '股價更新好了！';
+  return '嗚…股價沒拿到';
+}
+
+/** 「本月預算」：隱藏金額時不說百分比 */
+export function petBudgetMessage(usagePct: number | null, masked: boolean): string {
+  if (usagePct === null || !Number.isFinite(usagePct)) return '這個月還沒設定預算喔';
+  const mood = petMoodFromBudget(usagePct);
+  if (masked) {
+    if (mood === 'sad') return '這個月超支了…';
+    if (mood === 'worried') return '預算快用完了，要小心';
+    return '預算還很夠，很棒！';
+  }
+  const pct = Math.round(usagePct);
+  if (mood === 'sad') return `預算用了 ${pct}%，超支了…`;
+  if (mood === 'worried') return `預算用了 ${pct}%，要小心`;
+  return `預算用了 ${pct}%，還很夠！`;
 }
