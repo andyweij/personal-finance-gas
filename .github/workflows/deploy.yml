@@ -1,0 +1,130 @@
+name: Deploy (cloudflare-pwa)
+
+# 部署流程（按一下再上線）：
+#   1. PR 合併到 main → CI 跑完且全部通過，這個 workflow 才會開始。
+#   2. 部署 job 使用 GitHub Environment「production」，需要在 Actions 頁面按「Approve and deploy」才會繼續。
+#   3. 套用 D1 資料庫遷移（已套用的會自動略過）→ 部署 Worker 與前端 → 確認網站有回應。
+# 也可以在 Actions 頁面手動執行（Run workflow），一樣需要核准。
+#
+# 需要的設定（Settings › Environments › production）：
+#   Environment secrets：CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID，以及下列其中一個：
+#     - WRANGLER_TOML：完整的 wrangler.toml 內容（建議；與本機設定完全相同，包含自訂網域或預算變數）
+#     - D1_DATABASE_ID：只有資料庫 ID，其餘使用 wrangler.toml.example
+#   Environment variable（選填）：PRODUCTION_URL，例如 https://finance.example.com，用來在部署後確認網站有回應。
+#
+# 這個 repo 是公開的：部署紀錄任何人都看得到，所以這裡不印出任何機密，也不匯出資料庫內容。
+# 資料還原靠 D1 Time Travel：部署前會在紀錄中留下當下的 bookmark。
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一時間只跑一個部署；新的部署排隊等待，不會中斷進行中的遷移
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to Cloudflare
+    # 只部署 main：CI 通過的 push（合併），或在 main 上手動執行
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_URL }}
+    defaults:
+      run:
+        working-directory: cloudflare-pwa
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # deploy exactly the commit CI tested
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Check required settings
+        env:
+          WRANGLER_TOML: ${{ secrets.WRANGLER_TOML }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+        run: |
+          missing=""
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
+          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          if [ -z "$WRANGLER_TOML" ] && [ -z "$D1_DATABASE_ID" ]; then missing="$missing WRANGLER_TOML或D1_DATABASE_ID"; fi
+          if [ -n "$missing" ]; then
+            echo "::error::缺少部署設定：$missing。請到 Settings › Environments › production › Environment secrets 新增。"
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cloudflare-pwa/package-lock.json
+
+      - run: npm ci
+
+      - name: Write wrangler.toml
+        env:
+          WRANGLER_TOML: ${{ secrets.WRANGLER_TOML }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+        run: |
+          if [ -n "$WRANGLER_TOML" ]; then
+            printf '%s\n' "$WRANGLER_TOML" > wrangler.toml
+            echo "使用 WRANGLER_TOML"
+          else
+            sed "s/REPLACE_WITH_YOUR_D1_DATABASE_ID/${D1_DATABASE_ID}/" wrangler.toml.example > wrangler.toml
+            echo "使用 wrangler.toml.example ＋ D1_DATABASE_ID"
+          fi
+          grep -q 'database_name = "finance-db"' wrangler.toml || { echo "::error::wrangler.toml 裡找不到 finance-db 資料庫設定"; exit 1; }
+
+      - name: Build web
+        run: npm run build:web
+
+      - name: Record a D1 Time Travel restore point
+        # the bookmark lets you restore the database to the moment before this deploy
+        continue-on-error: true
+        run: npx wrangler d1 time-travel info finance-db
+
+      - name: Pending database migrations
+        run: npx wrangler d1 migrations list finance-db --remote
+
+      - name: Apply database migrations
+        # already-applied migrations are skipped; in CI wrangler confirms without a prompt
+        run: npx wrangler d1 migrations apply finance-db --remote
+
+      - name: Deploy Worker and web
+        run: npx wrangler deploy
+
+      - name: Check the site responds
+        if: vars.PRODUCTION_URL != ''
+        env:
+          PRODUCTION_URL: ${{ vars.PRODUCTION_URL }}
+        run: |
+          url="${PRODUCTION_URL%/}"
+          for i in 1 2 3 4 5; do
+            if curl -fsS "$url/" -o page.html && grep -q '財務管家' page.html \
+              && curl -fsS "$url/api/auth/status" -o status.json && grep -q '"initialized"' status.json; then
+              echo "網站與 API 都有正常回應"
+              exit 0
+            fi
+            echo "第 $i 次檢查未通過，10 秒後重試…"
+            sleep 10
+          done
+          echo "::error::部署後網站或 API 沒有正常回應，可執行 npm run rollback 回到上一版"
+          exit 1

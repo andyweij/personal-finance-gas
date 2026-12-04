@@ -126,6 +126,40 @@ npx wrangler d1 execute finance-db --remote --command "UPDATE users SET pin_enab
 
 ---
 
+## 自動部署（CD，按一下再上線）
+
+`.github/workflows/deploy.yml`：PR 合併到 `main`、CI 全部通過後，部署會停在「等待核准」。到 GitHub 的 **Actions** 頁面打開該次執行，按 **Review deployments → Approve and deploy** 才會上線。核准後依序執行：
+
+1. 在紀錄中留下 D1 Time Travel 還原點（部署前的 bookmark）
+2. 列出並套用尚未執行的資料庫遷移（已套用的自動略過）
+3. 部署 Worker 與前端（`wrangler deploy`）
+4. 有設定 `PRODUCTION_URL` 時，確認首頁與 `/api/auth/status` 有正常回應
+
+也可以在 Actions 頁面選「Deploy (cloudflare-pwa)」→ **Run workflow** 手動重新部署 `main`，一樣需要核准。
+
+### 第一次設定（只需做一次，請照順序）
+
+> 這個 repo 是公開的。請把金鑰放在 **Environment secrets**，不要放在 Repository secrets：環境裡的金鑰只有在你按下核准後，部署才拿得到。
+
+1. **建立環境與核准規則**：Settings › Environments › **New environment**，名稱輸入 `production`。
+   - 勾選 **Required reviewers**，加入自己。
+   - **Deployment branches and tags** 選 **Selected branches and tags**，加入 `main`。
+2. **新增 Environment secrets**（同一個 `production` 環境頁面）：
+   - `CLOUDFLARE_API_TOKEN`：Cloudflare 後台 › My Profile › API Tokens › Create Token，用「Edit Cloudflare Workers」範本，並加上 **Account › D1 › Edit** 權限。
+   - `CLOUDFLARE_ACCOUNT_ID`：Cloudflare 後台 Workers 頁面右側的 Account ID。
+   - `WRANGLER_TOML`（建議）：把本機 `cloudflare-pwa/wrangler.toml` 的完整內容貼上，部署設定會和你本機完全相同（含自訂網域、預算變數）。
+     沒有自訂設定時，也可以改填 `D1_DATABASE_ID`（`wrangler.toml` 裡的 `database_id`），其餘沿用 `wrangler.toml.example`。
+3. **（選填）Environment variables**：`PRODUCTION_URL`，例如 `https://你的網域`，用於部署後的網站檢查。
+
+`SETUP_SECRET` 等 Worker 密鑰已經存在 Cloudflare 上，自動部署不會覆蓋。
+
+### 部署出問題時
+
+- 程式退回上一版：`npm run rollback`（或 Cloudflare 後台 › Workers › Deployments）。
+- 資料還原：部署紀錄的「Record a D1 Time Travel restore point」步驟有部署前的 bookmark，可用 `npx wrangler d1 time-travel restore finance-db --bookmark=<bookmark>` 還原（詳見下方 D1 Time Travel 說明）。
+
+---
+
 ## 部署前備份與快速回滾（Rollback）
 
 若部署新版本後發現異常，系統具備以下多層回滾與復原保護：
