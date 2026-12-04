@@ -25,7 +25,9 @@ function swPrecachePlugin(): Plugin {
       const outDir = resolve(__dirname, 'dist/web');
       const files = walk(outDir)
         .map((f) => relative(outDir, f).split('\\').join('/'))
-        .filter((f) => !EXCLUDE.has(f) && !f.endsWith('.map'))
+        // v2.20.0: other pet partners (web/public/pet/<skin>/) are optional — the app preloads the chosen one's
+        // sprites, which the Service Worker caches at runtime, so pug-only users don't download them all
+        .filter((f) => !EXCLUDE.has(f) && !f.endsWith('.map') && !/^pet\/[^/]+\//.test(f))
         .sort();
       const hash = createHash('sha256');
       for (const f of [...files, 'index.html']) {
