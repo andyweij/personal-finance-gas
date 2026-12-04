@@ -11,6 +11,7 @@ import type {
   AuthUser,
   InviteSummary,
 } from '../../../shared/types';
+import { forgetPushOnLogout } from '../ui/pushClient';
 
 const LAST_ACCOUNT_KEY = 'finance_last_account_v1';
 
@@ -237,6 +238,8 @@ export const PENDING_SERVER_LOGOUT_KEY = 'pf_pending_server_logout';
 /** Returns true only when the server confirmed the session was revoked. */
 export async function logoutSession(allDevices = false, broadcast = true): Promise<boolean> {
   let ok = false;
+  // v2.13.0: stop this account's reminders on this device (needs the session, so before the logout call)
+  await forgetPushOnLogout();
   try {
     const res = await fetch(`/api/auth/logout${allDevices ? '?all=1' : ''}`, {
       method: 'POST',

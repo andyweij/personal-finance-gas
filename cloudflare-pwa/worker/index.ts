@@ -80,6 +80,18 @@ import {
 } from '../shared/csv';
 import type { SyncRequest } from '../shared/types';
 import type { UserRow, WorkerEnv } from './types';
+import {
+  deletePushSubscription,
+  deliverPush,
+  getPushSubscription,
+  parseSubscriptionInput,
+  rowToPrefs,
+  runPushNotifications,
+  updatePushPrefs,
+  upsertPushSubscription,
+} from './push';
+import { readVapidKeys } from './webPush';
+import { PUSH_CRON, normalizePushPrefs, testPushPayload } from '../shared/pushNotifications';
 
 type AppVariables = {
   authUser: UserRow;
@@ -1115,6 +1127,98 @@ export function createApp() {
     }
   });
 
+  /* ====================== v2.13.0 推播通知（Web Push） ====================== */
+
+  /** 0032 not applied yet → a clear 503 instead of a generic 500 */
+  const pushRouteError = (c: AppContext, err: unknown, fallback: string) => {
+    if (err instanceof Error && /no such table: push_subscriptions/i.test(err.message)) {
+      return c.json({ error: '伺服器尚未啟用推播（需執行資料庫遷移 0032）。' }, 503);
+    }
+    return routeErrorResponse(c, err, fallback);
+  };
+  const readEndpoint = (body: unknown): string => {
+    const endpoint = body && typeof body === 'object' ? (body as Record<string, unknown>).endpoint : undefined;
+    if (typeof endpoint !== 'string' || !endpoint || endpoint.length > 1024) throw new Error('缺少推播訂閱的網址。');
+    return endpoint;
+  };
+
+  // Public key for PushManager.subscribe(); `available: false` until the VAPID secrets are set
+  app.get('/api/push/config', requireAuth, (c) => {
+    const keys = readVapidKeys(c.env);
+    return c.json({ available: Boolean(keys), publicKey: keys?.publicKey ?? null });
+  });
+
+  // Save (or move to this account) the subscription of this device, with its preferences
+  app.post('/api/push/subscription', requireAuth, async (c) => {
+    const user = c.get('authUser');
+    if (!readVapidKeys(c.env)) return c.json({ error: '伺服器尚未設定推播金鑰。' }, 503);
+    const parsed = await readJsonBodyLimited(c, 16 * 1024, '請求內容過大。');
+    if (!parsed.ok) return parsed.response;
+    try {
+      const body = (parsed.body || {}) as Record<string, unknown>;
+      const sub = parseSubscriptionInput(body.subscription);
+      const prefs = normalizePushPrefs(body.prefs);
+      await upsertPushSubscription(c.env.DB, user.id, sub, prefs, c.req.header('user-agent') || '');
+      return c.json({ ok: true, prefs });
+    } catch (err) {
+      return pushRouteError(c, err, '儲存推播訂閱失敗');
+    }
+  });
+
+  // Is this device subscribed (for this account), and with which preferences
+  app.post('/api/push/subscription/status', requireAuth, async (c) => {
+    const user = c.get('authUser');
+    try {
+      const endpoint = readEndpoint(await c.req.json());
+      const row = await getPushSubscription(c.env.DB, user.id, endpoint);
+      return c.json({ subscribed: Boolean(row), prefs: row ? rowToPrefs(row) : null });
+    } catch (err) {
+      return pushRouteError(c, err, '讀取推播設定失敗');
+    }
+  });
+
+  app.put('/api/push/subscription/prefs', requireAuth, async (c) => {
+    const user = c.get('authUser');
+    try {
+      const body = (await c.req.json()) as Record<string, unknown>;
+      const endpoint = readEndpoint(body);
+      const prefs = normalizePushPrefs(body.prefs);
+      const found = await updatePushPrefs(c.env.DB, user.id, endpoint, prefs);
+      if (!found) return c.json({ error: '這台裝置尚未開啟通知。' }, 404);
+      return c.json({ ok: true, prefs });
+    } catch (err) {
+      return pushRouteError(c, err, '儲存推播設定失敗');
+    }
+  });
+
+  app.post('/api/push/unsubscribe', requireAuth, async (c) => {
+    const user = c.get('authUser');
+    try {
+      const endpoint = readEndpoint(await c.req.json());
+      await deletePushSubscription(c.env.DB, user.id, endpoint);
+      return c.json({ ok: true });
+    } catch (err) {
+      return pushRouteError(c, err, '關閉通知失敗');
+    }
+  });
+
+  // Send a test notification to this device right away
+  app.post('/api/push/test', requireAuth, async (c) => {
+    const user = c.get('authUser');
+    const keys = readVapidKeys(c.env);
+    if (!keys) return c.json({ error: '伺服器尚未設定推播金鑰。' }, 503);
+    try {
+      const endpoint = readEndpoint(await c.req.json());
+      const row = await getPushSubscription(c.env.DB, user.id, endpoint);
+      if (!row) return c.json({ error: '這台裝置尚未開啟通知。' }, 404);
+      const ok = await deliverPush(c.env.DB, row, testPushPayload(), keys, fetch, 10 * 60);
+      if (!ok) return c.json({ error: '推播服務沒有接受這則通知，請關閉後重新開啟通知再試一次。' }, 502);
+      return c.json({ ok: true });
+    } catch (err) {
+      return pushRouteError(c, err, '傳送測試通知失敗');
+    }
+  });
+
   // Fallback to static PWA assets when running on Cloudflare Workers
   app.all('*', async (c) => {
     if (c.env.ASSETS) {
@@ -1131,8 +1235,25 @@ const app = createApp();
 export default {
   fetch: app.fetch,
   async scheduled(controller: ScheduledController, env: WorkerEnv): Promise<void> {
-    // H6 (v1.8.13): ordering, isolation, catch-up and per-invocation budgets live in runScheduledAutomation
     const now = new Date(controller.scheduledTime || Date.now());
+    // v2.13.0: the hourly push run is its own cron, never mixed with the automation below
+    // (runScheduledAutomation treats any cron it does not know as the 23:00 daily run)
+    if (controller.cron === PUSH_CRON) {
+      const keys = readVapidKeys(env);
+      if (!keys) return;
+      try {
+        const summary = await runPushNotifications(env.DB, keys, now, {
+          timeZone: env.APP_TIMEZONE,
+          d1QueryBudget: parsePositiveInt(env.D1_QUERY_BUDGET) ?? D1_QUERIES_PER_INVOCATION_FREE,
+          subrequestBudget: parsePositiveInt(env.SUBREQUEST_BUDGET) ?? 50,
+        });
+        console.log('[cron push]', JSON.stringify(summary));
+      } catch (err) {
+        console.error('[cron push] failed:', err);
+      }
+      return;
+    }
+    // H6 (v1.8.13): ordering, isolation, catch-up and per-invocation budgets live in runScheduledAutomation
     const summary = await runScheduledAutomation(env.DB, controller.cron, now, {
       fetchImpl: fetch,
       timeZone: env.APP_TIMEZONE,
