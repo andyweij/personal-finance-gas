@@ -5,7 +5,7 @@
  * - 手指點畫面（電腦上是滑鼠移動）時，轉頭看向那裡；轉頭會一格一格經過中間的角度（petTurnPath）。
  * - 點牠會跳一下並說一句話，內容跟著本月預算使用率（隱藏金額時不說數字）。
  * - v2.14.0：點牠同時跳出快捷選單（記一筆、立即同步、更新股價、本月預算、隱藏金額、去睡覺）；
- *   同步與更新股價進行中牠會托著下巴等，完成跳一下，失敗垂頭喪氣。實際動作由 main.ts 用 setPetActions 提供。
+ *   同步與更新股價進行中牠會「工作中」（前腳忙著動），完成跳一下，失敗或超支時「失落」低頭再慢慢抬頭。實際動作由 main.ts 用 setPetActions 提供。
  * - 按住可以拖到畫面任何地方，放開後停在那裡（位置記在這台裝置，設定裡可以放回底部）；閒逛時在那一列左右跳。
  * - 打開 App／解鎖時揮手打招呼；記一筆收入會跳起來；超支時垂頭喪氣；打開總覽時托著下巴思考。
  * - 捲動畫面時變半透明、點不到，停下來再恢復，不會擋住要點的東西。
@@ -28,6 +28,7 @@ import { todayInTimeZone } from '../../../shared/dates';
 import { resolveActiveLedger } from './ledgerUi';
 import {
   PET_ALL_SPRITES,
+  PET_WORK_FRAMES,
   PET_WIDE_SPRITES,
   PET_NAME,
   isIncomeType,
@@ -43,6 +44,7 @@ import {
   petMoodFromBudget,
   petPositionToFraction,
   petRoamTarget,
+  petSadSequence,
   petSpriteHasDirection,
   petSpriteUrl,
   petTaskMessage,
@@ -583,6 +585,30 @@ async function turnAround(run: PetRuntime): Promise<void> {
   backToIdle(run);
 }
 
+/** 失落（超支、失敗）：低頭、停一下、慢慢抬頭，再坐回去 */
+async function droop(run: PetRuntime): Promise<void> {
+  const token = ++run.motionToken;
+  const seq = petSadSequence();
+  run.busyUntil = Date.now() + seq.reduce((sum, [, ms]) => sum + ms, 0) + 400;
+  setBody(run, 0, 1, 1, 0);
+  for (const [frame, ms] of seq) {
+    if (token !== run.motionToken || run.drag) return;
+    setPose(run, frame, 90);
+    if (!(await wait(run, ms))) return;
+  }
+  if (token === run.motionToken && !run.drag) backToIdle(run);
+}
+
+/** 工作中（同步、更新股價）：6 格循環，直到工作結束 */
+async function workLoop(run: PetRuntime, action: PetMenuAction): Promise<void> {
+  let i = 0;
+  while (rt === run && run.task === action && !run.drag) {
+    setPose(run, PET_WORK_FRAMES[i % PET_WORK_FRAMES.length], 60);
+    i++;
+    if (!(await wait(run, 170))) return;
+  }
+}
+
 /** 打瞌睡：往下看 → 點兩下頭 → 閉上眼睛，頭上飄 z */
 function fallAsleep(run: PetRuntime): void {
   run.sleeping = true;
@@ -664,7 +690,7 @@ function idleAction(run: PetRuntime): void {
     return;
   }
   if ((mood === 'sad' || mood === 'worried') && r < 0.15) {
-    holdPose(run, 'look-180', 2200, true); // 垂頭喪氣
+    void droop(run); // 垂頭喪氣
     return;
   }
   // weights: roam 26, glance 18, tilt 12, think 10, look up 8, turn around 8, stretch 7, shake 6, small wave 5
@@ -874,7 +900,7 @@ async function runTask(run: PetRuntime, action: 'sync' | 'stocks', task: () => P
   run.motionToken++;
   run.busyUntil = Number.POSITIVE_INFINITY;
   setBody(run, 0, 1, 1, 0);
-  setPose(run, 'review');
+  void workLoop(run, action);
   say(run, petTaskMessage(action, 'busy'), 60_000);
   let result: PetTaskResult;
   try {
@@ -892,7 +918,7 @@ async function runTask(run: PetRuntime, action: 'sync' | 'stocks', task: () => P
     jump(run, 30);
     say(run, petTaskMessage(action, 'done'));
   } else {
-    holdPose(run, 'look-180', 2400, true);
+    void droop(run);
     say(run, petTaskMessage(action, 'fail'), 3200);
   }
 }
@@ -1160,7 +1186,7 @@ export function petOnEntrySaved(type: string): void {
   // let the quick-add sheet close first so the reaction is visible
   later(run, 350, () => {
     if (income) jump(run, 40);
-    else if (mood === 'sad') holdPose(run, 'look-180', 2200, true);
+    else if (mood === 'sad') void droop(run);
     else jump(run, 16);
     say(run, petEntryMessage(income ? 'income' : 'expense', mood));
   });
