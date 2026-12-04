@@ -9,6 +9,7 @@ import type {
   AiRawEntry,
 } from '../../../shared/aiQuickEntry';
 import type { HealthStats } from '../../../shared/aiHealthCheck';
+import type { PetTalkRequest } from '../../../shared/aiPetTalk';
 import type { AiRawLedgerQuery } from '../../../shared/aiLedgerQuery';
 import { computeAllSavingsSummary } from '../../../shared/calculations';
 import { computeAllCreditCardsSummary } from '../../../shared/creditCard';
@@ -61,6 +62,8 @@ export const requestLedgerQuery = (question: string, context: AiQuickEntryContex
   api<{ query: AiRawLedgerQuery; usedToday: number; dailyLimit: number }>('POST', '/api/ai/ledger-query', { question, context });
 export const requestHealthCheck = (stats: HealthStats) =>
   api<{ report: unknown; usedToday: number; dailyLimit: number }>('POST', '/api/ai/health-check', { stats });
+export const requestPetTalk = (req: PetTalkRequest) =>
+  api<{ lines: string[]; usedToday: number; dailyLimit: number }>('POST', '/api/ai/pet-talk', req);
 export const requestMeterRead = (image: AiQuickEntryImage, hint: string) =>
   api<{ reading: unknown; usedToday: number; dailyLimit: number }>('POST', '/api/ai/meter-read', { image, hint });
 export const requestQuickEntry = (text: string, context: AiQuickEntryContext, image?: AiQuickEntryImage) =>

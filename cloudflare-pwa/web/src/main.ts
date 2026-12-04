@@ -82,6 +82,7 @@ import { bindMoreTabEvents, renderMoreTab } from './ui/moreTab';
 import { initPet, petOnEntrySaved, petOnTabChange, setPetActions } from './ui/petUi';
 import { initAiAsk, openAiAskModal } from './ui/aiAskUi';
 import { initAiMeterPhoto } from './ui/aiMeterUi';
+import { aiPetLine } from './ui/petTalkAi';
 import { initAiHomeEntry, initAiQuickEntry, isAiQuickEntryReady, maybeRefreshAiStatus, openAiQuickEntry } from './ui/aiUi';
 import { THEME_STORAGE_KEY, applyTheme, readTheme } from './ui/themeLogic';
 import { renderLedgerSwitcherBar, resolveActiveLedger } from './ui/ledgerUi';
@@ -1544,6 +1545,7 @@ function bindEvents(ctx: UiContext): void {
     photo: () => openAiQuickEntry(ctx, 'photo'),
     ask: () => openAiAskModal(ctx),
     aiReady: isAiQuickEntryReady,
+    aiLine: (info) => aiPetLine(ctx, info),
     sync: async () => {
       const res = await ctx.engine.syncNow();
       if (res.ok) showToast('已同步最新資料', 'success');

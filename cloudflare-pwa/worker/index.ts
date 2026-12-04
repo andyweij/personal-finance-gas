@@ -111,6 +111,13 @@ import {
 } from './ai';
 import { sanitizeQuickEntryRequest } from '../shared/aiQuickEntry';
 import {
+  GEMINI_PET_TALK_SCHEMA,
+  buildPetTalkSystemPrompt,
+  buildPetTalkUserText,
+  parsePetTalk,
+  sanitizePetTalkRequest,
+} from '../shared/aiPetTalk';
+import {
   GEMINI_METER_READ_SCHEMA,
   buildMeterReadSystemPrompt,
   parseMeterRead,
@@ -1413,6 +1420,29 @@ export function createApp() {
       );
     } catch (err) {
       return aiRouteError(c, err, 'AI 健檢失敗');
+    }
+  });
+
+  // v2.23.0 小平安 AI 對話: budget %, streak and top categories (no amounts) → ten short lines in the chosen tone
+  app.post('/api/ai/pet-talk', requireAuth, async (c) => {
+    try {
+      await requireAiAvailable(c);
+      const parsed = await readJsonBodyLimited(c, 16 * 1024, '內容太長了。');
+      if (!parsed.ok) return parsed.response;
+      const req = sanitizePetTalkRequest(parsed.body);
+      return c.json(
+        await withAiKey(c, async (apiKey, model) => {
+          const r = await geminiGenerateJson(apiKey, model, {
+            system: buildPetTalkSystemPrompt(req),
+            parts: [{ text: buildPetTalkUserText(req.stats) }],
+            schema: GEMINI_PET_TALK_SCHEMA,
+            temperature: 0.9,
+          });
+          return { result: { lines: parsePetTalk(r.text) }, tokens: r.tokens };
+        })
+      );
+    } catch (err) {
+      return aiRouteError(c, err, '小平安想不到要說什麼');
     }
   });
 
