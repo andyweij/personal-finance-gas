@@ -79,6 +79,8 @@ import { readLastAutoRefresh, shouldAutoRefreshQuotes, writeLastAutoRefresh } fr
 import { renderHomeTab, renderSimpleStocksRow } from './ui/homeTab';
 import { bindBudgetScopeForm, readBudgetScopeForm } from './ui/budgetScopeUi';
 import { bindMoreTabEvents, renderMoreTab } from './ui/moreTab';
+import { initPet, petOnEntrySaved, petOnTabChange } from './ui/petUi';
+import { THEME_STORAGE_KEY, applyTheme, readTheme } from './ui/themeLogic';
 import { renderLedgerSwitcherBar, resolveActiveLedger } from './ui/ledgerUi';
 import {
   CLASSIC_TABS,
@@ -292,6 +294,12 @@ function concealAppWhileOverlayOpen(): void {
 
 async function bootstrap(): Promise<void> {
   registerServiceWorker();
+
+  // v2.12.0 外觀：theme-init.js 已先套用過；這裡再套一次（含 theme-color），並跟著其他分頁的變更
+  applyTheme(document, readTheme(localStorage));
+  window.addEventListener('storage', (e) => {
+    if (e.key === THEME_STORAGE_KEY) applyTheme(document, readTheme(localStorage));
+  });
 
   const storedIdle = localStorage.getItem('finance_idle_minutes');
   const parsedIdle = storedIdle !== null && !Number.isNaN(Number(storedIdle)) ? Number(storedIdle) : 5;
@@ -718,6 +726,7 @@ function bindEvents(ctx: UiContext): void {
     el('simpleMoreBtn').classList.toggle('active', highlighted === 'more');
     document.querySelectorAll('.tab-view').forEach((v) => v.classList.toggle('active', v.id === 'tab-' + tab));
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    petOnTabChange(tab);
   };
 
   const activateTabByIndex = (idx: number) => {
@@ -1341,6 +1350,7 @@ function bindEvents(ctx: UiContext): void {
         'success'
       );
       el('expenseForm').dispatchEvent(new CustomEvent('finance:entry-saved'));
+      petOnEntrySaved(created.type);
       ctx.scheduleSync();
     } catch (err) {
       showToast(err instanceof Error ? err.message : '寫入失敗', 'error');
@@ -1605,6 +1615,9 @@ function bindEvents(ctx: UiContext): void {
 
   // Global non-disruptive floating mini calculator
   initFloatingCalculator();
+
+  // v2.12.0: 小平安
+  initPet(ctx);
 
   // iOS PWA Auto-Sync on reconnect / return to foreground + Idle Auto-Lock
   const checkIdle = () => {

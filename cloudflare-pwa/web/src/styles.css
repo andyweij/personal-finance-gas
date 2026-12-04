@@ -42,8 +42,9 @@
   --radius-group: 16px;
 }
 
+/* v2.12.0 外觀：跟隨系統時用系統的深色；設定選了「淺色」就不套用，選了「深色」不論系統都套用（下方複本） */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #000000;
     --surface: #1C1C1E;
     --surface-alt: #2C2C2E;
@@ -84,6 +85,46 @@
     --card-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
   }
 }
+:root[data-theme="dark"] {
+  --bg: #000000;
+  --surface: #1C1C1E;
+  --surface-alt: #2C2C2E;
+  --fill: rgba(118, 118, 128, 0.24);
+  --fill-strong: rgba(118, 118, 128, 0.36);
+  --text: #F5F5F7;
+  --text-secondary: #AEAEB2;
+  --text-muted: #8E8E93;
+  --sep: rgba(84, 84, 88, 0.50);
+  --border: rgba(255, 255, 255, 0.08);
+  --primary: #5DA0F2;
+  --primary-soft: rgba(93, 160, 242, 0.18);
+  --success: #30D158;
+  --success-bar: #30D158;
+  --success-soft: rgba(48, 209, 88, 0.16);
+  --warning: #FF9F0A;
+  --warning-bar: #FF9F0A;
+  --warning-soft: rgba(255, 159, 10, 0.16);
+  --danger: #FF453A;
+  --danger-bar: #FF453A;
+  --danger-soft: rgba(255, 69, 58, 0.16);
+  --pos: #30D158;
+  --pos-bar: #30D158;
+  --pos-soft: rgba(48, 209, 88, 0.16);
+  --neg: #FF453A;
+  --neg-bar: #FF453A;
+  --neg-soft: rgba(255, 69, 58, 0.16);
+  --stock-pos: #30D158;
+  --stock-pos-bar: #30D158;
+  --stock-pos-soft: rgba(48, 209, 88, 0.16);
+  --stock-neg: #FF453A;
+  --stock-neg-bar: #FF453A;
+  --stock-neg-soft: rgba(255, 69, 58, 0.16);
+  --glass: rgba(28, 28, 30, 0.82);
+  --lock-glass: rgba(12, 12, 14, 0.94);
+  --seg-active-bg: #3A3A3C;
+  --seg-active-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  --card-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+}
 
 html[data-pnl-scheme="tw"],
 html.pnl-scheme-tw {
@@ -118,8 +159,8 @@ html.pnl-scheme-tw_stocks {
 }
 
 @media (prefers-color-scheme: dark) {
-  html[data-pnl-scheme="tw"],
-  html.pnl-scheme-tw {
+  html:not([data-theme="light"])[data-pnl-scheme="tw"],
+  html.pnl-scheme-tw:not([data-theme="light"]) {
     --pos: #FF453A;
     --pos-bar: #FF453A;
     --pos-soft: rgba(255, 69, 58, 0.16);
@@ -134,8 +175,8 @@ html.pnl-scheme-tw_stocks {
     --stock-neg-soft: rgba(48, 209, 88, 0.16);
   }
 
-  html[data-pnl-scheme="tw_stocks"],
-  html.pnl-scheme-tw_stocks {
+  html:not([data-theme="light"])[data-pnl-scheme="tw_stocks"],
+  html.pnl-scheme-tw_stocks:not([data-theme="light"]) {
     --pos: #30D158;
     --pos-bar: #30D158;
     --pos-soft: rgba(48, 209, 88, 0.16);
@@ -150,6 +191,42 @@ html.pnl-scheme-tw_stocks {
     --stock-neg-soft: rgba(48, 209, 88, 0.16);
   }
 }
+
+html[data-theme="dark"][data-pnl-scheme="tw"],
+html[data-theme="dark"].pnl-scheme-tw {
+  --pos: #FF453A;
+  --pos-bar: #FF453A;
+  --pos-soft: rgba(255, 69, 58, 0.16);
+  --neg: #30D158;
+  --neg-bar: #30D158;
+  --neg-soft: rgba(48, 209, 88, 0.16);
+  --stock-pos: #FF453A;
+  --stock-pos-bar: #FF453A;
+  --stock-pos-soft: rgba(255, 69, 58, 0.16);
+  --stock-neg: #30D158;
+  --stock-neg-bar: #30D158;
+  --stock-neg-soft: rgba(48, 209, 88, 0.16);
+}
+
+html[data-theme="dark"][data-pnl-scheme="tw_stocks"],
+html[data-theme="dark"].pnl-scheme-tw_stocks {
+  --pos: #30D158;
+  --pos-bar: #30D158;
+  --pos-soft: rgba(48, 209, 88, 0.16);
+  --neg: #FF453A;
+  --neg-bar: #FF453A;
+  --neg-soft: rgba(255, 69, 58, 0.16);
+  --stock-pos: #FF453A;
+  --stock-pos-bar: #FF453A;
+  --stock-pos-soft: rgba(255, 69, 58, 0.16);
+  --stock-neg: #30D158;
+  --stock-neg-bar: #30D158;
+  --stock-neg-soft: rgba(48, 209, 88, 0.16);
+}
+
+:root { color-scheme: light dark; }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 
@@ -3161,9 +3238,12 @@ mark.search-hit {
   color: #b45309;
 }
 @media (prefers-color-scheme: dark) {
-  .badge.amber {
+  :root:not([data-theme="light"]) .badge.amber {
     color: #fbbf24;
   }
+}
+:root[data-theme="dark"] .badge.amber {
+  color: #fbbf24;
 }
 
 /* =====================================================================
@@ -3519,3 +3599,36 @@ body.memo-sheet-open { overflow: hidden; }
 .nw-custom-editor .chip-group { margin-bottom: 10px; }
 .nw-custom-presets { padding-bottom: 10px; border-bottom: 0.5px solid var(--sep); }
 .nw-custom-note { font-size: 11.5px; line-height: 1.45; margin-bottom: 10px; }
+
+/* v2.12.0: 小平安（web/src/ui/petUi.ts）—— 導覽列上方走來走去的巴哥犬 */
+.pet-buddy {
+  position: fixed; left: 0; bottom: calc(80px + env(safe-area-inset-bottom, 0px)); z-index: 45;
+  width: 64px; pointer-events: none; transition: opacity 0.25s ease;
+  will-change: transform;
+}
+.pet-buddy.tucked { opacity: 0; }
+.pet-buddy.tucked .pet-img { pointer-events: none; }
+.pet-body { transform-origin: 50% 100%; }
+.pet-img {
+  display: block; width: 64px; height: auto; pointer-events: auto; cursor: pointer;
+  transform-origin: 50% 100%; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent; filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.18));
+}
+.pet-img.breathing { animation: petBreathe 2.8s ease-in-out infinite; }
+@keyframes petBreathe {
+  0%, 100% { transform: scale(1, 1); }
+  50% { transform: scale(1.015, 0.985); }
+}
+.pet-bubble {
+  position: absolute; bottom: calc(100% + 6px); left: 0; width: max-content; max-width: min(220px, 70vw);
+  padding: 7px 11px; border-radius: 14px; background: var(--surface); color: var(--text);
+  border: 0.5px solid var(--sep); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
+  font-size: 13px; font-weight: 600; line-height: 1.35;
+  opacity: 0; transform: translateY(4px); transition: opacity 0.2s ease, transform 0.2s ease; pointer-events: none;
+}
+.pet-bubble.align-right { left: auto; right: 0; }
+.pet-bubble.show { opacity: 1; transform: translateY(0); }
+@media (prefers-reduced-motion: reduce) {
+  .pet-img.breathing { animation: none; }
+  .pet-buddy, .pet-bubble { transition: none; }
+}
