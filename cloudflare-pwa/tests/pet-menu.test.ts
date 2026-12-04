@@ -25,6 +25,13 @@ describe('petMenuItems', () => {
     expect(busy.find((i) => i.action === 'stocks')).toMatchObject({ disabled: true, hint: '請稍候' });
   });
 
+  it('adds AI entry and receipt photo when the account has an AI key, disabled offline', () => {
+    expect(actionsOf(petMenuItems({ ...base, ai: true })).slice(0, 3)).toEqual(['add', 'ai', 'photo']);
+    expect(actionsOf(petMenuItems(base))).not.toContain('ai');
+    const offline = petMenuItems({ ...base, ai: true, online: false });
+    expect(offline.find((i) => i.action === 'photo')).toMatchObject({ disabled: true, hint: '離線' });
+  });
+
   it('labels the mask toggle by the current state', () => {
     expect(petMenuItems(base).find((i) => i.action === 'mask')?.label).toBe('隱藏金額');
     expect(petMenuItems({ ...base, masked: true }).find((i) => i.action === 'mask')?.label).toBe('顯示金額');

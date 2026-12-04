@@ -264,7 +264,7 @@ export function petTurnPath(from: PetSprite, to: PetSprite, maxLead = 3): PetSpr
 
 /* ------------------------------------------------------------------ v2.14.0 快捷選單 */
 
-export type PetMenuAction = 'add' | 'sync' | 'stocks' | 'budget' | 'mask' | 'sleep';
+export type PetMenuAction = 'add' | 'ai' | 'photo' | 'sync' | 'stocks' | 'budget' | 'mask' | 'sleep';
 
 export interface PetMenuItem {
   action: PetMenuAction;
@@ -284,6 +284,8 @@ export interface PetMenuOptions {
   hasStocks: boolean;
   /** 同步或更新股價進行中 */
   busy: PetMenuAction | null;
+  /** v2.16.0: 這個帳號設定好 AI 記帳金鑰 → 顯示「AI 記帳」「拍收據記帳」 */
+  ai?: boolean;
 }
 
 /** 點小平安時跳出的選單項目，依登入、連線、持股狀態增減 */
@@ -295,6 +297,11 @@ export function petMenuItems(opts: PetMenuOptions): PetMenuItem[] {
     return { action, icon, label, disabled: false };
   };
   const items: PetMenuItem[] = [{ action: 'add', icon: '➕', label: '記一筆', disabled: false }];
+  if (opts.ai) {
+    const offline = !opts.online ? { disabled: true, hint: '離線' } : { disabled: false };
+    items.push({ action: 'ai', icon: '✨', label: 'AI 記帳', ...offline });
+    items.push({ action: 'photo', icon: '📷', label: '拍收據記帳', ...offline });
+  }
   if (opts.authenticated) items.push(remote('sync', '🔄', '立即同步'));
   if (opts.authenticated && opts.hasStocks) items.push(remote('stocks', '📈', '更新股價'));
   items.push({ action: 'budget', icon: '📊', label: '本月預算', disabled: false });

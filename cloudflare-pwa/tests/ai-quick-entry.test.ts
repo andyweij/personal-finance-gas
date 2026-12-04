@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CASHFLOW_TYPES } from '../shared/constants';
 import {
+  AI_IMAGE_MAX_BASE64,
   buildQuickEntrySystemPrompt,
   normalizeAiDrafts,
   parseGeminiEntries,
@@ -29,6 +30,8 @@ const accounts = [
   { id: 'card-1', name: '中信卡', kind: '信用卡' as const },
   { id: 'card-2', name: '國泰卡', kind: '信用卡' as const },
 ];
+// a tiny JPEG-looking base64 payload (the server only checks the type's first bytes and the base64 shape)
+const JPEG_B64 = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U';
 const opts = { today: '2026-12-04', categoriesByType: cats, accounts, defaultAccountId: 'acc-1' };
 
 describe('normalizeAiDrafts', () => {
@@ -82,6 +85,29 @@ describe('request and prompt', () => {
     expect(r.text).toBe('午餐 100');
     expect(r.context.accounts).toEqual([{ name: '中信卡', kind: '信用卡' }]);
     expect(r.context.categoriesByType[CASHFLOW_TYPES.TAX_LARGE]).toEqual(['其他']);
+  });
+
+  it('accepts a receipt photo with or without text, and rejects anything that is not one', () => {
+    const context = { today: '2026-12-04', categoriesByType: cats };
+    const r = sanitizeQuickEntryRequest({ text: '', image: { mimeType: 'image/jpeg', data: JPEG_B64 }, context });
+    expect(r.text).toBe('');
+    expect(r.image).toEqual({ mimeType: 'image/jpeg', data: JPEG_B64 });
+    expect(sanitizeQuickEntryRequest({ text: '午餐 100', context }).image).toBeUndefined();
+    expect(() => sanitizeQuickEntryRequest({ image: { mimeType: 'image/gif', data: JPEG_B64 }, context })).toThrow('只支援');
+    expect(() => sanitizeQuickEntryRequest({ image: { mimeType: 'image/png', data: JPEG_B64 }, context })).toThrow('讀取失敗');
+    expect(() => sanitizeQuickEntryRequest({ image: { mimeType: 'image/jpeg', data: '/9j/<script>' }, context })).toThrow('讀取失敗');
+    expect(() =>
+      sanitizeQuickEntryRequest({ image: { mimeType: 'image/jpeg', data: '/9j/' + 'A'.repeat(AI_IMAGE_MAX_BASE64) }, context })
+    ).toThrow('太大');
+  });
+
+  it('adds the receipt rules only when a photo is attached', () => {
+    const ctx = { today: '2026-12-04', categoriesByType: cats, accounts: [] };
+    expect(buildQuickEntrySystemPrompt(ctx)).not.toContain('民國年');
+    const p = buildQuickEntrySystemPrompt(ctx, { hasImage: true });
+    expect(p).toContain('民國年');
+    expect(p).toContain('實際付款的總額');
+    expect(p).toContain('一律忽略');
   });
 
   it('gives the model the date, categories and account names', () => {
@@ -239,6 +265,29 @@ describe('AI API', () => {
     expect((body.generationConfig as { thinkingConfig?: unknown }).thinkingConfig).toEqual({ thinkingBudget: 0 });
     expect(await db.prepare('SELECT COUNT(*) AS n FROM cashflow_logs').first<{ n: number }>()).toEqual({ n: 0 });
     expect(await db.prepare('SELECT requests, tokens FROM ai_usage').first()).toEqual({ requests: 1, tokens: 321 });
+  });
+
+  it('sends a receipt photo to Gemini before the hint text, and caps the body size', async () => {
+    await call('PUT', '/api/ai/key', { apiKey: KEY });
+    const res = await call('POST', '/api/ai/quick-entry', {
+      ...quickBody,
+      text: '',
+      image: { mimeType: 'image/jpeg', data: JPEG_B64 },
+    });
+    expect(res.status).toBe(200);
+    const body = geminiCalls.at(-1)!.body as {
+      systemInstruction: { parts: Array<{ text: string }> };
+      contents: Array<{ parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> }>;
+    };
+    expect(body.contents[0].parts[0].inlineData).toEqual({ mimeType: 'image/jpeg', data: JPEG_B64 });
+    expect(body.contents[0].parts[1].text).toBe('請依照圖片記帳。');
+    expect(body.systemInstruction.parts[0].text).toContain('民國年');
+    const huge = await call('POST', '/api/ai/quick-entry', {
+      ...quickBody,
+      image: { mimeType: 'image/jpeg', data: '/9j/' + 'A'.repeat(3_200_000) },
+    });
+    expect(huge.status).toBe(413);
+    expect(await db.prepare('SELECT requests FROM ai_usage').first()).toEqual({ requests: 1 });
   });
 
   it('stops at the daily limit', async () => {

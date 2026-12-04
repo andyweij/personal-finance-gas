@@ -85,7 +85,7 @@ async function checkPetMenu(page, variant) {
   });
   check(`${variant}: pet menu inside the screen`, !!box && box.l >= 0 && box.t >= 0 && box.r <= box.w && box.b <= box.h, JSON.stringify(box));
   const actions = await page.$$eval('#petMenu [data-pet-action]', (bs) => bs.map((b) => b.dataset.petAction));
-  check(`${variant}: pet menu items`, ['add', 'budget', 'mask', 'sleep'].every((a) => actions.includes(a)), actions.join(','));
+  check(`${variant}: pet menu items`, ['add', 'ai', 'photo', 'budget', 'mask', 'sleep'].every((a) => actions.includes(a)), actions.join(','));
   await page.waitForFunction(() => !document.getElementById('petBuddy')?.classList.contains('scrolling'), null, { timeout: 3000 });
   await pet.click({ force: true });
   await page.waitForTimeout(250);
@@ -121,8 +121,22 @@ async function mockAi(page) {
   await page.route('**/api/ai/status', (route) =>
     route.fulfill({ json: { available: true, configured: true, keyHint: 'abcd', model: 'gemini-2.5-flash', defaultModel: 'gemini-2.5-flash', usedToday: 0, dailyLimit: 60 } })
   );
-  await page.route('**/api/ai/quick-entry', (route) =>
-    route.fulfill({
+  await page.route('**/api/ai/quick-entry', (route) => {
+    const req = route.request().postDataJSON() || {};
+    // v2.16.0: a photo arrives as a shrunk JPEG
+    if (req.image) {
+      const ok = req.image.mimeType === 'image/jpeg' && String(req.image.data || '').startsWith('/9j/');
+      return route.fulfill({
+        json: {
+          usedToday: 2,
+          dailyLimit: 60,
+          entries: ok
+            ? [{ date: '2026-12-04', type: '日常花費', category: '餐飲', itemName: 'AI收據便利商店', amount: 89, currency: 'TWD', account: null, note: '飯糰、咖啡' }]
+            : [],
+        },
+      });
+    }
+    return route.fulfill({
       json: {
         usedToday: 1,
         dailyLimit: 60,
@@ -131,9 +145,15 @@ async function mockAi(page) {
           { date: '2026-12-04', type: '日常花費', category: '不存在的分類', itemName: 'AI測試地鐵', amount: 240, currency: 'JPY', account: null, note: '' },
         ],
       },
-    })
-  );
+    });
+  });
 }
+
+// 1x1 PNG; the app turns it into a JPEG before sending
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64'
+);
 
 async function checkAiQuickEntry(page, variant) {
   if (variant === 'simple') {
@@ -155,6 +175,29 @@ async function checkAiQuickEntry(page, variant) {
   check(`${variant}: AI drafts cleared after saving`, (await page.$$eval('#aiQuickEntryList [data-ai-draft]', (n) => n.length)) === 0);
   const saved = await page.evaluate(() => document.body.innerText.includes('已記帳 2 筆'));
   check(`${variant}: AI drafts saved`, saved);
+
+  // v2.16.0: receipt photo → draft (simple: from the 首頁 button, which also reopens the sheet; classic: the 📷 next to the box)
+  const receipt = { name: 'receipt.png', mimeType: 'image/png', buffer: TINY_PNG };
+  if (variant === 'simple') {
+    await closeOverlays(page);
+    await page.click('#simpleNav [data-simple-tab="home"]');
+    await page.waitForTimeout(150);
+    check('simple: AI entry on 首頁', await isVisible(page, 'homeAiTextBtn'));
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 3000 }), page.click('#homeAiPhotoBtn')]);
+    await chooser.setFiles(receipt);
+    check('simple: 首頁 photo button opens the 記一筆 sheet', await isOpen(page, 'quickAddBackdrop'));
+  } else {
+    check(`${variant}: AI photo button shown`, await isVisible(page, 'aiQuickEntryPhoto'));
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 3000 }), page.click('#aiQuickEntryPhoto')]);
+    await chooser.setFiles(receipt);
+  }
+  await page.waitForSelector('#aiQuickEntryList [data-ai-draft]', { timeout: 5000 }).catch(() => {});
+  const photoCards = await page.$$eval('#aiQuickEntryList [data-ai-draft]', (n) => n.map((c) => c.textContent || ''));
+  check(`${variant}: AI photo sent as JPEG and drafted`, photoCards.length === 1 && photoCards[0].includes('AI收據便利商店'), photoCards.join('|'));
+  check(`${variant}: AI photo thumbnail shown`, await isVisible(page, 'aiQuickEntryThumb'));
+  await page.click('#aiQuickEntrySaveAll');
+  await page.waitForTimeout(400);
+  check(`${variant}: AI photo thumbnail cleared after saving`, !(await isVisible(page, 'aiQuickEntryThumb')));
   await closeOverlays(page);
 }
 

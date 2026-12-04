@@ -3718,7 +3718,43 @@ body.memo-sheet-open { overflow: hidden; }
 .ai-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .ai-link { font-size: 12.5px; color: var(--primary); text-decoration: none; }
 .ai-danger { color: var(--danger); }
-.ai-qe { margin-bottom: 12px; }
+.ai-qe {
+  margin-bottom: 12px; padding: 10px 12px 12px; border-radius: 14px;
+  background: linear-gradient(135deg, var(--primary-soft), var(--surface-alt));
+  border: 1px solid var(--primary-soft);
+}
+.ai-qe[hidden] { display: none; }
+.ai-qe-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.ai-qe-title { font-size: 14px; font-weight: 700; color: var(--primary); }
+.ai-qe-sub { font-size: 12px; }
+.ai-qe-input:not(:focus) { background: var(--surface); }
+/* v2.16.0: 還沒設定金鑰時的提示（首頁、記帳表單上方） */
+.ai-tip {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 14px; margin-bottom: 12px;
+  background: linear-gradient(135deg, var(--primary-soft), var(--surface-alt)); border: 1px solid var(--primary-soft);
+}
+.ai-tip-text { flex: 1; min-width: 0; }
+.ai-tip-title { font-size: 14px; font-weight: 700; color: var(--primary); }
+.ai-tip-sub { font-size: 12px; line-height: 1.4; margin-top: 2px; }
+.ai-tip-x { flex: none; padding: 2px 8px; }
+/* v2.16.0: 簡潔版首頁的 AI 入口 */
+.home-ai { display: flex; gap: 8px; margin: 12px 0; }
+.home-ai[hidden] { display: none; }
+.home-ai > .ai-tip { flex: 1; margin-bottom: 0; }
+.home-ai-text, .home-ai-photo {
+  border: 1px solid var(--primary-soft); border-radius: 16px; font: inherit; color: var(--text); cursor: pointer;
+  background: linear-gradient(135deg, var(--primary-soft), var(--surface-alt));
+  -webkit-tap-highlight-color: transparent;
+}
+.home-ai-text {
+  flex: 1; min-width: 0; display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: center;
+  padding: 12px 14px; text-align: left;
+}
+.home-ai-spark { grid-row: span 2; font-size: 22px; line-height: 1; }
+.home-ai-label { font-size: 15px; font-weight: 700; color: var(--primary); }
+.home-ai-example { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.home-ai-photo { flex: none; width: 58px; font-size: 24px; }
+.home-ai-text:active, .home-ai-photo:active { transform: scale(0.98); }
 .ai-qe-bar { display: flex; gap: 8px; align-items: center; }
 .ai-qe-input {
   flex: 1; min-width: 0; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--primary-soft);
@@ -3726,6 +3762,13 @@ body.memo-sheet-open { overflow: hidden; }
 }
 .ai-qe-input:focus { outline: none; border-color: var(--primary); background: var(--surface); }
 .ai-qe-go { flex: none; }
+/* v2.16.0 拍照記帳 */
+.ai-qe-photo-btn { flex: none; padding-left: 10px; padding-right: 10px; font-size: 16px; line-height: 1; }
+.ai-qe-thumb { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.ai-qe-thumb[hidden] { display: none; }
+.ai-qe-thumb img { width: 48px; height: 48px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); flex: none; }
+.ai-qe-thumb-text { flex: 1; min-width: 0; font-size: 12px; }
+.ai-qe-thumb-x { flex: none; padding: 2px 8px; }
 .ai-qe-hint { font-size: 12px; margin-top: 6px; line-height: 1.45; }
 .ai-qe-hint:empty { display: none; }
 .ai-qe-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }

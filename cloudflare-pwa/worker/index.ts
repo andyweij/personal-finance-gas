@@ -1314,7 +1314,10 @@ export function createApp() {
     const user = c.get('authUser');
     try {
       if (!(await isAiAvailable(c.env))) throw new AiError('伺服器尚未設定 AI 加密金鑰（AI_KEY_ENCRYPTION_KEY）。', 503);
-      const req = sanitizeQuickEntryRequest(await c.req.json());
+      // v2.16.0: a receipt photo can be attached, so cap the body instead of reading it whole
+      const parsed = await readJsonBodyLimited(c, 3 * 1024 * 1024, '照片太大了，請重新拍一張或裁切後再試。');
+      if (!parsed.ok) return parsed.response;
+      const req = sanitizeQuickEntryRequest(parsed.body);
       const row = await getAiKeyRow(c.env.DB, user.id);
       if (!row) throw new AiError('請先到「設定 → AI 記帳」輸入你的 Gemini 金鑰。', 400);
       const apiKey = await decryptApiKey(c.env, user.id, row.key_cipher, row.key_iv);
