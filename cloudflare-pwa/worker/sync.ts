@@ -373,7 +373,7 @@ function mapLedgerRow(r: Record<string, unknown>): Ledger {
   };
 }
 
-function mapCashFlowRow(r: Record<string, unknown>): CashFlowLog {
+export function mapCashFlowRow(r: Record<string, unknown>): CashFlowLog {
   return {
     id: String(r.id),
     date: String(r.date),
@@ -427,7 +427,7 @@ function mapRecurringRow(r: Record<string, unknown>): RecurringItem {
   };
 }
 
-function mapSinkingRow(r: Record<string, unknown>): SinkingFundItem {
+export function mapSinkingRow(r: Record<string, unknown>): SinkingFundItem {
   return {
     id: String(r.id),
     itemName: String(r.item_name),

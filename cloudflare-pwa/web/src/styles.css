@@ -3644,3 +3644,12 @@ body.memo-sheet-open { overflow: hidden; }
   .pet-sprite.breathing, .pet-sprite.sleeping { animation: none; }
   .pet-buddy, .pet-bubble, .pet-frame { transition: none; }
 }
+
+/* v2.13.0: 設定 → 通知（web/src/ui/pushUi.ts） */
+.push-body { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+.push-body > .btn { align-self: flex-start; }
+.push-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.push-row-label { font-size: 13px; font-weight: 600; }
+.push-hour { padding: 7px 10px; border-radius: 10px; border: 1px solid transparent; background: var(--fill); color: var(--text); font: inherit; font-size: 14px; max-width: 60%; }
+.push-hour:disabled { opacity: 0.5; }
+.push-actions { display: flex; flex-wrap: wrap; gap: 8px; }

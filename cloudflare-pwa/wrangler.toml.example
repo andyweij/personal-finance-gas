@@ -21,7 +21,8 @@ migrations_dir = "migrations"
 # 2. 0 15 * * * => 台灣時間每日 23:00：更新匯率與台股／美股報價，並於月底自動建立淨資產快照
 # 3. 0 22 * * * => 台灣時間每日 06:00：美股收盤後僅自動更新美股報價與匯率（避免台股盤前 MIS 換日覆蓋收盤價）
 [triggers]
-crons = ["0 0 1 * *", "0 15 * * *", "0 22 * * *"]
+# "0 * * * *" (v2.13.0): 每小時檢查推播（每日記帳提醒、預算提醒）
+crons = ["0 0 1 * *", "0 15 * * *", "0 22 * * *", "0 * * * *"]
 
 [vars]
 APP_TIMEZONE = "Asia/Taipei"
@@ -29,3 +30,5 @@ APP_TIMEZONE = "Asia/Taipei"
 # D1_QUERY_BUDGET = "50"
 # SUBREQUEST_BUDGET = "50"
 # 部署前請使用 `npx wrangler secret put SETUP_SECRET` 設定首次初始化密鑰
+# v2.13.0 推播：`npm run push:keys` 產生金鑰後，用 `npx wrangler secret put VAPID_PUBLIC_KEY`、
+# `npx wrangler secret put VAPID_PRIVATE_KEY`、`npx wrangler secret put VAPID_SUBJECT`（例如 mailto:you@example.com）設定；沒設定時推播功能自動關閉

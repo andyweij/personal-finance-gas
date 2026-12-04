@@ -313,6 +313,7 @@ flowchart LR
 | `0029` | `0029_cash_split.sql` | `app_settings` 新增 `cash_split_json TEXT NOT NULL DEFAULT '{}'`（現金分配計算機的人員、分擔項目與金額改為同步到雲端，v2.7.0） |
 | `0030` | `0030_memos.sql` | 新增 `memos` 資料表（Memo 快速筆記：Markdown 內文、置頂、顏色、標籤、`linked_cashflow_ids_json` 連結的流水帳 id；複合主鍵 `(user_id, id)`，v2.8.0） |
 | `0031` | `0031_networth_breakdown.sql` | `networth_history` 新增 `breakdown_json TEXT NOT NULL DEFAULT '{}'`（月底快照各細分類金額，供自訂淨資產統計；未遷移時快照照常寫入合計，v2.11.0） |
+| `0032` | `0032_push_subscriptions.sql` | 新增 `push_subscriptions`：每台裝置的 Web Push 訂閱（endpoint、p256dh、auth）與通知設定（每日記帳提醒、提醒時間、預算提醒），以及避免重複發送的狀態（`last_daily_on`、`budget_month`、`budget_level`、`failure_count`）。刪除使用者時一併刪除（v2.13.0） |
 
 ---
 

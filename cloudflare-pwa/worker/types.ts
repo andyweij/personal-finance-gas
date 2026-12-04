@@ -9,6 +9,11 @@ export interface WorkerEnv {
   D1_QUERY_BUDGET?: string;
   /** H6: external subrequests allowed per invocation (default 50 = Workers Free) */
   SUBREQUEST_BUDGET?: string;
+  /** v2.13.0 Web Push (VAPID) keys — Worker secrets; push is off until all three are set. `npm run push:keys` */
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  /** contact the push services can reach, e.g. "mailto:you@example.com" */
+  VAPID_SUBJECT?: string;
 }
 
 export interface UserRow {
