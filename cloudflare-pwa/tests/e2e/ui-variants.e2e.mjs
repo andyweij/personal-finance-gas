@@ -118,6 +118,19 @@ async function checkPetMenu(page, variant) {
 
 // v2.15.0: AI 一句話記帳 — the backend is mocked: status says a key is set, quick-entry returns two entries
 async function mockAi(page) {
+  // v2.19.0 月度健檢: the page sends statistics, the AI writes the insights
+  await page.route('**/api/ai/health-check', (route) => {
+    const stats = route.request().postDataJSON()?.stats || {};
+    return route.fulfill({
+      json: {
+        usedToday: 6,
+        dailyLimit: 60,
+        report: stats.entryCount > 0
+          ? { headline: `AI健檢 ${stats.month}`, insights: [{ tone: 'good', title: '記帳很勤快', detail: '這個月有記帳' }, { tone: 'warn', title: '餐飲偏高', detail: '留意聚餐' }] }
+          : { headline: '', insights: [] },
+      },
+    });
+  });
   // v2.18.0 問問帳本: the AI only returns conditions; the app adds up its own entries
   await page.route('**/api/ai/ledger-query', (route) =>
     route.fulfill({
@@ -265,6 +278,27 @@ async function checkAiQuickEntry(page, variant) {
   check(`${variant}: 問問帳本 adds up local entries`, /NT\$ [1-9]/.test(ask.value) && ask.items > 0, JSON.stringify(ask));
   check(`${variant}: 問問帳本 shows the conditions and drops unknown categories`, ask.chips.includes('分類：餐飲') && ask.warn.includes('不存在'), JSON.stringify(ask));
   await closeOverlays(page);
+
+  // v2.19.0: 月度健檢 on 總覽 (the AI entries above are dated 2026-12)
+  if (variant === 'simple') {
+    await page.click('#simpleNav [data-simple-tab="home"]');
+    await page.click('#homeOverviewLink');
+  } else {
+    await page.click('#bottomNav .nav-btn[data-tab="overview"]');
+  }
+  await page.waitForTimeout(200);
+  for (let i = 0; i < 36 && (await page.$eval('#overviewMonthLabel', (n) => n.textContent)) > '2026-12'; i++) {
+    await page.click('#prevMonthBtn');
+  }
+  check(`${variant}: 健檢 card on 總覽`, await isVisible(page, 'overviewAiHealthCard'));
+  await page.click('#aiHealthGo');
+  await page.waitForSelector('#overviewAiHealthCard .ai-health-headline', { timeout: 5000 }).catch(() => {});
+  const health = await page.evaluate(() => ({
+    headline: document.querySelector('#overviewAiHealthCard .ai-health-headline')?.textContent || '',
+    insights: document.querySelectorAll('#overviewAiHealthCard .ai-health-insight').length,
+    button: document.getElementById('aiHealthGo')?.textContent || '',
+  }));
+  check(`${variant}: 健檢 report shown and kept`, health.headline === 'AI健檢 2026-12' && health.insights === 2 && health.button === '重新產生', JSON.stringify(health));
   await closeOverlays(page);
 }
 

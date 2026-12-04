@@ -8,6 +8,7 @@ import type {
   AiQuickEntryImage,
   AiRawEntry,
 } from '../../../shared/aiQuickEntry';
+import type { HealthStats } from '../../../shared/aiHealthCheck';
 import type { AiRawLedgerQuery } from '../../../shared/aiLedgerQuery';
 import { computeAllSavingsSummary } from '../../../shared/calculations';
 import { computeAllCreditCardsSummary } from '../../../shared/creditCard';
@@ -58,6 +59,8 @@ export const saveAiKey = (apiKey: string, model: string) =>
 export const deleteAiKey = () => api<{ ok: true }>('DELETE', '/api/ai/key');
 export const requestLedgerQuery = (question: string, context: AiQuickEntryContext) =>
   api<{ query: AiRawLedgerQuery; usedToday: number; dailyLimit: number }>('POST', '/api/ai/ledger-query', { question, context });
+export const requestHealthCheck = (stats: HealthStats) =>
+  api<{ report: unknown; usedToday: number; dailyLimit: number }>('POST', '/api/ai/health-check', { stats });
 export const requestQuickEntry = (text: string, context: AiQuickEntryContext, image?: AiQuickEntryImage) =>
   api<QuickEntryResponse>('POST', '/api/ai/quick-entry', image ? { text, image, context } : { text, context });
 

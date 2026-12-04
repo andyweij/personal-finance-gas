@@ -358,6 +358,23 @@ describe('AI API', () => {
     expect((await call('POST', '/api/ai/ledger-query', { question: '', context: quickBody.context })).status).toBe(400);
   });
 
+  it('writes a monthly health check from statistics only (v2.19.0)', async () => {
+    await call('PUT', '/api/ai/key', { apiKey: KEY });
+    geminiReply = () =>
+      Response.json({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({ headline: '這個月存得不錯', insights: [{ tone: 'good', title: '儲蓄率提高', detail: '比平常多存一些' }] }) }] } }],
+      });
+    const res = await call('POST', '/api/ai/health-check', { stats: { month: '2026-11', entryCount: 12, income: 50000, extra: 'x' } });
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { report: { headline: string; insights: unknown[] }; usedToday: number };
+    expect(data.report.headline).toBe('這個月存得不錯');
+    expect(data.usedToday).toBe(1);
+    const text = (geminiCalls.at(-1)!.body as { contents: Array<{ parts: Array<{ text: string }> }> }).contents[0].parts[0].text;
+    expect(text).toContain('"income":50000');
+    expect(text).not.toContain('extra');
+    expect((await call('POST', '/api/ai/health-check', { stats: { month: '2026-11', entryCount: 0 } })).status).toBe(400);
+  });
+
   it('stops at the daily limit', async () => {
     env = { ...env, AI_DAILY_LIMIT: '2' };
     await call('PUT', '/api/ai/key', { apiKey: KEY });
