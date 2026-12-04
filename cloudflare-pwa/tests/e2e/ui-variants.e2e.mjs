@@ -328,6 +328,38 @@ async function checkAiQuickEntry(page, variant) {
     await page.click('#modalBody .ai-meter-field.suggested');
     await page.waitForTimeout(200);
     check('classic: 水電 photo fills the reading', (await page.$eval('#utCurB', (n) => n.value)) === '1250');
+
+    // v2.22.0: export a separate picture per floor (5F must not show 6F, and vice versa)
+    await page.evaluate(() => {
+      const vals = {
+        utPeriod: '11509', utPrevTotal: '59341', utCurTotal: '61261', utPrev6F: '6607', utCur6F: '7762',
+        utTotalElec: '8214', utTotalWater: '494', utF6People: '2', utF5People: '3',
+        utPrevA: '9826', utCurA: '105', utPrevB: '5732', utCurB: '5852', utPrevC: '6295', utCurC: '6374',
+      };
+      for (const [id, v] of Object.entries(vals)) {
+        const n = document.getElementById(id);
+        n.value = v;
+        n.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    await page.waitForTimeout(200);
+    for (const floor of ['5F', '6F']) {
+      await closeOverlays(page);
+      await page.click(`#utImg${floor}Btn`);
+      await page.waitForSelector('#modalBody .ut-sheet-img', { timeout: 5000 }).catch(() => {});
+      await page.waitForFunction(() => document.querySelector('#modalBody .ut-sheet-img')?.complete, null, { timeout: 5000 }).catch(() => {});
+      const info = await page.evaluate(() => {
+        const w = document.querySelector('#modalBody .ut-sheet-preview');
+        const img = w?.querySelector('img');
+        return { floor: w?.dataset.floor, width: img?.naturalWidth || 0, height: img?.naturalHeight || 0 };
+      });
+      check(`classic: 水電 ${floor} picture rendered`, info.floor === floor && info.width === 1440 && info.height > 600, JSON.stringify(info));
+      const [download] = await Promise.all([
+        page.waitForEvent('download', { timeout: 3000 }).catch(() => null),
+        page.click('#utSheetDownloadBtn'),
+      ]);
+      check(`classic: 水電 ${floor} picture downloads`, download?.suggestedFilename() === `utility-11509-${floor}.png`, download?.suggestedFilename());
+    }
   }
   await closeOverlays(page);
 }

@@ -9,7 +9,9 @@ import {
   nextUtilityPeriodCode,
   type ChainedUtilityRecord,
 } from '../../../shared/rentUtility';
+import { buildUtilitySheet, type UtilityFloor, type UtilitySheet } from '../../../shared/utilitySheet';
 import { downloadTextFile, el, escapeHtml, showToast } from './helpers';
+import { openUtilitySheetPreview } from './utilitySheetImage';
 import { getTodayYmd } from './logTab';
 import type { UiContext } from './state';
 
@@ -17,6 +19,8 @@ let formInitialized = false;
 let lastBillTotal = 0;
 let lastTenantTotal = 0;
 let rentsSyncedToInputs = '';
+/** v2.22.0: 最近一次算好的各樓層明細（給「匯出圖片」用） */
+let lastSheets: Record<UtilityFloor, UtilitySheet> | null = null;
 
 function utNum(id: string): number {
   const v = el<HTMLInputElement>(id).value;
@@ -147,6 +151,7 @@ export function recalculateUtility(ctx: UiContext): void {
     summaryStrip.textContent =
       '請在上方填入總表度數、6F 度數、總電費、總水費與 5F A/B/C 度數，分攤結果將即時計算（離線亦可操作）。';
     resultCards.innerHTML = '';
+    lastSheets = null;
     lineSection.style.display = 'none';
     return;
   }
@@ -259,6 +264,10 @@ export function recalculateUtility(ctx: UiContext): void {
     const { line6F, line5F } = buildUtilityLineMessages(period, d, r, rents);
     el('utLine6F').textContent = line6F;
     el('utLine5F').textContent = line5F;
+    lastSheets = {
+      '6F': buildUtilitySheet('6F', period, d, r, rents),
+      '5F': buildUtilitySheet('5F', period, d, r, rents),
+    };
     lineSection.style.display = 'block';
   } else {
     const f5Card = document.createElement('div');
@@ -270,6 +279,7 @@ export function recalculateUtility(ctx: UiContext): void {
     f5Card.textContent = `5F 整層合計 ${utDollar(r.f5Total, masked)}（電 ${utDollar(r.f5Elec, masked)} ＋ 水 ${utDollar(r.f5Water, masked)}）— 繼續填 A/B/C 度數即算各房分攤`;
     resultCards.appendChild(f5Card);
     checkStatus.textContent = '待填 5F 各房度數';
+    lastSheets = null;
     lineSection.style.display = 'none';
   }
 }
@@ -475,6 +485,16 @@ export function bindUtilityTabEvents(ctx: UiContext): void {
 
   el('utCopy6FBtn').addEventListener('click', () => copyLineBox('utLine6F'));
   el('utCopy5FBtn').addEventListener('click', () => copyLineBox('utLine5F'));
+  const exportSheet = (floor: UtilityFloor) => {
+    const sheet = lastSheets?.[floor];
+    if (!sheet) {
+      showToast('請先把本期度數與帳單金額填完整', 'error');
+      return;
+    }
+    void openUtilitySheetPreview(sheet);
+  };
+  el('utImg6FBtn').addEventListener('click', () => exportSheet('6F'));
+  el('utImg5FBtn').addEventListener('click', () => exportSheet('5F'));
 
   el('utPostExpenseBtn').addEventListener('click', async () => {
     const period = el<HTMLInputElement>('utPeriod').value.trim() || '本期';

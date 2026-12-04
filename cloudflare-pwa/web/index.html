@@ -1005,17 +1005,23 @@
 
           <div id="utLineSection" style="display:none;margin-top:14px">
             <div class="section-heading" style="margin-bottom:8px">
-              <span>💬 一鍵複製 LINE 對帳明細</span>
+              <span>💬 傳給房客：複製文字或匯出圖片（各樓層分開）</span>
             </div>
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
               <strong style="font-size:12.5px;color:var(--success)">傳給 6F</strong>
-              <button type="button" class="btn btn-outline btn-sm" id="utCopy6FBtn">📋 複製 6F 明細</button>
+              <span class="ut-line-btns">
+                <button type="button" class="btn btn-outline btn-sm" id="utImg6FBtn">🖼️ 6F 圖片</button>
+                <button type="button" class="btn btn-outline btn-sm" id="utCopy6FBtn">📋 複製 6F 明細</button>
+              </span>
             </div>
             <div class="ut-line-box" id="utLine6F"></div>
 
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
               <strong style="font-size:12.5px;color:var(--primary)">傳給 5F 群組（A / B / C）</strong>
-              <button type="button" class="btn btn-outline btn-sm" id="utCopy5FBtn">📋 複製 5F 明細</button>
+              <span class="ut-line-btns">
+                <button type="button" class="btn btn-outline btn-sm" id="utImg5FBtn">🖼️ 5F 圖片</button>
+                <button type="button" class="btn btn-outline btn-sm" id="utCopy5FBtn">📋 複製 5F 明細</button>
+              </span>
             </div>
             <div class="ut-line-box" id="utLine5F"></div>
 
