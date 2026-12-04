@@ -264,7 +264,7 @@ export function petTurnPath(from: PetSprite, to: PetSprite, maxLead = 3): PetSpr
 
 /* ------------------------------------------------------------------ v2.14.0 快捷選單 */
 
-export type PetMenuAction = 'add' | 'ai' | 'photo' | 'sync' | 'stocks' | 'budget' | 'mask' | 'sleep';
+export type PetMenuAction = 'add' | 'ai' | 'photo' | 'ask' | 'sync' | 'stocks' | 'budget' | 'mask' | 'sleep';
 
 export interface PetMenuItem {
   action: PetMenuAction;
@@ -301,6 +301,7 @@ export function petMenuItems(opts: PetMenuOptions): PetMenuItem[] {
     const offline = !opts.online ? { disabled: true, hint: '離線' } : { disabled: false };
     items.push({ action: 'ai', icon: '✨', label: 'AI 記帳', ...offline });
     items.push({ action: 'photo', icon: '📷', label: '拍收據記帳', ...offline });
+    items.push({ action: 'ask', icon: '🔎', label: '問問帳本', ...offline });
   }
   if (opts.authenticated) items.push(remote('sync', '🔄', '立即同步'));
   if (opts.authenticated && opts.hasStocks) items.push(remote('stocks', '📈', '更新股價'));

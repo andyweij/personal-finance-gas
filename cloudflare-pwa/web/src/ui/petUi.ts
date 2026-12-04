@@ -143,6 +143,8 @@ export interface PetActionHandlers {
   /** v2.16.0: AI 一句話記帳／拍收據（打開記帳表單） */
   ai: () => void;
   photo: () => void;
+  /** v2.18.0: 問問帳本 */
+  ask: () => void;
   aiReady: () => boolean;
   sync: () => Promise<PetTaskResult>;
   stocks: () => Promise<PetTaskResult>;
@@ -876,6 +878,9 @@ async function runMenuAction(run: PetRuntime, action: PetMenuAction): Promise<vo
       return;
     case 'ai':
       handlers.ai();
+      return;
+    case 'ask':
+      handlers.ask();
       return;
     case 'photo':
       // still inside the tap, so the browser lets the photo picker open

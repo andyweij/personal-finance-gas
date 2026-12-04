@@ -82,6 +82,32 @@ function cleanName(v: unknown): string {
     .slice(0, NAME_MAX);
 }
 
+/** Server side: the context every AI request carries (today, category names, account names). */
+export function sanitizeAiContext(raw: unknown): AiQuickEntryContext {
+  const c = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const today = String(c.today ?? '');
+  if (!isValidYmd(today)) throw new Error('日期格式錯誤。');
+  const categoriesByType: Record<string, string[]> = {};
+  const rawCats = (c.categoriesByType && typeof c.categoriesByType === 'object' ? c.categoriesByType : {}) as Record<
+    string,
+    unknown
+  >;
+  for (const type of ALL_CASHFLOW_TYPES) {
+    const list = Array.isArray(rawCats[type]) ? (rawCats[type] as unknown[]) : [];
+    const names = [...new Set(list.map(cleanName).filter(Boolean))].slice(0, MAX_CATEGORIES_PER_TYPE);
+    categoriesByType[type] = names.length ? names : ['其他'];
+  }
+  const rawAccounts = Array.isArray(c.accounts) ? (c.accounts as unknown[]) : [];
+  const accounts: AiAccountRef[] = [];
+  for (const a of rawAccounts.slice(0, MAX_ACCOUNTS)) {
+    const r = (a && typeof a === 'object' ? a : {}) as Record<string, unknown>;
+    const name = cleanName(r.name);
+    if (!name) continue;
+    accounts.push({ name, kind: r.kind === '信用卡' ? '信用卡' : '活存' });
+  }
+  return { today, categoriesByType, accounts };
+}
+
 /** First bytes of each allowed image type, as they look in base64 */
 const IMAGE_MAGIC: Record<AiImageMimeType, string> = {
   'image/jpeg': '/9j/',
@@ -109,28 +135,7 @@ export function sanitizeQuickEntryRequest(body: unknown): AiQuickEntryRequest {
   const image = sanitizeImage(b.image);
   if (!text && !image) throw new Error('請輸入要記的內容。');
   if (text.length > AI_TEXT_MAX) throw new Error(`內容太長了（最多 ${AI_TEXT_MAX} 字）。`);
-  const c = (b.context && typeof b.context === 'object' ? b.context : {}) as Record<string, unknown>;
-  const today = String(c.today ?? '');
-  if (!isValidYmd(today)) throw new Error('日期格式錯誤。');
-  const categoriesByType: Record<string, string[]> = {};
-  const rawCats = (c.categoriesByType && typeof c.categoriesByType === 'object' ? c.categoriesByType : {}) as Record<
-    string,
-    unknown
-  >;
-  for (const type of ALL_CASHFLOW_TYPES) {
-    const list = Array.isArray(rawCats[type]) ? (rawCats[type] as unknown[]) : [];
-    const names = [...new Set(list.map(cleanName).filter(Boolean))].slice(0, MAX_CATEGORIES_PER_TYPE);
-    categoriesByType[type] = names.length ? names : ['其他'];
-  }
-  const rawAccounts = Array.isArray(c.accounts) ? (c.accounts as unknown[]) : [];
-  const accounts: AiAccountRef[] = [];
-  for (const a of rawAccounts.slice(0, MAX_ACCOUNTS)) {
-    const r = (a && typeof a === 'object' ? a : {}) as Record<string, unknown>;
-    const name = cleanName(r.name);
-    if (!name) continue;
-    accounts.push({ name, kind: r.kind === '信用卡' ? '信用卡' : '活存' });
-  }
-  return { text, ...(image ? { image } : {}), context: { today, categoriesByType, accounts } };
+  return { text, ...(image ? { image } : {}), context: sanitizeAiContext(b.context) };
 }
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];

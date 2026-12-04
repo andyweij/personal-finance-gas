@@ -340,6 +340,24 @@ describe('AI API', () => {
     expect(await db.prepare('SELECT requests FROM ai_usage').first()).toEqual({ requests: 1 });
   });
 
+  it('turns a question into query conditions only, sharing the daily limit (v2.18.0)', async () => {
+    await call('PUT', '/api/ai/key', { apiKey: KEY });
+    geminiReply = () =>
+      Response.json({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({ title: '去年車子', dateFrom: '2025-01-01', dateTo: '2025-12-31', types: [], categories: [], keywords: ['加油'], metric: 'expense', groupBy: 'none', sort: 'date' }) }] } }],
+        usageMetadata: { totalTokenCount: 50 },
+      });
+    const res = await call('POST', '/api/ai/ledger-query', { question: '去年車子花多少', context: quickBody.context });
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { query: { keywords: string[] }; usedToday: number };
+    expect(data.query.keywords).toEqual(['加油']);
+    expect(data.usedToday).toBe(1);
+    const body = geminiCalls.at(-1)!.body as { contents: Array<{ parts: Array<{ text: string }> }>; systemInstruction: { parts: Array<{ text: string }> } };
+    expect(body.contents[0].parts[0].text).toBe('去年車子花多少');
+    expect(body.systemInstruction.parts[0].text).toContain('查詢條件');
+    expect((await call('POST', '/api/ai/ledger-query', { question: '', context: quickBody.context })).status).toBe(400);
+  });
+
   it('stops at the daily limit', async () => {
     env = { ...env, AI_DAILY_LIMIT: '2' };
     await call('PUT', '/api/ai/key', { apiKey: KEY });
