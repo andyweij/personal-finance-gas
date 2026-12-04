@@ -30,7 +30,6 @@ import {
   PET_ALL_SPRITES,
   PET_WORK_FRAMES,
   PET_WIDE_SPRITES,
-  PET_NAME,
   isIncomeType,
   isPetDrag,
   lookFrameForOffset,
@@ -51,8 +50,12 @@ import {
   petTapMessage,
   petTurnPath,
   readPetEnabled,
+  readPetSkin,
   readPetPosition,
   writePetEnabled,
+  writePetSkin,
+  petSkinInfo,
+  type PetSkin,
   writePetPosition,
   type PetMenuAction,
   type PetMood,
@@ -153,7 +156,9 @@ export interface PetActionHandlers {
 
 let petCtx: UiContext | null = null;
 let rt: PetRuntime | null = null;
-let preloaded = false;
+/** v2.17.0：目前選的夥伴（mount 時從這台裝置的設定讀出） */
+let skin: PetSkin = 'pug';
+let preloadedSkin: PetSkin | null = null;
 let overviewHintShown = false;
 let actions: PetActionHandlers | null = null;
 
@@ -182,12 +187,12 @@ function safeStorage(): Storage | null {
 }
 
 function preloadSprites(): void {
-  if (preloaded) return;
-  preloaded = true;
+  if (preloadedSkin === skin) return;
+  preloadedSkin = skin;
   for (const s of PET_ALL_SPRITES) {
     const img = new Image();
     img.decoding = 'async';
-    img.src = petSpriteUrl(s);
+    img.src = petSpriteUrl(s, skin);
   }
 }
 
@@ -204,7 +209,7 @@ function showSprite(run: PetRuntime, sprite: PetSprite, fadeMs = FADE_MS): void 
   const next = run.front === 0 ? 1 : 0;
   const incoming = run.frames[next];
   const outgoing = run.frames[run.front];
-  incoming.src = petSpriteUrl(sprite);
+  incoming.src = petSpriteUrl(sprite, skin);
   incoming.classList.toggle('wide', PET_WIDE_SPRITES.has(sprite));
   incoming.style.transitionDuration = `${fade}ms`;
   outgoing.style.transitionDuration = `${fade}ms`;
@@ -758,7 +763,7 @@ function onTap(run: PetRuntime): void {
     return;
   }
   const { mood, pct } = currentMood();
-  const message = petTapMessage(mood, pct, Boolean(petCtx?.state.masked), Math.random());
+  const message = petTapMessage(mood, pct, Boolean(petCtx?.state.masked), Math.random(), petSkinInfo(skin).name);
   if (run.task) {
     // still working: just say what it is doing
     say(run, petTaskMessage(run.task === 'stocks' ? 'stocks' : 'sync', 'busy'));
@@ -787,7 +792,7 @@ function openMenu(run: PetRuntime, message: string): void {
   menu.className = 'pet-menu';
   menu.id = 'petMenu';
   menu.setAttribute('role', 'menu');
-  menu.setAttribute('aria-label', `${PET_NAME}的快捷選單`);
+  menu.setAttribute('aria-label', `${petSkinInfo(skin).name}的快捷選單`);
   const head = document.createElement('div');
   head.className = 'pet-menu-head';
   head.textContent = message;
@@ -1029,8 +1034,9 @@ function greet(run: PetRuntime): void {
 
 /* ------------------------------------------------------------------ 掛載 */
 
-function mount(): void {
+function mount(intro?: string): void {
   if (rt) return;
+  skin = readPetSkin(safeStorage());
   preloadSprites();
   const root = document.createElement('div');
   root.className = 'pet-buddy';
@@ -1042,14 +1048,14 @@ function mount(): void {
   body.className = 'pet-body';
   const sprite = document.createElement('div');
   sprite.className = 'pet-sprite breathing';
-  sprite.title = PET_NAME;
+  sprite.title = petSkinInfo(skin).name;
   const makeFrame = (on: boolean) => {
     const img = document.createElement('img');
     img.className = 'pet-frame' + (on ? ' on' : '');
     img.alt = '';
     img.draggable = false;
     img.decoding = 'async';
-    img.src = petSpriteUrl('idle');
+    img.src = petSpriteUrl('idle', skin);
     sprite.appendChild(img);
     return img;
   };
@@ -1121,7 +1127,7 @@ function mount(): void {
   window.addEventListener('resize', () => restorePosition(run), opts);
   run.observer.observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
-  if (!run.wasConcealed) later(run, 900, () => greet(run));
+  if (!run.wasConcealed) later(run, intro ? 450 : 900, () => (intro ? wave(run, intro) : greet(run)));
   scheduleIdle(run);
 }
 
@@ -1159,6 +1165,19 @@ export function setPetEnabled(enabled: boolean): void {
   writePetEnabled(safeStorage(), enabled);
   if (enabled) mount();
   else unmount();
+}
+
+export function getPetSkin(): PetSkin {
+  return readPetSkin(safeStorage());
+}
+
+/** v2.17.0：換夥伴。正在顯示時直接換一隻上場（位置不變，新的那隻會揮手打招呼） */
+export function setPetSkin(next: PetSkin): void {
+  writePetSkin(safeStorage(), next);
+  if (rt && skin !== next) {
+    unmount();
+    mount(`我是${petSkinInfo(next).name}，請多指教！`);
+  }
 }
 
 /** main.ts 提供選單裡各項目的實際動作 */

@@ -33,7 +33,8 @@ import { APP_VERSION, BUILD_COMMIT, DB_SCHEMA_VERSION } from '../version';
 import { getCurrentUiVariant } from './uiVariant';
 import { buildPushSettingsCard } from './pushUi';
 import { buildAiSettingsCard } from './aiUi';
-import { hasCustomPetPosition, isPetEnabled, resetPetPosition, setPetEnabled } from './petUi';
+import { getPetSkin, hasCustomPetPosition, isPetEnabled, resetPetPosition, setPetEnabled, setPetSkin } from './petUi';
+import { PET_SKINS, petSpriteUrl } from './petLogic';
 import { THEME_OPTIONS, applyTheme, readTheme, writeTheme } from './themeLogic';
 import type { UiContext } from './state';
 import { applyAuthMetaToState } from './state';
@@ -905,20 +906,47 @@ export function openSecurityModal(ctx: UiContext): void {
   themeCard.appendChild(themeSeg);
   body.appendChild(themeCard);
 
-  // v2.12.0: 小平安（只套用在這台裝置）
+  // v2.12.0: 小平安（只套用在這台裝置）；v2.17.0：可以選擇夥伴（巴哥犬小平安／柴犬栗栗）
   const petCard = document.createElement('div');
   petCard.style.cssText = 'padding:12px 13px;border-radius:12px;background:var(--surface-alt);margin-bottom:14px';
   const petTitle = document.createElement('div');
   petTitle.style.cssText = 'font-size:13px;font-weight:700;margin-bottom:3px';
-  petTitle.textContent = '小平安（只套用在這台裝置）';
+  petTitle.textContent = '小狗夥伴（只套用在這台裝置）';
   const petSub = document.createElement('div');
   petSub.className = 'muted';
   petSub.style.cssText = 'font-size:11px;margin-bottom:10px';
-  petSub.textContent = '在畫面上走來走去的巴哥犬：會看向你點的地方，點牠會跳一下，按住可以拖到任何地方，心情跟著本月預算。';
+  petSub.textContent = '在畫面上走來走去的小狗：會看向你點的地方，點牠會跳一下，按住可以拖到任何地方，心情跟著本月預算。';
   const petSeg = document.createElement('div');
   petSeg.className = 'mini-seg';
   petSeg.setAttribute('role', 'radiogroup');
-  petSeg.setAttribute('aria-label', '小平安');
+  petSeg.setAttribute('aria-label', '小狗夥伴');
+  const skinSeg = document.createElement('div');
+  skinSeg.className = 'mini-seg pet-skin-seg';
+  skinSeg.setAttribute('role', 'radiogroup');
+  skinSeg.setAttribute('aria-label', '選擇夥伴');
+  const renderSkinSeg = () => {
+    skinSeg.innerHTML = '';
+    const current = getPetSkin();
+    for (const info of PET_SKINS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mini-seg-btn' + (current === info.id ? ' active' : '');
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', current === info.id ? 'true' : 'false');
+      const img = document.createElement('img');
+      img.src = petSpriteUrl('idle', info.id);
+      img.alt = '';
+      img.decoding = 'async';
+      b.appendChild(img);
+      b.appendChild(document.createTextNode(`${info.name}・${info.breed}`));
+      b.addEventListener('click', () => {
+        setPetSkin(info.id);
+        renderSkinSeg();
+      });
+      skinSeg.appendChild(b);
+    }
+  };
+  renderSkinSeg();
   const renderPetSeg = () => {
     petSeg.innerHTML = '';
     const on = isPetEnabled();
@@ -951,6 +979,7 @@ export function openSecurityModal(ctx: UiContext): void {
   petCard.appendChild(petTitle);
   petCard.appendChild(petSub);
   petCard.appendChild(petSeg);
+  petCard.appendChild(skinSeg);
   body.appendChild(petCard);
 
   // 0.5 Display Preference: Positive / Negative Color Scheme (synced per user)

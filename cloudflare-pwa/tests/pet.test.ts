@@ -6,7 +6,11 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   PET_ALL_SPRITES,
+  PET_SKINS,
+  PET_SKIN_STORAGE_KEY,
   PET_STORAGE_KEY,
+  readPetSkin,
+  writePetSkin,
   isIncomeType,
   isPetDrag,
   lookFrameForOffset,
@@ -124,10 +128,49 @@ describe('petRoamTarget', () => {
 });
 
 describe('sprite files', () => {
-  it('ships every sprite the pet can show', () => {
-    for (const s of PET_ALL_SPRITES) {
-      expect(existsSync(resolve(__dirname, '../web/public', petSpriteUrl(s).slice(1))), s).toBe(true);
+  it('ships every sprite the pet can show, for every partner', () => {
+    for (const skin of PET_SKINS) {
+      for (const s of PET_ALL_SPRITES) {
+        expect(existsSync(resolve(__dirname, '../web/public', petSpriteUrl(s, skin.id).slice(1))), `${skin.id}/${s}`).toBe(true);
+      }
     }
+  });
+
+  it('keeps the pug at its original paths and puts other partners in their own folder', () => {
+    expect(petSpriteUrl('idle')).toBe('/pet/idle.webp');
+    expect(petSpriteUrl('idle', 'pug')).toBe('/pet/idle.webp');
+    expect(petSpriteUrl('look-090', 'shiba')).toBe('/pet/shiba/look-090.webp');
+  });
+});
+
+describe('pet partner (skin) setting', () => {
+  it('defaults to the pug and remembers the choice', () => {
+    expect(readPetSkin(memoryStorage())).toBe('pug');
+    expect(readPetSkin(null)).toBe('pug');
+    const s = memoryStorage();
+    writePetSkin(s, 'shiba');
+    expect(s.data.get(PET_SKIN_STORAGE_KEY)).toBe('shiba');
+    expect(readPetSkin(s)).toBe('shiba');
+  });
+
+  it('ignores unknown values and storage that throws', () => {
+    expect(readPetSkin(memoryStorage({ [PET_SKIN_STORAGE_KEY]: 'cat' }))).toBe('pug');
+    const broken = {
+      getItem: () => {
+        throw new Error('blocked');
+      },
+      setItem: () => {
+        throw new Error('blocked');
+      },
+    };
+    expect(readPetSkin(broken)).toBe('pug');
+    expect(() => writePetSkin(broken, 'shiba')).not.toThrow();
+  });
+
+  it('introduces itself by the chosen name', () => {
+    const lines = Array.from({ length: 10 }, (_, i) => petTapMessage('neutral', null, false, i / 10, '栗栗'));
+    expect(lines.some((l) => l.includes('栗栗'))).toBe(true);
+    expect(lines.some((l) => l.includes('小平安'))).toBe(false);
   });
 });
 

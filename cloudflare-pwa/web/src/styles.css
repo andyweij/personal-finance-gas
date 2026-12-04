@@ -3647,6 +3647,11 @@ body.memo-sheet-open { overflow: hidden; }
   .pet-buddy, .pet-bubble, .pet-frame { transition: none; }
 }
 
+/* v2.17.0: 設定裡選擇夥伴（每個選項前面放一張小圖） */
+.pet-skin-seg { display: flex; margin-top: 8px; }
+.pet-skin-seg .mini-seg-btn { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.pet-skin-seg img { width: 22px; height: 27px; object-fit: contain; flex-shrink: 0; }
+
 /* v2.14.1: 睡著時頭上慢慢飄起的 z（取代原本的 Zzz 對話框） */
 .pet-zzz { position: absolute; left: 58px; top: 10px; width: 34px; height: 44px; pointer-events: none; }
 /* 趴著時頭在右邊；翻面時在左邊 */

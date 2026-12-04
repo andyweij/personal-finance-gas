@@ -6,7 +6,48 @@
 export const PET_STORAGE_KEY = 'finance_pet_enabled';
 export const PET_NAME = '小平安';
 
-/** web/public/pet/ 底下的圖檔（去背的 webp，全部同尺寸、同一個腳底基準） */
+/**
+ * v2.17.0：可以選擇要哪一隻夥伴。每隻都有一整套同檔名、同尺寸、同腳底基準的圖，
+ * 放在各自的資料夾（巴哥犬留在原本的 /pet/，柴犬在 /pet/shiba/）。
+ */
+export type PetSkin = 'pug' | 'shiba';
+export interface PetSkinInfo {
+  id: PetSkin;
+  /** 夥伴的名字（選單、台詞、設定裡用） */
+  name: string;
+  breed: string;
+  dir: string;
+}
+export const PET_SKINS: readonly PetSkinInfo[] = [
+  { id: 'pug', name: PET_NAME, breed: '巴哥犬', dir: '/pet/' },
+  { id: 'shiba', name: '栗栗', breed: '柴犬', dir: '/pet/shiba/' },
+];
+export const PET_SKIN_STORAGE_KEY = 'finance_pet_skin';
+export const DEFAULT_PET_SKIN: PetSkin = 'pug';
+
+export function petSkinInfo(skin: PetSkin): PetSkinInfo {
+  return PET_SKINS.find((s) => s.id === skin) ?? PET_SKINS[0];
+}
+
+/** 沒存過或存了不認得的值都用預設（巴哥犬） */
+export function readPetSkin(storage: Pick<Storage, 'getItem'> | null | undefined): PetSkin {
+  try {
+    const v = storage?.getItem(PET_SKIN_STORAGE_KEY);
+    return PET_SKINS.some((s) => s.id === v) ? (v as PetSkin) : DEFAULT_PET_SKIN;
+  } catch {
+    return DEFAULT_PET_SKIN;
+  }
+}
+
+export function writePetSkin(storage: Pick<Storage, 'setItem'> | null | undefined, skin: PetSkin): void {
+  try {
+    storage?.setItem(PET_SKIN_STORAGE_KEY, skin);
+  } catch {
+    // private mode / blocked storage: the choice only lasts for this page view
+  }
+}
+
+/** web/public/pet/（及各夥伴資料夾）底下的圖檔（去背的 webp，全部同尺寸、同一個腳底基準） */
 /**
  * v2.14.1：
  * - sleep：坐著閉眼打瞌睡（由往下看的 look-180 修圖，眼睛改成閉上）
@@ -55,8 +96,8 @@ export function petSadSequence(holdMs = 1400, stepMs = 150): Array<[PetFrameSpri
   return PET_SAD_FRAMES.map((f, i) => [f, i === 4 ? holdMs : stepMs]);
 }
 
-export function petSpriteUrl(sprite: PetSprite): string {
-  return `/pet/${sprite}.webp`;
+export function petSpriteUrl(sprite: PetSprite, skin: PetSkin = DEFAULT_PET_SKIN): string {
+  return `${petSkinInfo(skin).dir}${sprite}.webp`;
 }
 
 /** 預設開啟；只有明確存過 '0' 才關閉 */
@@ -111,7 +152,13 @@ export function petGreeting(hour: number): string {
  * 點小平安時說的話。隱藏金額時不提任何數字（百分比也不提）。
  * @param pick 0～1 的亂數（測試時可固定）
  */
-export function petTapMessage(mood: PetMood, usagePct: number | null, masked: boolean, pick: number): string {
+export function petTapMessage(
+  mood: PetMood,
+  usagePct: number | null,
+  masked: boolean,
+  pick: number,
+  name: string = PET_NAME,
+): string {
   const choose = (list: string[]) => list[Math.min(list.length - 1, Math.floor(Math.max(0, pick) * list.length))];
   const pct = usagePct !== null && Number.isFinite(usagePct) ? Math.round(usagePct) : null;
   const pctText = !masked && pct !== null ? `預算用了 ${pct}%` : '';
@@ -136,7 +183,7 @@ export function petTapMessage(mood: PetMood, usagePct: number | null, masked: bo
         '有記帳的人最棒了',
       ]);
     default:
-      return choose(['汪！', '我是小平安，請多指教', '記一筆給我看看嘛']);
+      return choose(['汪！', `我是${name}，請多指教`, '記一筆給我看看嘛']);
   }
 }
 
