@@ -32,6 +32,7 @@ import {
 import { APP_VERSION, BUILD_COMMIT, DB_SCHEMA_VERSION } from '../version';
 import { getCurrentUiVariant } from './uiVariant';
 import { isPetEnabled, setPetEnabled } from './petUi';
+import { THEME_OPTIONS, applyTheme, readTheme, writeTheme } from './themeLogic';
 import type { UiContext } from './state';
 import { applyAuthMetaToState } from './state';
 
@@ -859,6 +860,44 @@ export function openSecurityModal(ctx: UiContext): void {
   variantCard.appendChild(variantSub);
   variantCard.appendChild(variantSeg);
   body.appendChild(variantCard);
+
+  // v2.12.0: 外觀（只套用在這台裝置）
+  const themeCard = document.createElement('div');
+  themeCard.style.cssText = 'padding:12px 13px;border-radius:12px;background:var(--surface-alt);margin-bottom:14px';
+  const themeTitle = document.createElement('div');
+  themeTitle.style.cssText = 'font-size:13px;font-weight:700;margin-bottom:3px';
+  themeTitle.textContent = '外觀（只套用在這台裝置）';
+  const themeSub = document.createElement('div');
+  themeSub.className = 'muted';
+  themeSub.style.cssText = 'font-size:11px;margin-bottom:10px';
+  themeSub.textContent = '跟隨系統：手機設成深色時自動變深色；也可以固定使用淺色或深色。';
+  const themeSeg = document.createElement('div');
+  themeSeg.className = 'mini-seg';
+  themeSeg.setAttribute('role', 'radiogroup');
+  themeSeg.setAttribute('aria-label', '外觀');
+  const renderThemeSeg = () => {
+    themeSeg.innerHTML = '';
+    const current = readTheme(localStorage);
+    for (const [id, label] of THEME_OPTIONS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mini-seg-btn' + (current === id ? ' active' : '');
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', current === id ? 'true' : 'false');
+      b.textContent = label;
+      b.addEventListener('click', () => {
+        writeTheme(localStorage, id);
+        applyTheme(document, id);
+        renderThemeSeg();
+      });
+      themeSeg.appendChild(b);
+    }
+  };
+  renderThemeSeg();
+  themeCard.appendChild(themeTitle);
+  themeCard.appendChild(themeSub);
+  themeCard.appendChild(themeSeg);
+  body.appendChild(themeCard);
 
   // v2.12.0: 小平安（只套用在這台裝置）
   const petCard = document.createElement('div');

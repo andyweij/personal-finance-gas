@@ -80,6 +80,7 @@ import { renderHomeTab, renderSimpleStocksRow } from './ui/homeTab';
 import { bindBudgetScopeForm, readBudgetScopeForm } from './ui/budgetScopeUi';
 import { bindMoreTabEvents, renderMoreTab } from './ui/moreTab';
 import { initPet, petOnEntrySaved, petOnTabChange } from './ui/petUi';
+import { THEME_STORAGE_KEY, applyTheme, readTheme } from './ui/themeLogic';
 import { renderLedgerSwitcherBar, resolveActiveLedger } from './ui/ledgerUi';
 import {
   CLASSIC_TABS,
@@ -293,6 +294,12 @@ function concealAppWhileOverlayOpen(): void {
 
 async function bootstrap(): Promise<void> {
   registerServiceWorker();
+
+  // v2.12.0 外觀：theme-init.js 已先套用過；這裡再套一次（含 theme-color），並跟著其他分頁的變更
+  applyTheme(document, readTheme(localStorage));
+  window.addEventListener('storage', (e) => {
+    if (e.key === THEME_STORAGE_KEY) applyTheme(document, readTheme(localStorage));
+  });
 
   const storedIdle = localStorage.getItem('finance_idle_minutes');
   const parsedIdle = storedIdle !== null && !Number.isNaN(Number(storedIdle)) ? Number(storedIdle) : 5;

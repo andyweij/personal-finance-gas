@@ -42,8 +42,9 @@
   --radius-group: 16px;
 }
 
+/* v2.12.0 外觀：跟隨系統時用系統的深色；設定選了「淺色」就不套用，選了「深色」不論系統都套用（下方複本） */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #000000;
     --surface: #1C1C1E;
     --surface-alt: #2C2C2E;
@@ -84,6 +85,46 @@
     --card-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
   }
 }
+:root[data-theme="dark"] {
+  --bg: #000000;
+  --surface: #1C1C1E;
+  --surface-alt: #2C2C2E;
+  --fill: rgba(118, 118, 128, 0.24);
+  --fill-strong: rgba(118, 118, 128, 0.36);
+  --text: #F5F5F7;
+  --text-secondary: #AEAEB2;
+  --text-muted: #8E8E93;
+  --sep: rgba(84, 84, 88, 0.50);
+  --border: rgba(255, 255, 255, 0.08);
+  --primary: #5DA0F2;
+  --primary-soft: rgba(93, 160, 242, 0.18);
+  --success: #30D158;
+  --success-bar: #30D158;
+  --success-soft: rgba(48, 209, 88, 0.16);
+  --warning: #FF9F0A;
+  --warning-bar: #FF9F0A;
+  --warning-soft: rgba(255, 159, 10, 0.16);
+  --danger: #FF453A;
+  --danger-bar: #FF453A;
+  --danger-soft: rgba(255, 69, 58, 0.16);
+  --pos: #30D158;
+  --pos-bar: #30D158;
+  --pos-soft: rgba(48, 209, 88, 0.16);
+  --neg: #FF453A;
+  --neg-bar: #FF453A;
+  --neg-soft: rgba(255, 69, 58, 0.16);
+  --stock-pos: #30D158;
+  --stock-pos-bar: #30D158;
+  --stock-pos-soft: rgba(48, 209, 88, 0.16);
+  --stock-neg: #FF453A;
+  --stock-neg-bar: #FF453A;
+  --stock-neg-soft: rgba(255, 69, 58, 0.16);
+  --glass: rgba(28, 28, 30, 0.82);
+  --lock-glass: rgba(12, 12, 14, 0.94);
+  --seg-active-bg: #3A3A3C;
+  --seg-active-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  --card-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+}
 
 html[data-pnl-scheme="tw"],
 html.pnl-scheme-tw {
@@ -118,8 +159,8 @@ html.pnl-scheme-tw_stocks {
 }
 
 @media (prefers-color-scheme: dark) {
-  html[data-pnl-scheme="tw"],
-  html.pnl-scheme-tw {
+  html:not([data-theme="light"])[data-pnl-scheme="tw"],
+  html.pnl-scheme-tw:not([data-theme="light"]) {
     --pos: #FF453A;
     --pos-bar: #FF453A;
     --pos-soft: rgba(255, 69, 58, 0.16);
@@ -134,8 +175,8 @@ html.pnl-scheme-tw_stocks {
     --stock-neg-soft: rgba(48, 209, 88, 0.16);
   }
 
-  html[data-pnl-scheme="tw_stocks"],
-  html.pnl-scheme-tw_stocks {
+  html:not([data-theme="light"])[data-pnl-scheme="tw_stocks"],
+  html.pnl-scheme-tw_stocks:not([data-theme="light"]) {
     --pos: #30D158;
     --pos-bar: #30D158;
     --pos-soft: rgba(48, 209, 88, 0.16);
@@ -150,6 +191,42 @@ html.pnl-scheme-tw_stocks {
     --stock-neg-soft: rgba(48, 209, 88, 0.16);
   }
 }
+
+html[data-theme="dark"][data-pnl-scheme="tw"],
+html[data-theme="dark"].pnl-scheme-tw {
+  --pos: #FF453A;
+  --pos-bar: #FF453A;
+  --pos-soft: rgba(255, 69, 58, 0.16);
+  --neg: #30D158;
+  --neg-bar: #30D158;
+  --neg-soft: rgba(48, 209, 88, 0.16);
+  --stock-pos: #FF453A;
+  --stock-pos-bar: #FF453A;
+  --stock-pos-soft: rgba(255, 69, 58, 0.16);
+  --stock-neg: #30D158;
+  --stock-neg-bar: #30D158;
+  --stock-neg-soft: rgba(48, 209, 88, 0.16);
+}
+
+html[data-theme="dark"][data-pnl-scheme="tw_stocks"],
+html[data-theme="dark"].pnl-scheme-tw_stocks {
+  --pos: #30D158;
+  --pos-bar: #30D158;
+  --pos-soft: rgba(48, 209, 88, 0.16);
+  --neg: #FF453A;
+  --neg-bar: #FF453A;
+  --neg-soft: rgba(255, 69, 58, 0.16);
+  --stock-pos: #FF453A;
+  --stock-pos-bar: #FF453A;
+  --stock-pos-soft: rgba(255, 69, 58, 0.16);
+  --stock-neg: #30D158;
+  --stock-neg-bar: #30D158;
+  --stock-neg-soft: rgba(48, 209, 88, 0.16);
+}
+
+:root { color-scheme: light dark; }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 
@@ -3161,9 +3238,12 @@ mark.search-hit {
   color: #b45309;
 }
 @media (prefers-color-scheme: dark) {
-  .badge.amber {
+  :root:not([data-theme="light"]) .badge.amber {
     color: #fbbf24;
   }
+}
+:root[data-theme="dark"] .badge.amber {
+  color: #fbbf24;
 }
 
 /* =====================================================================
