@@ -118,6 +118,29 @@ async function checkPetMenu(page, variant) {
 
 // v2.15.0: AI 一句話記帳 — the backend is mocked: status says a key is set, quick-entry returns two entries
 async function mockAi(page) {
+  // v2.19.0 月度健檢: the page sends statistics, the AI writes the insights
+  await page.route('**/api/ai/health-check', (route) => {
+    const stats = route.request().postDataJSON()?.stats || {};
+    return route.fulfill({
+      json: {
+        usedToday: 6,
+        dailyLimit: 60,
+        report: stats.entryCount > 0
+          ? { headline: `AI健檢 ${stats.month}`, insights: [{ tone: 'good', title: '記帳很勤快', detail: '這個月有記帳' }, { tone: 'warn', title: '餐飲偏高', detail: '留意聚餐' }] }
+          : { headline: '', insights: [] },
+      },
+    });
+  });
+  // v2.18.0 問問帳本: the AI only returns conditions; the app adds up its own entries
+  await page.route('**/api/ai/ledger-query', (route) =>
+    route.fulfill({
+      json: {
+        usedToday: 5,
+        dailyLimit: 60,
+        query: { title: '吃飯花了多少', dateFrom: null, dateTo: null, types: [], categories: ['餐飲', '不存在'], keywords: [], account: null, minAmount: null, maxAmount: null, metric: 'expense', groupBy: 'month', sort: 'date' },
+      },
+    })
+  );
   await page.route('**/api/ai/status', (route) =>
     route.fulfill({ json: { available: true, configured: true, keyHint: 'abcd', model: 'gemini-2.5-flash', defaultModel: 'gemini-2.5-flash', usedToday: 0, dailyLimit: 60 } })
   );
@@ -133,6 +156,18 @@ async function mockAi(page) {
           entries: ok
             ? [{ date: '2026-12-04', type: '日常花費', category: '餐飲', itemName: 'AI收據便利商店', amount: 89, currency: 'TWD', account: null, note: '飯糰、咖啡' }]
             : [],
+        },
+      });
+    }
+    // v2.17.0: AA split
+    if (String(req.text || '').includes('均分')) {
+      return route.fulfill({
+        json: {
+          usedToday: 3,
+          dailyLimit: 60,
+          entries: [
+            { date: '2026-12-03', type: '日常花費', category: '餐飲', itemName: 'AI拆帳燒肉', amount: 3600, currency: 'TWD', account: null, note: '', splitWith: [{ name: '小明', amount: null }, { name: '阿華', amount: null }], myShare: null },
+          ],
         },
       });
     }
@@ -176,6 +211,24 @@ async function checkAiQuickEntry(page, variant) {
   const saved = await page.evaluate(() => document.body.innerText.includes('已記帳 2 筆'));
   check(`${variant}: AI drafts saved`, saved);
 
+  // v2.17.0: AA split draft → 編輯 opens the 拆帳 form filled in; 全部記帳 writes it as a split
+  if (variant === 'simple' && !(await isOpen(page, 'quickAddBackdrop'))) await page.click('#simpleAddBtn');
+  await page.fill('#aiQuickEntryInput', '昨天跟小明、阿華吃燒肉 3600 均分');
+  await page.press('#aiQuickEntryInput', 'Enter');
+  await page.waitForSelector('#aiQuickEntryList .ai-draft-split', { timeout: 5000 }).catch(() => {});
+  const splitText = await page.$eval('#aiQuickEntryList .ai-draft-split', (n) => n.textContent || '').catch(() => '');
+  check(`${variant}: AI split draft shows 3-way split`, splitText.includes('3 人均分') && splitText.includes('小明') && splitText.includes('1,200'), splitText);
+  await page.click('#aiQuickEntryList [data-ai-draft] .ai-draft-actions button:first-child');
+  await page.waitForTimeout(250);
+  const names = await page.$$eval('#modalBody .split-part-row input[type="text"]', (n) => n.map((i) => i.value));
+  check(`${variant}: AI split 編輯 opens the 拆帳 form filled in`, names.join(',') === '小明,阿華', names.join(','));
+  await page.click('#closeModalBtn');
+  await page.waitForTimeout(150);
+  await page.click('#aiQuickEntrySaveAll');
+  await page.waitForTimeout(500);
+  const splitSaved = await page.evaluate(() => document.body.innerText.includes('含 1 筆拆帳'));
+  check(`${variant}: AI split saved as a split`, splitSaved);
+
   // v2.16.0: receipt photo → draft (simple: from the 首頁 button, which also reopens the sheet; classic: the 📷 next to the box)
   const receipt = { name: 'receipt.png', mimeType: 'image/png', buffer: TINY_PNG };
   if (variant === 'simple') {
@@ -198,6 +251,54 @@ async function checkAiQuickEntry(page, variant) {
   await page.click('#aiQuickEntrySaveAll');
   await page.waitForTimeout(400);
   check(`${variant}: AI photo thumbnail cleared after saving`, !(await isVisible(page, 'aiQuickEntryThumb')));
+
+  // v2.18.0: 問問帳本 (simple: 首頁 button; classic: 「✨ 問 AI」 next to the ledger search)
+  await closeOverlays(page);
+  if (variant === 'simple') {
+    await page.click('#simpleNav [data-simple-tab="home"]');
+    await page.waitForTimeout(150);
+    await page.click('#homeAiAskBtn');
+  } else {
+    await page.click('#bottomNav .nav-btn[data-tab="log"]');
+    await page.click('#logSubtabBar [data-log-sub="ledger"]');
+    await page.waitForTimeout(150);
+    check('classic: 問 AI button by the ledger search', await isVisible(page, 'ledgerAiAskBtn'));
+    await page.click('#ledgerAiAskBtn');
+  }
+  await page.waitForTimeout(200);
+  await page.fill('#aiAskInput', '吃飯花了多少？');
+  await page.press('#aiAskInput', 'Enter');
+  await page.waitForSelector('#aiAskResult .ai-ask-hero-value', { timeout: 5000 }).catch(() => {});
+  const ask = await page.evaluate(() => ({
+    value: document.querySelector('#aiAskResult .ai-ask-hero-value')?.textContent || '',
+    chips: [...document.querySelectorAll('#aiAskResult .ai-ask-chip')].map((n) => n.textContent).join('|'),
+    warn: document.querySelector('#aiAskResult .ai-draft-warn')?.textContent || '',
+    items: document.querySelectorAll('#aiAskResult .ai-ask-item').length,
+  }));
+  check(`${variant}: 問問帳本 adds up local entries`, /NT\$ [1-9]/.test(ask.value) && ask.items > 0, JSON.stringify(ask));
+  check(`${variant}: 問問帳本 shows the conditions and drops unknown categories`, ask.chips.includes('分類：餐飲') && ask.warn.includes('不存在'), JSON.stringify(ask));
+  await closeOverlays(page);
+
+  // v2.19.0: 月度健檢 on 總覽 (the AI entries above are dated 2026-12)
+  if (variant === 'simple') {
+    await page.click('#simpleNav [data-simple-tab="home"]');
+    await page.click('#homeOverviewLink');
+  } else {
+    await page.click('#bottomNav .nav-btn[data-tab="overview"]');
+  }
+  await page.waitForTimeout(200);
+  for (let i = 0; i < 36 && (await page.$eval('#overviewMonthLabel', (n) => n.textContent)) > '2026-12'; i++) {
+    await page.click('#prevMonthBtn');
+  }
+  check(`${variant}: 健檢 card on 總覽`, await isVisible(page, 'overviewAiHealthCard'));
+  await page.click('#aiHealthGo');
+  await page.waitForSelector('#overviewAiHealthCard .ai-health-headline', { timeout: 5000 }).catch(() => {});
+  const health = await page.evaluate(() => ({
+    headline: document.querySelector('#overviewAiHealthCard .ai-health-headline')?.textContent || '',
+    insights: document.querySelectorAll('#overviewAiHealthCard .ai-health-insight').length,
+    button: document.getElementById('aiHealthGo')?.textContent || '',
+  }));
+  check(`${variant}: 健檢 report shown and kept`, health.headline === 'AI健檢 2026-12' && health.insights === 2 && health.button === '重新產生', JSON.stringify(health));
   await closeOverlays(page);
 }
 

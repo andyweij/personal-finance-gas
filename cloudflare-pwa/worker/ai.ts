@@ -207,35 +207,27 @@ export async function verifyGeminiKey(apiKey: string, model: string, fetchImpl: 
   if (!res.ok) throw await geminiError(res);
 }
 
-export interface QuickEntryResult {
-  entries: AiRawEntry[];
+export interface GeminiJsonResult {
+  text: string;
   tokens: number;
 }
 
-export async function geminiQuickEntry(
+/** One structured-JSON call to Gemini (the shared part of every AI feature). */
+export async function geminiGenerateJson(
   apiKey: string,
   model: string,
-  req: AiQuickEntryRequest,
+  opts: { system: string; parts: Array<Record<string, unknown>>; schema: unknown; timeoutMs?: number },
   fetchImpl: typeof fetch = fetch
-): Promise<QuickEntryResult> {
+): Promise<GeminiJsonResult> {
   const body = {
-    systemInstruction: { parts: [{ text: buildQuickEntrySystemPrompt(req.context, { hasImage: Boolean(req.image) }) }] },
-    contents: [
-      {
-        role: 'user',
-        // image first, then the (optional) hint text
-        parts: [
-          ...(req.image ? [{ inlineData: { mimeType: req.image.mimeType, data: req.image.data } }] : []),
-          { text: req.text || '請依照圖片記帳。' },
-        ],
-      },
-    ],
+    systemInstruction: { parts: [{ text: opts.system }] },
+    contents: [{ role: 'user', parts: opts.parts }],
     generationConfig: {
       responseMimeType: 'application/json',
-      responseSchema: GEMINI_QUICK_ENTRY_SCHEMA,
+      responseSchema: opts.schema,
       temperature: 0.1,
       maxOutputTokens: 4096,
-      // 2.5 Flash thinks before answering by default; parsing one sentence does not need it (faster, fewer tokens).
+      // 2.5 Flash thinks before answering by default; these short structured tasks do not need it (faster, fewer tokens).
       // Other models keep their default (some cannot turn thinking off).
       ...(/^gemini-2\.5-flash/.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
     },
@@ -246,7 +238,7 @@ export async function geminiQuickEntry(
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(req.image ? 45_000 : 30_000),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
     });
   } catch {
     throw new AiError('Gemini 回應逾時，請稍後再試。', 502);
@@ -260,5 +252,34 @@ export async function geminiQuickEntry(
   if (data.promptFeedback?.blockReason) throw new AiError('Gemini 拒絕處理這段內容，請換個說法。', 400);
   const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
   if (!text) throw new AiError('Gemini 沒有回傳內容，請再試一次。', 502);
-  return { entries: parseGeminiEntries(text), tokens: Number(data.usageMetadata?.totalTokenCount) || 0 };
+  return { text, tokens: Number(data.usageMetadata?.totalTokenCount) || 0 };
+}
+
+export interface QuickEntryResult {
+  entries: AiRawEntry[];
+  tokens: number;
+}
+
+export async function geminiQuickEntry(
+  apiKey: string,
+  model: string,
+  req: AiQuickEntryRequest,
+  fetchImpl: typeof fetch = fetch
+): Promise<QuickEntryResult> {
+  const r = await geminiGenerateJson(
+    apiKey,
+    model,
+    {
+      system: buildQuickEntrySystemPrompt(req.context, { hasImage: Boolean(req.image) }),
+      // image first, then the (optional) hint text
+      parts: [
+        ...(req.image ? [{ inlineData: { mimeType: req.image.mimeType, data: req.image.data } }] : []),
+        { text: req.text || '請依照圖片記帳。' },
+      ],
+      schema: GEMINI_QUICK_ENTRY_SCHEMA,
+      timeoutMs: req.image ? 45_000 : 30_000,
+    },
+    fetchImpl
+  );
+  return { entries: parseGeminiEntries(r.text), tokens: r.tokens };
 }

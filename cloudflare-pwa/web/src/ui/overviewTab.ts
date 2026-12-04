@@ -10,6 +10,7 @@ import {
   filterCashFlowsByLedgerScope,
 } from '../../../shared/calculations';
 import { el, fmtMoney, fmtPct } from './helpers';
+import { renderAiHealthCard } from './aiHealthUi';
 import { renderFinancialGoalsCard } from './goalsUi';
 import { getActiveLedgers, renderLedgerSwitcherBar } from './ledgerUi';
 import { getSelectedYearMonth } from './logTab';
@@ -205,6 +206,8 @@ export function renderOverviewTab(ctx: UiContext): void {
   if (goalsCard) renderFinancialGoalsCard(ctx, goalsCard);
 
   renderTrendChart(ctx);
+  // v2.19.0: AI 月度健檢（跟著選的月份與帳本範圍）
+  renderAiHealthCard(ctx, { scope, ym, logs: activeLogs, includeSinking });
 }
 
 export function renderTrendChart(ctx: UiContext): void {

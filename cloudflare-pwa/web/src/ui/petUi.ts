@@ -155,6 +155,8 @@ export interface PetActionHandlers {
   /** v2.16.0: AI 一句話記帳／拍收據（打開記帳表單） */
   ai: () => void;
   photo: () => void;
+  /** v2.18.0: 問問帳本 */
+  ask: () => void;
   aiReady: () => boolean;
   sync: () => Promise<PetTaskResult>;
   stocks: () => Promise<PetTaskResult>;
@@ -165,7 +167,7 @@ export interface PetActionHandlers {
 
 let petCtx: UiContext | null = null;
 let rt: PetRuntime | null = null;
-/** v2.17.0：目前選的夥伴（mount 時從這台裝置的設定讀出） */
+/** v2.20.0：目前選的夥伴（mount 時從這台裝置的設定讀出） */
 let skin: PetSkin = 'pug';
 let preloadedSkin: PetSkin | null = null;
 let overviewHintShown = false;
@@ -261,7 +263,7 @@ function backToIdle(run: PetRuntime): void {
 
 /** 保持某個姿勢一段時間後回到待機 */
 /**
- * v2.17.1：逐格播放一段動作，播完回到待機。被別的動作（拖曳、跳、選單…）打斷就停。
+ * v2.20.0：逐格播放一段動作，播完回到待機。被別的動作（拖曳、跳、選單…）打斷就停。
  * 回傳 true 表示完整播完。
  */
 async function playSequence(run: PetRuntime, seq: PetFrameSequence, fadeMs = 90): Promise<boolean> {
@@ -420,7 +422,7 @@ interface HopPlan {
   groundSprite: PetSprite;
   /** 空中的圖（預設 jumping；左右閒逛時是側身跳） */
   airSprite?: PetSprite;
-  /** v2.17.1：有逐格動作時，依這一跳的進度 p（0～1）決定每一刻的圖，取代 ground／air 兩張 */
+  /** v2.20.0：有逐格動作時，依這一跳的進度 p（0～1）決定每一刻的圖，取代 ground／air 兩張 */
   frameFor?: (p: number) => PetSprite;
 }
 
@@ -761,7 +763,7 @@ function idleAction(run: PetRuntime): void {
     [6, () => shake(run)],
     [5, () => wave(run)],
   ];
-  // v2.17.1: partners with the extra frames also blink / look around on the spot
+  // v2.20.0: partners with the extra frames also blink / look around on the spot
   if (hasClip('idle')) actions.push([12, () => void playSequence(run, petIdleFidgetSequence())]);
   if (hasClip('wait')) actions.push([9, () => void playSequence(run, petWaitSequence())]);
   const total = actions.reduce((sum, [w]) => sum + w, 0);
@@ -931,6 +933,9 @@ async function runMenuAction(run: PetRuntime, action: PetMenuAction): Promise<vo
       return;
     case 'ai':
       handlers.ai();
+      return;
+    case 'ask':
+      handlers.ask();
       return;
     case 'photo':
       // still inside the tap, so the browser lets the photo picker open
@@ -1221,7 +1226,7 @@ export function getPetSkin(): PetSkin {
   return readPetSkin(safeStorage());
 }
 
-/** v2.17.0：換夥伴。正在顯示時直接換一隻上場（位置不變，新的那隻會揮手打招呼） */
+/** v2.20.0：換夥伴。正在顯示時直接換一隻上場（位置不變，新的那隻會揮手打招呼） */
 export function setPetSkin(next: PetSkin): void {
   writePetSkin(safeStorage(), next);
   if (rt && skin !== next) {

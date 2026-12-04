@@ -6,6 +6,7 @@ import {
   buildQuickEntrySystemPrompt,
   normalizeAiDrafts,
   parseGeminiEntries,
+  resolveAiSplit,
   sanitizeQuickEntryRequest,
   weekdayOf,
 } from '../shared/aiQuickEntry';
@@ -70,6 +71,55 @@ describe('normalizeAiDrafts', () => {
     const amb = normalizeAiDrafts([{ date: '2026-12-04', type: '日常花費', category: '餐飲', itemName: 'x', amount: 1, currency: 'TWD', account: '卡' }], opts)[0];
     expect(amb.linkedAccountId).toBe('acc-1');
     expect(amb.warnings[0]).toMatch(/找不到帳戶/);
+  });
+});
+
+describe('AI split (v2.17.0)', () => {
+  const base = { date: '2026-12-03', type: '日常花費', category: '餐飲', itemName: '燒肉', currency: 'TWD', account: null, note: '' };
+
+  it('splits evenly with me when no amounts are given, remainder on my share', () => {
+    const [d] = normalizeAiDrafts([{ ...base, amount: 3601, splitWith: [{ name: '小明', amount: null }, { name: '阿華', amount: null }], myShare: null }], opts);
+    expect(d.split).toEqual({ myShare: 1201, participants: [{ name: '小明', amount: 1200 }, { name: '阿華', amount: 1200 }], equal: true });
+    expect(d.warnings).toEqual([]);
+  });
+
+  it('handles a pure advance, given amounts, and the rest for the unnamed', () => {
+    expect(resolveAiSplit(500, 'TWD', [{ name: '小明', amount: null }], 0).split).toEqual({
+      myShare: 0, participants: [{ name: '小明', amount: 500 }], equal: false,
+    });
+    expect(resolveAiSplit(1000, 'TWD', [{ name: '小明', amount: 300 }], null).split?.myShare).toBe(700);
+    expect(resolveAiSplit(1000, 'TWD', [{ name: '小明', amount: 400 }, { name: '阿華', amount: null }], null).split?.participants)
+      .toEqual([{ name: '小明', amount: 400 }, { name: '阿華', amount: 300 }]);
+    expect(resolveAiSplit(1000, 'TWD', [{ name: '小明', amount: null }, { name: '阿華', amount: null }], 200).split?.participants)
+      .toEqual([{ name: '小明', amount: 400 }, { name: '阿華', amount: 400 }]);
+  });
+
+  it('uses whole yen, drops "我" and duplicates, and refuses totals that do not add up', () => {
+    expect(resolveAiSplit(1000, 'JPY', [{ name: '我' }, { name: 'A' }, { name: 'A' }, { name: 'B' }], null).split).toEqual({
+      myShare: 334, participants: [{ name: 'A', amount: 333 }, { name: 'B', amount: 333 }], equal: true,
+    });
+    const bad = resolveAiSplit(1000, 'TWD', [{ name: '小明', amount: 900 }], 300);
+    expect(bad.split).toBeNull();
+    expect(bad.warning).toMatch(/對不上|超過/);
+    expect(resolveAiSplit(1000, 'TWD', [], null)).toEqual({ split: null });
+  });
+
+  it('only splits 日常花費, and warns that a split cannot use a credit card', () => {
+    const income = normalizeAiDrafts([{ ...base, type: '其他收入', category: '其他', amount: 100, splitWith: [{ name: 'A' }] }], opts)[0];
+    expect(income.split).toBeNull();
+    expect(income.warnings.join()).toMatch(/拆帳只能用在/);
+    const card = normalizeAiDrafts([{ ...base, amount: 300, account: '中信卡', splitWith: [{ name: 'A' }] }], opts)[0];
+    expect(card.split?.participants).toEqual([{ name: 'A', amount: 150 }]);
+    expect(card.warnings.join()).toMatch(/不會連動信用卡/);
+  });
+
+  it('passes splitWith through from the model output, and asks for it in the prompt', () => {
+    const [e] = parseGeminiEntries(JSON.stringify({ entries: [{ amount: 1, splitWith: [{ name: 'A', amount: null }], myShare: null }] }));
+    expect(e.splitWith).toEqual([{ name: 'A', amount: null }]);
+    expect(parseGeminiEntries(JSON.stringify({ entries: [{ amount: 1, splitWith: [] }] }))[0].splitWith).toBeUndefined();
+    const p = buildQuickEntrySystemPrompt({ today: '2026-12-04', categoriesByType: cats, accounts: [] });
+    expect(p).toContain('splitWith');
+    expect(p).toContain('只說跟誰吃飯不代表要拆');
   });
 });
 
@@ -288,6 +338,41 @@ describe('AI API', () => {
     });
     expect(huge.status).toBe(413);
     expect(await db.prepare('SELECT requests FROM ai_usage').first()).toEqual({ requests: 1 });
+  });
+
+  it('turns a question into query conditions only, sharing the daily limit (v2.18.0)', async () => {
+    await call('PUT', '/api/ai/key', { apiKey: KEY });
+    geminiReply = () =>
+      Response.json({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({ title: '去年車子', dateFrom: '2025-01-01', dateTo: '2025-12-31', types: [], categories: [], keywords: ['加油'], metric: 'expense', groupBy: 'none', sort: 'date' }) }] } }],
+        usageMetadata: { totalTokenCount: 50 },
+      });
+    const res = await call('POST', '/api/ai/ledger-query', { question: '去年車子花多少', context: quickBody.context });
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { query: { keywords: string[] }; usedToday: number };
+    expect(data.query.keywords).toEqual(['加油']);
+    expect(data.usedToday).toBe(1);
+    const body = geminiCalls.at(-1)!.body as { contents: Array<{ parts: Array<{ text: string }> }>; systemInstruction: { parts: Array<{ text: string }> } };
+    expect(body.contents[0].parts[0].text).toBe('去年車子花多少');
+    expect(body.systemInstruction.parts[0].text).toContain('查詢條件');
+    expect((await call('POST', '/api/ai/ledger-query', { question: '', context: quickBody.context })).status).toBe(400);
+  });
+
+  it('writes a monthly health check from statistics only (v2.19.0)', async () => {
+    await call('PUT', '/api/ai/key', { apiKey: KEY });
+    geminiReply = () =>
+      Response.json({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({ headline: '這個月存得不錯', insights: [{ tone: 'good', title: '儲蓄率提高', detail: '比平常多存一些' }] }) }] } }],
+      });
+    const res = await call('POST', '/api/ai/health-check', { stats: { month: '2026-11', entryCount: 12, income: 50000, extra: 'x' } });
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { report: { headline: string; insights: unknown[] }; usedToday: number };
+    expect(data.report.headline).toBe('這個月存得不錯');
+    expect(data.usedToday).toBe(1);
+    const text = (geminiCalls.at(-1)!.body as { contents: Array<{ parts: Array<{ text: string }> }> }).contents[0].parts[0].text;
+    expect(text).toContain('"income":50000');
+    expect(text).not.toContain('extra');
+    expect((await call('POST', '/api/ai/health-check', { stats: { month: '2026-11', entryCount: 0 } })).status).toBe(400);
   });
 
   it('stops at the daily limit', async () => {

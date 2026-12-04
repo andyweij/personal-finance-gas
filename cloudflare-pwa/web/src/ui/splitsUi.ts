@@ -40,34 +40,51 @@ function fmtNativeAmount(amount: number, currency: string, masked: boolean): str
   return fmtRaw(amount, currency, false);
 }
 
-export function openCreateSplitModal(ctx: UiContext): void {
+/** v2.17.0: AI 拆帳草稿按「編輯」時，把草稿內容帶進這個表單 */
+export interface SplitPrefill {
+  date: string;
+  itemName: string;
+  category: string;
+  currency: string;
+  total: number;
+  myShare: number;
+  participants: Array<{ name: string; amount: number }>;
+  /** 只有活存帳戶會被選上 */
+  sourceAccountId: string | null;
+  note: string;
+}
+
+export function openCreateSplitModal(ctx: UiContext, prefill?: SplitPrefill, onCreated?: () => void): void {
   const snap = ctx.engine.getSnapshot();
   const enabledCurrs = normalizeEnabledCurrencies(snap.settings.enabledCurrencies);
-  const initialCurrency = enabledCurrs.includes(ctx.state.logCurrency)
-    ? ctx.state.logCurrency
-    : 'TWD';
+  const wantedCurrency = prefill?.currency || ctx.state.logCurrency;
+  const initialCurrency = enabledCurrs.includes(wantedCurrency) ? wantedCurrency : 'TWD';
   const defaultDate =
-    (document.getElementById('dateInput') as HTMLInputElement | null)?.value || todayInTimeZone();
+    prefill?.date ||
+    (document.getElementById('dateInput') as HTMLInputElement | null)?.value ||
+    todayInTimeZone();
   const defaultItemName =
-    (document.getElementById('itemNameInput') as HTMLInputElement | null)?.value.trim() || '';
-  const defaultTotalStr =
-    (document.getElementById('amountInput') as HTMLInputElement | null)?.value.trim() || '';
+    prefill?.itemName ??
+    ((document.getElementById('itemNameInput') as HTMLInputElement | null)?.value.trim() || '');
+  const defaultTotalStr = prefill
+    ? String(prefill.total)
+    : (document.getElementById('amountInput') as HTMLInputElement | null)?.value.trim() || '';
 
   const categories = getEffectiveCategoriesForType(
     CASHFLOW_TYPES.DAILY_EXPENSE,
     snap.settings.customCategories
   );
-  const initialCategory = categories.includes(ctx.state.logCategory)
-    ? ctx.state.logCategory
-    : categories[0] || '餐飲';
+  const wantedCategory = prefill?.category || ctx.state.logCategory;
+  const initialCategory = categories.includes(wantedCategory) ? wantedCategory : categories[0] || '餐飲';
 
   const ledgers = getActiveLedgers(ctx);
   const activeLedgerId =
     ledgers.find((l) => l.id === ctx.state.activeLedgerId)?.id || DEFAULT_LEDGER_ID;
 
   const savingsAccounts = snap.assetItems.filter((a) => !a.deletedAt && a.isLinkedSavings);
-  const defaultSourceAccId =
-    (ctx.state.logLinkedAccountId &&
+  const defaultSourceAccId = prefill
+    ? (prefill.sourceAccountId && savingsAccounts.some((a) => a.id === prefill.sourceAccountId) ? prefill.sourceAccountId : '')
+    : (ctx.state.logLinkedAccountId &&
       savingsAccounts.some((a) => a.id === ctx.state.logLinkedAccountId) &&
       ctx.state.logLinkedAccountId) ||
     savingsAccounts.find(
@@ -170,7 +187,7 @@ export function openCreateSplitModal(ctx: UiContext): void {
   myShareInp.min = '0';
   myShareInp.className = 'tnum';
   myShareInp.placeholder = '0（純代墊可填 0）';
-  myShareInp.value = '0';
+  myShareInp.value = prefill ? String(prefill.myShare) : '0';
 
   const row3 = document.createElement('div');
   row3.className = 'row-2';
@@ -267,6 +284,7 @@ export function openCreateSplitModal(ctx: UiContext): void {
   noteInp.type = 'text';
   noteInp.maxLength = 200;
   noteInp.placeholder = '例如：中信卡代刷、Line Pay 轉帳';
+  if (prefill) noteInp.value = prefill.note;
   form.appendChild(makeField('備註（選填）', noteInp));
 
   // Live conservation preview
@@ -361,7 +379,11 @@ export function openCreateSplitModal(ctx: UiContext): void {
     partList.appendChild(wrap);
   };
 
-  addParticipantRow('', '');
+  if (prefill?.participants.length) {
+    for (const p of prefill.participants) addParticipantRow(p.name, String(p.amount));
+  } else {
+    addParticipantRow('', '');
+  }
 
   addPartBtn.addEventListener('click', () => {
     addParticipantRow('', '');
@@ -417,6 +439,7 @@ export function openCreateSplitModal(ctx: UiContext): void {
         note: noteInp.value.trim(),
       });
       closeModal();
+      onCreated?.();
       ctx.renderAll();
       showToast(
         `已建立 ${res.receivables.length} 筆代墊紀錄${res.cashflow ? '並寫入個人消費' : ''}`,

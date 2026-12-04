@@ -240,7 +240,7 @@ describe('dragged position', () => {
   });
 });
 
-describe('multi-frame clips (v2.17.1)', () => {
+describe('multi-frame clips (v2.20.0)', () => {
   it('names clip frames 01…n', () => {
     expect(petClipFrames('wave')).toEqual(['wave-01', 'wave-02', 'wave-03', 'wave-04']);
     expect(petClipFrames('run-left')).toHaveLength(8);

@@ -906,7 +906,7 @@ export function openSecurityModal(ctx: UiContext): void {
   themeCard.appendChild(themeSeg);
   body.appendChild(themeCard);
 
-  // v2.12.0: 小平安（只套用在這台裝置）；v2.17.0：可以選擇夥伴（巴哥犬小平安／柴犬栗栗）
+  // v2.12.0: 小平安（只套用在這台裝置）；v2.20.0：可以選擇夥伴（巴哥犬小平安／柴犬栗栗）
   const petCard = document.createElement('div');
   petCard.style.cssText = 'padding:12px 13px;border-radius:12px;background:var(--surface-alt);margin-bottom:14px';
   const petTitle = document.createElement('div');

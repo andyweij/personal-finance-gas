@@ -7,12 +7,12 @@ export const PET_STORAGE_KEY = 'finance_pet_enabled';
 export const PET_NAME = '小平安';
 
 /**
- * v2.17.0：可以選擇要哪一隻夥伴。每隻都有一整套同檔名、同尺寸、同腳底基準的圖，
+ * v2.20.0：可以選擇要哪一隻夥伴。每隻都有一整套同檔名、同尺寸、同腳底基準的圖，
  * 放在各自的資料夾（巴哥犬留在原本的 /pet/，柴犬在 /pet/shiba/）。
  */
 export type PetSkin = 'pug' | 'shiba';
 /**
- * v2.17.1：多格動作片段（取自總表裡巴哥犬沒有的列）。有這些圖的夥伴，揮手、托下巴、原地跳、
+ * v2.20.0：多格動作片段（取自總表裡巴哥犬沒有的列）。有這些圖的夥伴，揮手、托下巴、原地跳、
  * 左右閒逛會逐格播放，閒著時也多了眨眼、東張西望；沒有的夥伴維持原本的單張圖。
  */
 export const PET_CLIP_LENGTHS = {
@@ -382,7 +382,7 @@ export function petTurnPath(from: PetSprite, to: PetSprite, maxLead = 3): PetSpr
 
 /* ------------------------------------------------------------------ v2.14.0 快捷選單 */
 
-export type PetMenuAction = 'add' | 'ai' | 'photo' | 'sync' | 'stocks' | 'budget' | 'mask' | 'sleep';
+export type PetMenuAction = 'add' | 'ai' | 'photo' | 'ask' | 'sync' | 'stocks' | 'budget' | 'mask' | 'sleep';
 
 export interface PetMenuItem {
   action: PetMenuAction;
@@ -419,6 +419,7 @@ export function petMenuItems(opts: PetMenuOptions): PetMenuItem[] {
     const offline = !opts.online ? { disabled: true, hint: '離線' } : { disabled: false };
     items.push({ action: 'ai', icon: '✨', label: 'AI 記帳', ...offline });
     items.push({ action: 'photo', icon: '📷', label: '拍收據記帳', ...offline });
+    items.push({ action: 'ask', icon: '🔎', label: '問問帳本', ...offline });
   }
   if (opts.authenticated) items.push(remote('sync', '🔄', '立即同步'));
   if (opts.authenticated && opts.hasStocks) items.push(remote('stocks', '📈', '更新股價'));
