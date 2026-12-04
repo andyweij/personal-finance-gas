@@ -481,6 +481,23 @@ try {
     check('simple: 更多選項 collapses', !(await isVisible(page, 'noteInput')));
     await page.click('#qaMoreToggle');
     check('simple: 更多選項 expands again', await isVisible(page, 'noteInput'));
+    // v2.24.0: 多幣別與匯率 from the sheet (the top-bar rate pill is hidden in 簡潔版)
+    check('simple: 幣別／匯率 button in the sheet', await isVisible(page, 'qaFxBtn'));
+    await page.click('#qaFxBtn');
+    await page.waitForTimeout(200);
+    check('simple: 幣別／匯率 opens the settings', (await page.textContent('#modalTitle')) === '多幣別與匯率設定' && (await isOpen(page, 'quickAddBackdrop')));
+    await page.click('#modalBody .chip-group .chip-btn:has-text("JPY")');
+    await page.click('#modalBody button[type="submit"]');
+    await page.waitForTimeout(300);
+    const currs = await page.$$eval('#logCurrencySeg [data-curr]', (bs) => bs.map((b) => b.dataset.curr));
+    check('simple: enabled currency shows in the sheet', currs.includes('JPY') && (await isOpen(page, 'quickAddBackdrop')), currs.join(','));
+    await page.click('#logCurrencySeg [data-curr="JPY"]');
+    await page.fill('#amountInput', '1000');
+    await page.waitForTimeout(150);
+    const fx = await page.textContent('#fxPreview');
+    check('simple: foreign amount shows the TWD preview', /NT\$|TWD|≈/.test(fx || ''), fx);
+    await page.click('#logCurrencySeg [data-curr="TWD"]');
+    await page.fill('#amountInput', '');
     await page.click('#amountCalcBtn');
     await page.waitForTimeout(150);
     check('simple: amount calculator opens', await isOpen(page, 'calcBackdrop'));

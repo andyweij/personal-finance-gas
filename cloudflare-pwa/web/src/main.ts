@@ -107,6 +107,10 @@ import { applyAuthMetaToState, createDefaultLedgerSearchState } from './ui/state
 
 const RECURRING_ELIGIBLE_LOG = ['其他收入', '投資流出', '固定支出'];
 
+function quickAddOpen(): boolean {
+  return document.getElementById('quickAddBackdrop')?.classList.contains('open') === true;
+}
+
 /**
  * M12 (v1.8.14): register the Service Worker and offer updates. A new version installs in the background and
  * waits; the user is asked ("有新版本") and only on confirmation does the page send SKIP_WAITING, after which the
@@ -462,6 +466,11 @@ async function bootstrap(): Promise<void> {
       const fxEl = el('fxTopPill');
       fxEl.textContent = `USD ${Number(snap.settings.usdTwdRate || 32.5).toFixed(2)}${extraCount > 0 ? ` · +${extraCount}幣` : ''}${autoFx ? '' : ' · 手動'}`;
       fxEl.title = autoFx ? '多幣別與自動匯率設定（點擊調整）' : '多幣別與手動匯率設定（點擊調整）';
+      // v2.24.0: 簡潔版的記帳面板開著時改了幣別或匯率（面板不屬於目前分頁），幣別按鈕與換算也要馬上更新
+      if (quickAddOpen()) {
+        renderLogCurrencyButtons(ctx);
+        updateFxPreview(ctx);
+      }
       // v1.8.15 performance: only the visible tab is rendered now; the others are marked dirty and rendered
       // when they are opened (each tab reads the engine snapshot, not another tab's DOM)
       for (const tab of ALL_TABS) dirtyTabs.add(tab);
@@ -822,6 +831,8 @@ function bindEvents(ctx: UiContext): void {
     el('qaMoreToggle').setAttribute('aria-expanded', expanded ? 'true' : 'false');
   });
   el('amountCalcBtn').addEventListener('click', () => openCalculatorFor(el<HTMLInputElement>('amountInput')));
+  // v2.24.0: 簡潔版沒有頂端的匯率小標籤，記帳面板裡直接開多幣別與匯率設定
+  el('qaFxBtn').addEventListener('click', () => el('fxTopPill').click());
 
   const renderQuickAddLedgerBar = () => {
     renderLedgerSwitcherBar(ctx, el('quickAddLedgerBar'), {

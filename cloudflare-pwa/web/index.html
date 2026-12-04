@@ -214,7 +214,10 @@
 
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px">
           <label class="section-label" for="amountInput" style="margin-bottom:0">金額與幣別</label>
-          <span id="fxPreview" class="tnum" style="font-size:12px;font-weight:600;color:var(--primary)"></span>
+          <span class="qa-fx-head">
+            <span id="fxPreview" class="tnum" style="font-size:12px;font-weight:600;color:var(--primary)"></span>
+            <button type="button" class="qa-fx-btn" id="qaFxBtn" aria-label="多幣別與匯率設定">💱 幣別／匯率</button>
+          </span>
         </div>
         <div class="amount-box">
           <div class="mini-seg" id="logCurrencySeg">
