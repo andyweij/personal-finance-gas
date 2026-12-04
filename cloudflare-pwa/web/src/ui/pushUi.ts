@@ -105,7 +105,7 @@ export function buildPushSettingsCard(): HTMLDivElement {
 
   const renderOff = (permission: NotificationPermission) => {
     if (permission === 'denied') {
-      body.appendChild(note('通知權限已被封鎖。請到手機的「設定 → 通知」（或瀏覽器的網站設定）允許「財務管家」的通知，再回來開啟。'));
+      body.appendChild(note('通知權限已被封鎖。請到手機的「設定 → 通知」（或瀏覽器的網站設定）允許「金流嶼」的通知，再回來開啟。'));
       return;
     }
     const enable = button('開啟通知', 'btn btn-primary btn-sm', () => {
@@ -171,7 +171,7 @@ export function buildPushSettingsCard(): HTMLDivElement {
       body.appendChild(
         note(
           support.reason === 'ios-needs-install'
-            ? 'iPhone／iPad 要先在 Safari 點「分享 → 加入主畫面」，再從主畫面的圖示打開財務管家，才能開啟通知（需要 iOS 16.4 以上）。'
+            ? 'iPhone／iPad 要先在 Safari 點「分享 → 加入主畫面」，再從主畫面的圖示打開金流嶼，才能開啟通知（需要 iOS 16.4 以上）。'
             : '這個瀏覽器不支援推播通知。'
         )
       );

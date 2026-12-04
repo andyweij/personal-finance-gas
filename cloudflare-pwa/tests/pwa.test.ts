@@ -15,7 +15,8 @@ describe('PWA assets & D1 migration integrity', () => {
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
     expect(manifest.display).toBe('standalone');
     expect(manifest.start_url).toBe('/');
-    expect(manifest.name).toBeTruthy();
+    expect(manifest.short_name).toBe('金流嶼');
+    expect(manifest.name).toContain('金流嶼');
     expect(Array.isArray(manifest.icons)).toBe(true);
     expect(manifest.icons.length).toBeGreaterThanOrEqual(2);
     expect(manifest.icons.some((i: { src: string; type: string }) => i.src.endsWith('.png') && i.type === 'image/png')).toBe(true);
