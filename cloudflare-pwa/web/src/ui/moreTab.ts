@@ -5,6 +5,7 @@
  */
 import { computeSinkingReserveForMonth } from '../../../shared/calculations';
 import { todayInTimeZone } from '../../../shared/dates';
+import { normalizeEnabledCurrencies } from '../../../shared/validation';
 import { openCalculatorFor } from './calculatorUi';
 import { MORE_GROUP_TITLES, getMoreEntries, type MoreEntryId, type MoreGroup } from './featureEntries';
 import { el, fmtMoney, fmtNum } from './helpers';
@@ -41,6 +42,8 @@ const MORE_ACTIONS: Record<MoreEntryId, (ctx: UiContext) => void> = {
   splits: (ctx) => scrollToSection(ctx, 'assets', 'assetsSplitsCard'),
   calculator: () => openCalculatorFor(null),
   ledgers: (ctx) => openLedgerManagerModal(ctx),
+  // 經典版頂端的匯率小標籤在簡潔版是隱藏的，但點擊事件照樣有效
+  fx: () => document.getElementById('fxTopPill')?.click(),
   settings: (ctx) => openSecurityModal(ctx),
   help: () => openHelpGuideModal(),
 };
@@ -113,6 +116,11 @@ export function renderMoreTab(ctx: UiContext): void {
     `${fmtMoney(snap.settings.monthlyDailyBudget, masked, '')} · ${fmtNum(snap.settings.emergencyTargetMonths)} 個月`
   );
   setHint('moreLedgersHint', `${getActiveLedgers(ctx).length} 本`);
+  const fxExtra = normalizeEnabledCurrencies(snap.settings.enabledCurrencies).filter((c) => c !== 'TWD' && c !== 'USD').length;
+  setHint(
+    'moreFxHint',
+    `USD ${Number(snap.settings.usdTwdRate || 32.5).toFixed(2)}${fxExtra > 0 ? ` · +${fxExtra}幣` : ''}${snap.settings.autoFxEnabled === false ? ' · 手動' : ''}`
+  );
 
   // 水電分攤只在帳號有開啟時顯示（與工具分頁的子分頁同步）
   const utilityBtn = document.querySelector<HTMLButtonElement>('#toolsSubtabBar [data-tools-sub="utility"]');

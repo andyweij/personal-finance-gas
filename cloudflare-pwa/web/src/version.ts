@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.23.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.24.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0033';
@@ -10,6 +10,7 @@ export const DB_SCHEMA_VERSION = '0033';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.24.0：簡潔版也能設定多幣別與匯率了：記帳面板的金額旁多了「💱 幣別／匯率」，「更多 → 帳本與帳號」也多了「多幣別與匯率」（右邊顯示目前的美元匯率）。在裡面勾選要用的幣別（JPY、EUR…）、調整匯率或開關每日自動更新，存好後記帳面板馬上就能選新幣別，輸入金額會顯示換算成台幣的金額。不需要資料庫遷移。',
   'v2.23.0：小狗夥伴會說客製台詞了：設定好 AI 金鑰後，點小狗時牠會依本月預算使用率、連續記帳天數與花最多的分類說話；到「設定 → 小狗夥伴」可以選語氣「🥰 溫柔誇誇」或「🧐 嚴格守財」，也可以關掉 AI 台詞。台詞每 6 小時最多更新一次（用 1 次 AI 額度），只送百分比、天數與分類名稱，不送金額；沒開 AI 或離線時說內建台詞（也分兩種語氣）。不需要資料庫遷移。',
   'v2.22.0：水電分攤可以匯出圖片了：算好本期後，在「傳給房客」區按「🖼️ 6F 圖片」或「🖼️ 5F 圖片」，各產生一張只有該樓層的明細圖（5F 那張只有 A／B／C 房，不含 6F 與總表；6F 那張不含 5F），手機可以直接分享到 LINE，也可以下載。不需要資料庫遷移。',
   'v2.21.0：水電分攤可以拍照帶入了：在「1. 填入本期度數與帳單金額」按「📷 拍照帶入」，拍電錶會讀出度數，並依各錶上期度數推薦要填進總表、6F 或 A／B／C 房（可以改數字、改錶）；拍台電或自來水帳單會讀出應繳金額，按一下填入總電費或總水費。填好後照常按「儲存本期」。照片只轉交給 Gemini，不會存在伺服器。不需要資料庫遷移。',

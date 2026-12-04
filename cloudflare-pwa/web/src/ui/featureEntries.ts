@@ -219,6 +219,20 @@ export const FEATURE_ENTRIES = [
     },
   },
   {
+    // v2.24.0: 簡潔版沒有頂端的匯率小標籤，改從「更多」與記帳面板進去
+    id: 'fx',
+    label: '多幣別與匯率',
+    classic: { elementId: 'fxTopPill' },
+    simple: {
+      kind: 'more',
+      group: 'account',
+      color: '#30B0C7',
+      icon: '<circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8M12 6v2M12 16v2"/>',
+      hintId: 'moreFxHint',
+      outcome: { kind: 'modal' },
+    },
+  },
+  {
     id: 'settings',
     label: '帳號、安全、配色與備份',
     classic: { elementId: 'securityBtn' },

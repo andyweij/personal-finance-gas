@@ -3871,3 +3871,11 @@ input.ai-filled { box-shadow: 0 0 0 3px var(--primary-soft); transition: box-sha
 .ut-sheet-img { width: 100%; max-height: 60vh; object-fit: contain; border-radius: 12px; border: 1px solid var(--border); background: #f1f5f9; }
 .ut-sheet-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .ut-sheet-actions .btn { flex: 1 1 auto; }
+
+/* v2.24.0 簡潔版記帳面板：多幣別與匯率入口（經典版用頂端的匯率小標籤） */
+.qa-fx-head { display: inline-flex; align-items: center; gap: 8px; }
+.qa-fx-btn { display: none; }
+:root[data-ui="simple"] .qa-fx-btn {
+  display: inline-flex; align-items: center; min-height: 30px; padding: 0 10px; border: none; border-radius: 999px;
+  background: var(--primary-soft); color: var(--primary); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
