@@ -139,8 +139,8 @@ export function openAuthScreen(
   prefill: AuthPrefill = {}
 ): void {
   const titles: Record<AuthScreenMode, string> = {
-    setup: '首次初始化財務管家',
-    login: '登入財務管家',
+    setup: '首次初始化金流嶼',
+    login: '登入金流嶼',
     register: '使用邀請碼註冊帳號',
     reset: '使用重置碼重設密碼',
   };
@@ -1413,6 +1413,6 @@ export function openSecurityModal(ctx: UiContext): void {
 
   const verFooter = document.createElement('div');
   verFooter.className = 'settings-version-footer tnum';
-  verFooter.textContent = `財務管家 v${APP_VERSION} (${BUILD_COMMIT}) · Schema v${DB_SCHEMA_VERSION}`;
+  verFooter.textContent = `金流嶼 v${APP_VERSION} (${BUILD_COMMIT}) · Schema v${DB_SCHEMA_VERSION}`;
   body.appendChild(verFooter);
 }

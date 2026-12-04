@@ -89,7 +89,7 @@ describe('payload encryption', () => {
 
   it('can be decrypted by the subscribing browser', async () => {
     const sub = await newBrowserSubscription();
-    const message = JSON.stringify({ title: '財務管家', body: '汪！今天還沒記帳喔' });
+    const message = JSON.stringify({ title: '金流嶼', body: '汪！今天還沒記帳喔' });
     const body = await encryptPushPayload({ p256dh: sub.p256dh, auth: sub.authText }, enc.encode(message));
     const out = await browserDecrypt(body, sub.pair.privateKey, sub.uaPublic, sub.auth);
     expect(out.text).toBe(message);

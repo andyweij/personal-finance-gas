@@ -141,7 +141,7 @@ self.addEventListener('push', (event) => {
   } catch (e) {
     data = { body: event.data ? event.data.text() : '' };
   }
-  const title = typeof data.title === 'string' && data.title ? data.title : '財務管家';
+  const title = typeof data.title === 'string' && data.title ? data.title : '金流嶼';
   const url = typeof data.url === 'string' && data.url.startsWith('/') && !data.url.startsWith('//') ? data.url : '/';
   event.waitUntil(
     self.registration.showNotification(title, {

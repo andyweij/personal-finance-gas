@@ -1,6 +1,6 @@
 {
-  "name": "財務管家 | 個人現金流與資產",
-  "short_name": "財務管家",
+  "name": "金流嶼 | 個人現金流與資產",
+  "short_name": "金流嶼",
   "description": "離線優先個人現金流、訂閱與資產負債管理 PWA",
   "start_url": "/",
   "scope": "/",

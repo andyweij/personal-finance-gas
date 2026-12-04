@@ -104,7 +104,7 @@ export async function readPushDeviceState(): Promise<PushDeviceState> {
 export async function enablePush(publicKey: string, prefs: PushPrefs): Promise<PushPrefs> {
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') {
-    throw new Error(permission === 'denied' ? '通知權限被拒絕了，請到系統設定允許「財務管家」的通知' : '沒有允許通知');
+    throw new Error(permission === 'denied' ? '通知權限被拒絕了，請到系統設定允許「金流嶼」的通知' : '沒有允許通知');
   }
   const reg = await registration();
   let sub = await reg.pushManager.getSubscription();
