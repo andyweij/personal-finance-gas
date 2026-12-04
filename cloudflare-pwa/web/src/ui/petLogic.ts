@@ -7,7 +7,8 @@ export const PET_STORAGE_KEY = 'finance_pet_enabled';
 export const PET_NAME = '小平安';
 
 /** web/public/pet/ 底下的圖檔（去背的 webp，全部同尺寸、同一個腳底基準） */
-export type PetPose = 'idle' | 'waving' | 'jumping' | 'review';
+/** sleep：閉眼打瞌睡（v2.14.1，由往下看的 look-180 修圖：眼睛改成閉上） */
+export type PetPose = 'idle' | 'waving' | 'jumping' | 'review' | 'sleep';
 /** 16 個視線方向：0 = 往上看，順時針每 22.5 度一張（以螢幕方向為準） */
 export const PET_LOOK_FRAMES = [
   '000', '022', '045', '067', '090', '112', '135', '157',
@@ -16,7 +17,7 @@ export const PET_LOOK_FRAMES = [
 export type PetLookFrame = (typeof PET_LOOK_FRAMES)[number];
 export type PetSprite = PetPose | `look-${PetLookFrame}`;
 
-export const PET_POSES: PetPose[] = ['idle', 'waving', 'jumping', 'review'];
+export const PET_POSES: PetPose[] = ['idle', 'waving', 'jumping', 'review', 'sleep'];
 export const PET_ALL_SPRITES: PetSprite[] = [...PET_POSES, ...PET_LOOK_FRAMES.map((f) => `look-${f}` as const)];
 
 export function petSpriteUrl(sprite: PetSprite): string {

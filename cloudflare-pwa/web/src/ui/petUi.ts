@@ -10,7 +10,7 @@
  * - 打開 App／解鎖時揮手打招呼；記一筆收入會跳起來；超支時垂頭喪氣；打開總覽時托著下巴思考。
  * - 捲動畫面時變半透明、點不到，停下來再恢復，不會擋住要點的東西。
  * - 閒著時輪流換姿勢：歪頭、抬頭看、托下巴想事情、小揮手、伸懶腰、抖一抖、轉身（左右翻面）；
- *   一陣子沒操作會低頭打瞌睡（Zzz），點畫面就醒來。
+ *   一陣子沒操作（或選單按「去睡覺」）會先往下看、點兩下頭，再閉上眼睛睡著，頭上飄出 z；點畫面就醒來伸懶腰。
  *
  * 動畫：兩張圖疊在一起交叉淡入換圖（不會一格一格硬切）；跳躍用 requestAnimationFrame 逐格計算
  * 「蹲下蓄力 → 起跳拉長 → 空中弧線＋身體前傾 → 落地壓扁回彈」，只有在空中時水平移動。
@@ -569,20 +569,51 @@ async function turnAround(run: PetRuntime): Promise<void> {
   backToIdle(run);
 }
 
+/** 打瞌睡：往下看 → 點兩下頭 → 閉上眼睛，頭上飄 z */
 function fallAsleep(run: PetRuntime): void {
   run.sleeping = true;
   run.busyUntil = Number.POSITIVE_INFINITY;
-  run.sprite.classList.add('sleeping');
+  hideBubble(run);
+  const token = ++run.motionToken;
+  const still = () => rt === run && run.sleeping && token === run.motionToken;
   void turnTo(run, 'look-180');
-  say(run, 'Zzz…', 60_000);
+  const nod = (at: number) =>
+    later(run, at, () => {
+      if (!still()) return;
+      animateSprite(
+        run,
+        [
+          { transform: 'translateY(0) rotate(0deg)' },
+          { transform: 'translateY(3px) rotate(2deg)', offset: 0.55 },
+          { transform: 'translateY(0) rotate(0deg)' },
+        ],
+        620
+      );
+    });
+  nod(500);
+  nod(1300);
+  later(run, 2100, () => {
+    if (!still()) return;
+    setPose(run, 'sleep', 380);
+    run.sprite.classList.add('sleeping');
+    run.root.classList.add('asleep');
+  });
+}
+
+/** 清掉睡覺狀態（不播醒來動作） */
+function clearSleep(run: PetRuntime): void {
+  run.sleeping = false;
+  run.motionToken++;
+  run.sprite.classList.remove('sleeping');
+  run.root.classList.remove('asleep');
+  hideBubble(run);
+  run.busyUntil = 0;
 }
 
 function wakeUp(run: PetRuntime): void {
   if (!run.sleeping) return;
-  run.sleeping = false;
-  run.sprite.classList.remove('sleeping');
-  hideBubble(run);
-  run.busyUntil = 0;
+  clearSleep(run);
+  backToIdle(run);
   stretch(run);
 }
 
@@ -839,10 +870,8 @@ function onDragStart(run: PetRuntime, e: PointerEvent): void {
   if (e.button !== 0 || isConcealed()) return;
   run.lastActivity = Date.now();
   if (run.sleeping) {
-    run.sleeping = false;
-    run.sprite.classList.remove('sleeping');
-    hideBubble(run);
-    run.busyUntil = 0;
+    clearSleep(run);
+    backToIdle(run);
   }
   e.preventDefault(); // no text selection / image drag ghost
   run.sprite.setPointerCapture(e.pointerId);
@@ -957,6 +986,14 @@ function mount(): void {
   const frames: [HTMLImageElement, HTMLImageElement] = [makeFrame(true), makeFrame(false)];
   body.appendChild(sprite);
   root.appendChild(bubble);
+  const zzz = document.createElement('div');
+  zzz.className = 'pet-zzz';
+  for (const ch of ['z', 'z', 'Z']) {
+    const z = document.createElement('span');
+    z.textContent = ch;
+    zzz.appendChild(z);
+  }
+  root.appendChild(zzz);
   root.appendChild(body);
   document.body.appendChild(root);
 

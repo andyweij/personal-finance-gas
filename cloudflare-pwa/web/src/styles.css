@@ -3645,6 +3645,32 @@ body.memo-sheet-open { overflow: hidden; }
   .pet-buddy, .pet-bubble, .pet-frame { transition: none; }
 }
 
+/* v2.14.1: 睡著時頭上慢慢飄起的 z（取代原本的 Zzz 對話框） */
+.pet-zzz { position: absolute; left: 40px; top: -2px; width: 34px; height: 44px; pointer-events: none; }
+.pet-zzz span {
+  position: absolute; left: 0; bottom: 0; font-weight: 800; font-family: ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
+  color: var(--primary); opacity: 0;
+  text-shadow: 0 0 3px var(--surface), 0 0 6px var(--surface);
+}
+.pet-buddy.asleep .pet-zzz span { animation: petZzz 3.6s ease-in-out infinite; }
+.pet-zzz span:nth-child(1) { font-size: 13px; }
+.pet-zzz span:nth-child(2) { font-size: 17px; }
+.pet-zzz span:nth-child(3) { font-size: 22px; }
+.pet-buddy.asleep .pet-zzz span:nth-child(2) { animation-delay: 1.2s; }
+.pet-buddy.asleep .pet-zzz span:nth-child(3) { animation-delay: 2.4s; }
+@keyframes petZzz {
+  0% { opacity: 0; transform: translate(0, 0) rotate(-8deg); }
+  20% { opacity: 0.9; }
+  80% { opacity: 0.6; }
+  100% { opacity: 0; transform: translate(16px, -34px) rotate(8deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pet-buddy.asleep .pet-zzz span { animation: none; opacity: 0.8; }
+  .pet-buddy.asleep .pet-zzz span:nth-child(1) { transform: translate(0, 0); }
+  .pet-buddy.asleep .pet-zzz span:nth-child(2) { transform: translate(8px, -14px); }
+  .pet-buddy.asleep .pet-zzz span:nth-child(3) { transform: translate(16px, -30px); }
+}
+
 /* v2.13.0: 設定 → 通知（web/src/ui/pushUi.ts） */
 .push-body { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
 .push-body > .btn { align-self: flex-start; }
