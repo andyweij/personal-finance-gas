@@ -8,7 +8,14 @@ import {
   PET_ALL_SPRITES,
   PET_STORAGE_KEY,
   isIncomeType,
+  isPetDrag,
   lookFrameForOffset,
+  normalizePetPosition,
+  petFractionToPosition,
+  petPositionToFraction,
+  petTurnPath,
+  readPetPosition,
+  writePetPosition,
   petEntryMessage,
   petMoodFromBudget,
   petRoamTarget,
@@ -23,6 +30,7 @@ function memoryStorage(initial: Record<string, string> = {}) {
   return {
     getItem: (k: string) => (data.has(k) ? data.get(k)! : null),
     setItem: (k: string, v: string) => void data.set(k, v),
+    removeItem: (k: string) => void data.delete(k),
     data,
   };
 }
@@ -120,5 +128,60 @@ describe('sprite files', () => {
     for (const s of PET_ALL_SPRITES) {
       expect(existsSync(resolve(__dirname, '../web/public', petSpriteUrl(s).slice(1))), s).toBe(true);
     }
+  });
+});
+
+describe('petTurnPath', () => {
+  it('turns one 22.5° step at a time the short way round', () => {
+    expect(petTurnPath('look-000', 'look-067')).toEqual(['look-022', 'look-045', 'look-067']);
+    expect(petTurnPath('look-022', 'look-315')).toEqual(['look-000', 'look-337', 'look-315']);
+    expect(petTurnPath('look-090', 'look-270')).toHaveLength(8);
+    expect(petTurnPath('look-090', 'look-090')).toEqual([]);
+  });
+
+  it('eases in from and out to a front-facing pose', () => {
+    expect(petTurnPath('idle', 'look-090')).toEqual(['look-045', 'look-067', 'look-090']);
+    expect(petTurnPath('idle', 'look-180')).toEqual(['look-180']);
+    expect(petTurnPath('idle', 'look-157')).toEqual(['look-180', 'look-157']);
+    expect(petTurnPath('look-090', 'idle')).toEqual(['look-067', 'look-045', 'idle']);
+    expect(petTurnPath('look-202', 'review')).toEqual(['look-180', 'review']);
+    expect(petTurnPath('idle', 'waving')).toEqual(['waving']);
+  });
+
+  it('always ends on the target', () => {
+    for (const from of PET_ALL_SPRITES) {
+      for (const to of PET_ALL_SPRITES) {
+        const path = petTurnPath(from, to);
+        if (from === to) expect(path).toEqual([]);
+        else expect(path[path.length - 1]).toBe(to);
+      }
+    }
+  });
+});
+
+describe('dragged position', () => {
+  it('is stored as a fraction and survives a different screen size', () => {
+    const s = memoryStorage();
+    expect(readPetPosition(s)).toBeNull();
+    const frac = petPositionToFraction(150, 200, 300, 400);
+    expect(frac).toEqual({ fx: 0.5, fy: 0.5 });
+    writePetPosition(s, frac);
+    const back = readPetPosition(s)!;
+    expect(petFractionToPosition(back, 600, 800)).toEqual({ x: 300, y: 400 });
+    writePetPosition(s, null);
+    expect(readPetPosition(s)).toBeNull();
+  });
+
+  it('clamps and rejects bad values', () => {
+    expect(petPositionToFraction(-50, 9999, 300, 400)).toEqual({ fx: 0, fy: 1 });
+    expect(petPositionToFraction(10, 10, 0, 0)).toEqual({ fx: 0, fy: 0 });
+    expect(normalizePetPosition({ fx: 2, fy: -1 })).toEqual({ fx: 1, fy: 0 });
+    expect(normalizePetPosition({ fx: 'a', fy: 0 })).toBeNull();
+    expect(readPetPosition(memoryStorage({ finance_pet_position: 'not json' }))).toBeNull();
+  });
+
+  it('tells a tap from a drag', () => {
+    expect(isPetDrag(3, 3)).toBe(false);
+    expect(isPetDrag(8, 0)).toBe(true);
   });
 });
