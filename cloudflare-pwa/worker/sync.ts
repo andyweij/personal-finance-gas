@@ -2,6 +2,7 @@ import { normalizeRecurringPostDay } from '../shared/recurring';
 import { DEFAULT_BUDGET_SCOPE, isDefaultBudgetScope, normalizeBudgetScope } from '../shared/budget';
 import { MEMO_MAX_PER_USER, normalizeMemoColor, normalizeMemoLinks, normalizeMemoTags, validateMemoInput } from '../shared/memo';
 import { createEmptyCashSplitState, isEmptyCashSplitState, normalizeCashSplitState } from '../shared/cashSplit';
+import { parseNetWorthBreakdown, serializeNetWorthBreakdown } from '../shared/netWorthCustom';
 import { atomicGroupKeyOf, orderMutationsByDependencies } from '../shared/syncOrder';
 import type { FxRateSource } from '../shared/currency';
 import { countD1Queries } from './d1Budget';
@@ -646,6 +647,8 @@ function mapNetWorthRow(r: Record<string, unknown>): NetWorthHistory {
     savingsRate: Number(r.savings_rate),
     note: String(r.note || ''),
     updatedAt: String(r.updated_at),
+    // v2.11.0 (0031): per-sub-category values; null before the migration or for older snapshots
+    breakdown: parseNetWorthBreakdown(r.breakdown_json),
   };
 }
 
@@ -924,6 +927,16 @@ const RECURRING_POST_DAY_MIGRATION_ERROR =
 async function hasAssetCreditCardColumns(db: D1Database): Promise<boolean> {
   try {
     await db.prepare('SELECT is_credit_card FROM asset_items LIMIT 0').all();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** v2.11.0: whether migration 0031 (networth_history.breakdown_json) has been applied */
+async function hasNetworthBreakdownColumn(db: D1Database): Promise<boolean> {
+  try {
+    await db.prepare('SELECT breakdown_json FROM networth_history LIMIT 0').all();
     return true;
   } catch {
     return false;
@@ -4275,6 +4288,7 @@ export async function importFullSnapshot(
       monthlyConsumption: num(h.monthlyConsumption),
       savingsRate: toSafeNumber(h.savingsRate, 0),
       note: typeof h.note === 'string' ? h.note : '',
+      breakdownJson: serializeNetWorthBreakdown(parseNetWorthBreakdown(h.breakdown)),
     };
   });
 
@@ -4718,11 +4732,15 @@ export async function importFullSnapshot(
   );
 
   if (validatedHistory.length > 0) {
-    const historySelectCols = Array.from({ length: 13 }, (_, i) => `json_extract(value, '$[${i}]')`).join(', ');
-    const historySql = `INSERT OR REPLACE INTO networth_history (user_id, year_month, snapshot_date, total_assets, total_liabilities, net_worth, high_liquidity_assets, investment_assets, insurance_assets, monthly_income, monthly_consumption, savings_rate, note, updated_at, change_seq) SELECT ?, ${historySelectCols}, ${CURR_SEQ_SQL} FROM json_each(?) WHERE true`;
+    // v2.11.0: breakdown_json (0031) is derived detail — on a database without the column it is left out
+    const hasBreakdown = await hasNetworthBreakdownColumn(db);
+    const historyColCount = hasBreakdown ? 14 : 13;
+    const historySelectCols = Array.from({ length: historyColCount }, (_, i) => `json_extract(value, '$[${i}]')`).join(', ');
+    const historySql = `INSERT OR REPLACE INTO networth_history (user_id, year_month, snapshot_date, total_assets, total_liabilities, net_worth, high_liquidity_assets, investment_assets, insurance_assets, monthly_income, monthly_consumption, savings_rate, note, updated_at${hasBreakdown ? ', breakdown_json' : ''}, change_seq) SELECT ?, ${historySelectCols}, ${CURR_SEQ_SQL} FROM json_each(?) WHERE true`;
     const historyRows = validatedHistory.map((h) => [
       h.yearMonth, h.snapshotDate, h.totalAssets, h.totalLiabilities, h.netWorth, h.highLiquidityAssets,
       h.investmentAssets, h.insuranceAssets, h.monthlyIncome, h.monthlyConsumption, h.savingsRate, h.note, nowIso,
+      ...(hasBreakdown ? [h.breakdownJson] : []),
     ]);
     for (let i = 0; i < historyRows.length; i += IMPORT_CHUNK_ROWS) {
       const chunk = historyRows.slice(i, i + IMPORT_CHUNK_ROWS);

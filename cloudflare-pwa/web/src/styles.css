@@ -3507,3 +3507,15 @@ body.memo-sheet-open { overflow: hidden; }
 .cs-income-total { display: flex; justify-content: space-between; align-items: baseline; margin-top: 10px; padding-top: 8px; border-top: 0.5px solid var(--sep); }
 .cs-income-total strong { font-size: 18px; }
 #csAddIncomeBtn { white-space: nowrap; flex: none; }
+
+/* v2.11.0: 自訂淨資產統計 */
+.nw-detail-grid.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ledger-summary-v.custom { color: var(--warning); }
+.nw-custom-editor {
+  background: var(--surface-alt);
+  border-radius: 13px;
+  padding: 10px 12px 2px;
+}
+.nw-custom-editor .chip-group { margin-bottom: 10px; }
+.nw-custom-presets { padding-bottom: 10px; border-bottom: 0.5px solid var(--sep); }
+.nw-custom-note { font-size: 11.5px; line-height: 1.45; margin-bottom: 10px; }

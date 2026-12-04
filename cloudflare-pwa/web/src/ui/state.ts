@@ -66,6 +66,8 @@ export interface AppUiState {
   networthChartMode: 'line' | 'area';
   networthChartRange: '12m' | 'all';
   networthChartSelectedYm: string | null;
+  /** v2.11.0: 自訂淨資產統計的勾選面板是否展開 */
+  networthCustomEditorOpen: boolean;
   stocksSubtab: 'holdings' | 'watchlist';
   dividendCalendarYear: number;
   dividendCalendarSelectedMonth: number | null;

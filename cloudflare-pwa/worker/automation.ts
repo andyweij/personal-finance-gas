@@ -27,6 +27,7 @@ import {
   monthsBetweenYm,
 } from '../shared/creditCard';
 import { assertUserId, ensureAppSettings, exportFullSnapshot } from './sync';
+import { serializeNetWorthBreakdown } from '../shared/netWorthCustom';
 
 /**
  * Calendar date of `date` in the app time zone. v1.8.13: uses Intl.DateTimeFormat with APP_TIMEZONE (env var,
@@ -356,6 +357,11 @@ export async function runMonthEndSnapshotD1(
   let highLiquidityAssets = 0;
   let investmentAssets = 0;
   let insuranceAssets = 0;
+  // v2.11.0 (0031): TWD value per sub-category, for the custom net-worth statistic
+  const breakdownAssets: Record<string, number> = {};
+  const breakdownLiabilities: Record<string, number> = {};
+  const subKey = (item: { subCategory?: string }, fallback: string) =>
+    String(item.subCategory || '').trim() || fallback;
 
   for (const item of full.assetItems) {
     if (!isAssetIncludedInNetWorth(item, full.ledgers)) continue;
@@ -387,6 +393,8 @@ export async function runMonthEndSnapshotD1(
     if (twdValue === 0) continue;
     if (item.majorType === '資產') {
       totalAssets += twdValue;
+      const k = subKey(item, '其他資產');
+      breakdownAssets[k] = (breakdownAssets[k] || 0) + twdValue;
       if (item.liquidity === '高流動' || item.isLinkedSavings) highLiquidityAssets += twdValue;
       if (
         item.subCategory === '台股' ||
@@ -399,10 +407,13 @@ export async function runMonthEndSnapshotD1(
       if (item.subCategory === '保單(保價金)') insuranceAssets += twdValue;
     } else if (item.majorType === '負債') {
       totalLiabilities += twdValue;
+      const k = subKey(item, '其他負債');
+      breakdownLiabilities[k] = (breakdownLiabilities[k] || 0) + twdValue;
     }
   }
 
   const netWorth = Math.round(totalAssets - totalLiabilities);
+  const breakdownJson = serializeNetWorthBreakdown({ assets: breakdownAssets, liabilities: breakdownLiabilities });
 
   let monthlyIncome = 0;
   let monthlyCoreExpense = 0;
@@ -436,37 +447,45 @@ export async function runMonthEndSnapshotD1(
     .first();
   const updated = Boolean(existing);
 
-  await db.batch([
-    db
-      .prepare('INSERT OR IGNORE INTO user_sync_state (user_id, change_seq, data_epoch, updated_at) VALUES (?, 0, 1, ?)')
-      .bind(uid, nowIso),
-    db
-      .prepare('UPDATE user_sync_state SET change_seq = change_seq + 1, updated_at = ? WHERE user_id = ?')
-      .bind(nowIso, uid),
-    db
-      .prepare(
-        `INSERT OR REPLACE INTO networth_history
-          (user_id, year_month, snapshot_date, total_assets, total_liabilities, net_worth, high_liquidity_assets, investment_assets, insurance_assets, monthly_income, monthly_consumption, savings_rate, note, updated_at, change_seq)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT change_seq FROM user_sync_state WHERE user_id = ?), 0))`
-      )
-      .bind(
-        uid,
-        yearMonth,
-        parts.ymd,
-        Math.round(totalAssets),
-        Math.round(totalLiabilities),
-        netWorth,
-        Math.round(highLiquidityAssets),
-        Math.round(investmentAssets),
-        Math.round(insuranceAssets),
-        Math.round(monthlyIncome),
-        totalConsumption,
-        savingsRate,
-        `自動快照 @ ${parts.ymd}`,
-        nowIso,
-        uid
-      ),
-  ]);
+  const values = [
+    uid,
+    yearMonth,
+    parts.ymd,
+    Math.round(totalAssets),
+    Math.round(totalLiabilities),
+    netWorth,
+    Math.round(highLiquidityAssets),
+    Math.round(investmentAssets),
+    Math.round(insuranceAssets),
+    Math.round(monthlyIncome),
+    totalConsumption,
+    savingsRate,
+    `自動快照 @ ${parts.ymd}`,
+    nowIso,
+  ];
+  const writeSnapshot = (withBreakdown: boolean) =>
+    db.batch([
+      db
+        .prepare('INSERT OR IGNORE INTO user_sync_state (user_id, change_seq, data_epoch, updated_at) VALUES (?, 0, 1, ?)')
+        .bind(uid, nowIso),
+      db
+        .prepare('UPDATE user_sync_state SET change_seq = change_seq + 1, updated_at = ? WHERE user_id = ?')
+        .bind(nowIso, uid),
+      db
+        .prepare(
+          `INSERT OR REPLACE INTO networth_history
+            (user_id, year_month, snapshot_date, total_assets, total_liabilities, net_worth, high_liquidity_assets, investment_assets, insurance_assets, monthly_income, monthly_consumption, savings_rate, note, updated_at${withBreakdown ? ', breakdown_json' : ''}, change_seq)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${withBreakdown ? ', ?' : ''}, COALESCE((SELECT change_seq FROM user_sync_state WHERE user_id = ?), 0))`
+        )
+        .bind(...values, ...(withBreakdown ? [breakdownJson] : []), uid),
+    ]);
+  try {
+    await writeSnapshot(true);
+  } catch (err) {
+    // v2.11.0: migration 0031 not applied yet — keep writing the totals (the batch is atomic, nothing was written)
+    if (!/breakdown_json/i.test(String((err as Error)?.message || err))) throw err;
+    await writeSnapshot(false);
+  }
 
   return {
     yearMonth,

@@ -1,8 +1,38 @@
 import { computeNetWorthTrendSeries, type NetWorthTrendPoint } from '../../../shared/analytics';
+import {
+  DEFAULT_NET_WORTH_CUSTOM_SELECTION,
+  INVESTMENT_SUB_CATEGORIES,
+  describeNetWorthCustomSelection,
+  listNetWorthCustomCategories,
+  normalizeNetWorthCustomSelection,
+  type NetWorthCustomSelection,
+} from '../../../shared/netWorthCustom';
 import { fmtMoney, fmtPct } from './helpers';
 import type { UiContext } from './state';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** v2.11.0: 自訂淨資產統計的勾選只存在這台裝置 */
+const CUSTOM_SELECTION_STORAGE_KEY = 'finance_nw_custom_selection';
+const CUSTOM_LINE_COLOR = 'var(--warning-bar)';
+
+function loadCustomSelection(): NetWorthCustomSelection {
+  try {
+    const raw = localStorage.getItem(CUSTOM_SELECTION_STORAGE_KEY);
+    if (raw) return normalizeNetWorthCustomSelection(JSON.parse(raw));
+  } catch {
+    // ignore unreadable storage
+  }
+  return normalizeNetWorthCustomSelection(null);
+}
+
+function saveCustomSelection(sel: NetWorthCustomSelection): void {
+  try {
+    localStorage.setItem(CUSTOM_SELECTION_STORAGE_KEY, JSON.stringify(sel));
+  } catch {
+    // storage unavailable: the choice lasts until reload
+  }
+}
 
 function svgEl<K extends keyof SVGElementTagNameMap>(
   tag: K,
@@ -48,6 +78,7 @@ function buildLineChartSvg(
   const allVals: number[] = [];
   for (const p of points) {
     allVals.push(p.netWorth, p.totalAssets, p.totalLiabilities);
+    if (p.customNetWorth !== null) allVals.push(p.customNetWorth);
   }
   let minVal = Math.min(...allVals, 0);
   let maxVal = Math.max(...allVals, 1);
@@ -148,6 +179,30 @@ function buildLineChartSvg(
       );
     }
 
+    // v2.11.0: custom net worth (skips months an older snapshot cannot provide)
+    let customPath = '';
+    let penDown = false;
+    points.forEach((p, i) => {
+      if (p.customNetWorth === null) {
+        penDown = false;
+        return;
+      }
+      customPath += `${penDown ? 'L' : 'M'} ${xAt(i).toFixed(1)} ${yAt(p.customNetWorth).toFixed(1)} `;
+      penDown = true;
+    });
+    if (customPath) {
+      svg.appendChild(
+        svgEl('path', {
+          d: customPath.trim(),
+          fill: 'none',
+          stroke: CUSTOM_LINE_COLOR,
+          'stroke-width': 2,
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
+        })
+      );
+    }
+
     // Net Worth main solid line
     svg.appendChild(
       svgEl('path', {
@@ -192,6 +247,19 @@ function buildLineChartSvg(
           'stroke-width': 1,
           'stroke-dasharray': '2 2',
           opacity: 0.6,
+        })
+      );
+    }
+
+    if (p.customNetWorth !== null) {
+      svg.appendChild(
+        svgEl('circle', {
+          cx: cx.toFixed(1),
+          cy: yAt(p.customNetWorth).toFixed(1),
+          r: isSel ? 4 : 2.4,
+          fill: isSel ? CUSTOM_LINE_COLOR : 'var(--surface)',
+          stroke: CUSTOM_LINE_COLOR,
+          'stroke-width': 1.6,
         })
       );
     }
@@ -399,7 +467,9 @@ export function renderNetWorthChartCard(ctx: UiContext, container: HTMLElement):
   const masked = ctx.state.masked;
   const range = ctx.state.networthChartRange;
   const mode = ctx.state.networthChartMode;
-  const trend = computeNetWorthTrendSeries(snap.netWorthHistory || [], range);
+  const customSel = loadCustomSelection();
+  const customLabel = describeNetWorthCustomSelection(customSel);
+  const trend = computeNetWorthTrendSeries(snap.netWorthHistory || [], range, mode === 'line' ? customSel : null);
 
   container.innerHTML = '';
   if (!trend.points.length) {
@@ -445,6 +515,22 @@ export function renderNetWorthChartCard(ctx: UiContext, container: HTMLElement):
   }
   titleWrap.appendChild(title);
   titleWrap.appendChild(sub);
+  if (mode === 'line' && trend.customDeltaAmount !== null) {
+    const sub2 = document.createElement('div');
+    sub2.className = 'muted tnum';
+    const d = trend.customDeltaAmount;
+    const sign = d > 0 ? '+' : '';
+    const pctPart = trend.customDeltaPct !== null && !masked ? ` (${fmtPct(trend.customDeltaPct, 1, true)})` : '';
+    sub2.textContent = masked ? `${customLabel}：•••••` : `${customLabel}：${sign}${fmtMoney(d, false)}${pctPart}`;
+    sub2.style.color = masked
+      ? 'var(--text-secondary)'
+      : d > 0
+        ? 'var(--pos)'
+        : d < 0
+          ? 'var(--neg)'
+          : 'var(--text-secondary)';
+    titleWrap.appendChild(sub2);
+  }
 
   const controls = document.createElement('div');
   controls.className = 'nw-chart-controls';
@@ -485,9 +571,33 @@ export function renderNetWorthChartCard(ctx: UiContext, container: HTMLElement):
 
   controls.appendChild(modeSeg);
   controls.appendChild(rangeSeg);
+  if (mode === 'line') {
+    const customSeg = document.createElement('div');
+    customSeg.className = 'mini-seg';
+    const customBtn = document.createElement('button');
+    customBtn.type = 'button';
+    customBtn.className = 'mini-seg-btn' + (ctx.state.networthCustomEditorOpen ? ' active' : '');
+    customBtn.textContent = '自訂統計';
+    customBtn.setAttribute('aria-expanded', String(ctx.state.networthCustomEditorOpen));
+    customBtn.addEventListener('click', () => {
+      ctx.state.networthCustomEditorOpen = !ctx.state.networthCustomEditorOpen;
+      renderNetWorthChartCard(ctx, container);
+    });
+    customSeg.appendChild(customBtn);
+    controls.appendChild(customSeg);
+  }
   head.appendChild(titleWrap);
   head.appendChild(controls);
   container.appendChild(head);
+
+  if (mode === 'line' && ctx.state.networthCustomEditorOpen) {
+    container.appendChild(
+      buildCustomEditor(customSel, snap.netWorthHistory || [], trend.points.length, trend.customPointCount, (next) => {
+        saveCustomSelection(next);
+        renderNetWorthChartCard(ctx, container);
+      })
+    );
+  }
 
   // Legend
   const legend = document.createElement('div');
@@ -498,6 +608,7 @@ export function renderNetWorthChartCard(ctx: UiContext, container: HTMLElement):
           { color: 'var(--primary)', label: '淨資產' },
           { color: 'var(--pos-bar)', label: '總資產' },
           { color: 'var(--neg-bar)', label: '總負債' },
+          ...(trend.customPointCount > 0 ? [{ color: CUSTOM_LINE_COLOR, label: customLabel }] : []),
         ]
       : [
           { color: '#34C759', label: '高流動' },
@@ -543,19 +654,24 @@ export function renderNetWorthChartCard(ctx: UiContext, container: HTMLElement):
   detail.appendChild(dHead);
 
   const dGrid = document.createElement('div');
-  dGrid.className = 'nw-detail-grid';
   const pairs: Array<[string, string, string]> =
     mode === 'line'
       ? [
           ['淨資產', fmtMoney(selectedPoint.netWorth, masked), masked ? '' : selectedPoint.netWorth >= 0 ? 'pos' : 'neg'],
           ['總資產', fmtMoney(selectedPoint.totalAssets, masked), ''],
           ['總負債', fmtMoney(selectedPoint.totalLiabilities, masked), masked ? '' : selectedPoint.totalLiabilities > 0 ? 'neg' : ''],
+          [
+            customLabel,
+            selectedPoint.customNetWorth === null ? '—' : fmtMoney(selectedPoint.customNetWorth, masked),
+            masked || selectedPoint.customNetWorth === null ? '' : 'custom',
+          ],
         ]
       : [
           ['高流動', fmtMoney(selectedPoint.highLiquidityAssets, masked), ''],
           ['投資資產', fmtMoney(selectedPoint.investmentAssets, masked), 'inv'],
           ['保單 / 其他', fmtMoney(selectedPoint.insuranceAssets + selectedPoint.otherAssets, masked), ''],
         ];
+  dGrid.className = 'nw-detail-grid' + (pairs.length === 4 ? ' four' : '');
   for (const [k, v, cls] of pairs) {
     const cell = document.createElement('div');
     cell.className = 'nw-detail-cell';
@@ -571,4 +687,77 @@ export function renderNetWorthChartCard(ctx: UiContext, container: HTMLElement):
   }
   detail.appendChild(dGrid);
   container.appendChild(detail);
+}
+
+function sameMembers(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && b.every((x) => a.includes(x));
+}
+
+/** v2.11.0: 選擇要計入自訂淨資產的資產／負債細分類 */
+function buildCustomEditor(
+  sel: NetWorthCustomSelection,
+  history: Parameters<typeof listNetWorthCustomCategories>[0],
+  pointCount: number,
+  customPointCount: number,
+  onChange: (next: NetWorthCustomSelection) => void
+): HTMLElement {
+  const cats = listNetWorthCustomCategories(history);
+  const wrap = document.createElement('div');
+  wrap.className = 'nw-custom-editor';
+
+  const presets = document.createElement('div');
+  presets.className = 'chip-group nw-custom-presets';
+  const presetDefs: Array<[string, NetWorthCustomSelection]> = [
+    ['不含投資', { ...DEFAULT_NET_WORTH_CUSTOM_SELECTION, excludedAssets: [...INVESTMENT_SUB_CATEGORIES] }],
+    ['不含股票', { excludedAssets: ['台股', '美股/ETF'], excludedLiabilities: [] }],
+    ['全部', { excludedAssets: [], excludedLiabilities: [] }],
+  ];
+  for (const [label, preset] of presetDefs) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    const active =
+      sameMembers(sel.excludedAssets, preset.excludedAssets) &&
+      sameMembers(sel.excludedLiabilities, preset.excludedLiabilities);
+    b.className = 'chip-btn' + (active ? ' active' : '');
+    b.textContent = label;
+    b.addEventListener('click', () =>
+      onChange({ excludedAssets: [...preset.excludedAssets], excludedLiabilities: [...preset.excludedLiabilities] })
+    );
+    presets.appendChild(b);
+  }
+  wrap.appendChild(presets);
+
+  const group = (title: string, list: string[], excluded: string[], key: keyof NetWorthCustomSelection) => {
+    const lbl = document.createElement('span');
+    lbl.className = 'section-label';
+    lbl.textContent = title;
+    wrap.appendChild(lbl);
+    const chips = document.createElement('div');
+    chips.className = 'chip-group';
+    for (const cat of list) {
+      const included = !excluded.includes(cat);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip-btn' + (included ? ' active' : '');
+      b.setAttribute('aria-pressed', String(included));
+      b.textContent = cat;
+      b.addEventListener('click', () => {
+        const nextList = included ? [...excluded, cat] : excluded.filter((c) => c !== cat);
+        onChange({ ...sel, [key]: nextList });
+      });
+      chips.appendChild(b);
+    }
+    wrap.appendChild(chips);
+  };
+  group('計入的資產（點選切換）', cats.assets, sel.excludedAssets, 'excludedAssets');
+  group('扣除的負債（點選切換）', cats.liabilities, sel.excludedLiabilities, 'excludedLiabilities');
+
+  const note = document.createElement('div');
+  note.className = 'muted nw-custom-note';
+  note.textContent =
+    customPointCount < pointCount
+      ? `有 ${pointCount - customPointCount} 個月的快照是 v2.11.0 之前記錄的，只存了合計，這個組合算不出來，圖上會略過。投資類（台股、美股/ETF、中信基金、結構性商品）整組勾選或整組不勾、保單、負債全部扣或全部不扣，舊快照才算得出來。`
+      : '勾選只存在這台裝置。之後的月底快照會記錄每個分類的金額。';
+  wrap.appendChild(note);
+  return wrap;
 }

@@ -1,6 +1,7 @@
 import { STOCK_TX_TYPES } from './constants';
 import { resolveFxRate, type FxRateSource } from './currency';
 import { roundTo } from './format';
+import { computeCustomNetWorth, type NetWorthCustomSelection } from './netWorthCustom';
 import type {
   AssetItem,
   CashFlowLog,
@@ -32,6 +33,8 @@ export interface NetWorthTrendPoint {
   insuranceAssets: number;
   otherAssets: number;
   savingsRate: number;
+  /** v2.11.0: 依自訂勾選計算的淨資產；未傳入勾選或舊快照無法算出時為 null */
+  customNetWorth: number | null;
 }
 
 export interface NetWorthTrendSummary {
@@ -40,6 +43,11 @@ export interface NetWorthTrendSummary {
   endNetWorth: number;
   deltaAmount: number;
   deltaPct: number | null;
+  /** v2.11.0: 期間內第一個到最後一個有值的自訂淨資產變化；不足 2 點為 null */
+  customDeltaAmount: number | null;
+  customDeltaPct: number | null;
+  /** 有自訂淨資產數值的點數 */
+  customPointCount: number;
   minNetWorth: number;
   maxNetWorth: number;
   maxTotalAssets: number;
@@ -47,7 +55,8 @@ export interface NetWorthTrendSummary {
 
 export function computeNetWorthTrendSeries(
   history: NetWorthHistory[],
-  range: '12m' | 'all' = '12m'
+  range: '12m' | 'all' = '12m',
+  customSelection?: NetWorthCustomSelection | null
 ): NetWorthTrendSummary {
   const byYm = new Map<string, NetWorthHistory>();
   for (const h of history || []) {
@@ -92,6 +101,7 @@ export function computeNetWorthTrendSeries(
       insuranceAssets,
       otherAssets,
       savingsRate: Number.isFinite(Number(h.savingsRate)) ? Number(h.savingsRate) : 0,
+      customNetWorth: customSelection ? computeCustomNetWorth(h, customSelection) : null,
     };
   });
 
@@ -102,6 +112,9 @@ export function computeNetWorthTrendSeries(
       endNetWorth: 0,
       deltaAmount: 0,
       deltaPct: null,
+      customDeltaAmount: null,
+      customDeltaPct: null,
+      customPointCount: 0,
       minNetWorth: 0,
       maxNetWorth: 0,
       maxTotalAssets: 0,
@@ -113,6 +126,15 @@ export function computeNetWorthTrendSeries(
   const deltaAmount = roundTo(endNetWorth - startNetWorth, 0);
   const deltaPct =
     points.length >= 2 && startNetWorth > 0 ? roundTo((deltaAmount / startNetWorth) * 100, 1) : null;
+
+  const customVals = points.map((p) => p.customNetWorth).filter((v): v is number => v !== null);
+  let customDeltaAmount: number | null = null;
+  let customDeltaPct: number | null = null;
+  if (customVals.length >= 2) {
+    const first = customVals[0];
+    customDeltaAmount = roundTo(customVals[customVals.length - 1] - first, 0);
+    customDeltaPct = first > 0 ? roundTo((customDeltaAmount / first) * 100, 1) : null;
+  }
 
   let minNetWorth = points[0].netWorth;
   let maxNetWorth = points[0].netWorth;
@@ -129,6 +151,9 @@ export function computeNetWorthTrendSeries(
     endNetWorth,
     deltaAmount,
     deltaPct,
+    customDeltaAmount,
+    customDeltaPct,
+    customPointCount: customVals.length,
     minNetWorth,
     maxNetWorth,
     maxTotalAssets,
