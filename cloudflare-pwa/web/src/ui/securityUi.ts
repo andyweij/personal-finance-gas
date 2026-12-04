@@ -31,7 +31,7 @@ import {
   showToast, bindSubmit } from './helpers';
 import { APP_VERSION, BUILD_COMMIT, DB_SCHEMA_VERSION } from '../version';
 import { getCurrentUiVariant } from './uiVariant';
-import { isPetEnabled, setPetEnabled } from './petUi';
+import { hasCustomPetPosition, isPetEnabled, resetPetPosition, setPetEnabled } from './petUi';
 import { THEME_OPTIONS, applyTheme, readTheme, writeTheme } from './themeLogic';
 import type { UiContext } from './state';
 import { applyAuthMetaToState } from './state';
@@ -908,7 +908,7 @@ export function openSecurityModal(ctx: UiContext): void {
   const petSub = document.createElement('div');
   petSub.className = 'muted';
   petSub.style.cssText = 'font-size:11px;margin-bottom:10px';
-  petSub.textContent = '在畫面底部走來走去的巴哥犬：會看向你點的地方，點牠會跳一下，心情跟著本月預算。';
+  petSub.textContent = '在畫面上走來走去的巴哥犬：會看向你點的地方，點牠會跳一下，按住可以拖到任何地方，心情跟著本月預算。';
   const petSeg = document.createElement('div');
   petSeg.className = 'mini-seg';
   petSeg.setAttribute('role', 'radiogroup');
@@ -928,6 +928,17 @@ export function openSecurityModal(ctx: UiContext): void {
         renderPetSeg();
       });
       petSeg.appendChild(b);
+    }
+    if (on && hasCustomPetPosition()) {
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'mini-seg-btn';
+      reset.textContent = '放回底部';
+      reset.addEventListener('click', () => {
+        resetPetPosition();
+        renderPetSeg();
+      });
+      petSeg.appendChild(reset);
     }
   };
   renderPetSeg();
