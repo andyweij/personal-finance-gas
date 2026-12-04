@@ -118,6 +118,16 @@ async function checkPetMenu(page, variant) {
 
 // v2.15.0: AI 一句話記帳 — the backend is mocked: status says a key is set, quick-entry returns two entries
 async function mockAi(page) {
+  // v2.18.0 問問帳本: the AI only returns conditions; the app adds up its own entries
+  await page.route('**/api/ai/ledger-query', (route) =>
+    route.fulfill({
+      json: {
+        usedToday: 5,
+        dailyLimit: 60,
+        query: { title: '吃飯花了多少', dateFrom: null, dateTo: null, types: [], categories: ['餐飲', '不存在'], keywords: [], account: null, minAmount: null, maxAmount: null, metric: 'expense', groupBy: 'month', sort: 'date' },
+      },
+    })
+  );
   await page.route('**/api/ai/status', (route) =>
     route.fulfill({ json: { available: true, configured: true, keyHint: 'abcd', model: 'gemini-2.5-flash', defaultModel: 'gemini-2.5-flash', usedToday: 0, dailyLimit: 60 } })
   );
@@ -228,6 +238,33 @@ async function checkAiQuickEntry(page, variant) {
   await page.click('#aiQuickEntrySaveAll');
   await page.waitForTimeout(400);
   check(`${variant}: AI photo thumbnail cleared after saving`, !(await isVisible(page, 'aiQuickEntryThumb')));
+
+  // v2.18.0: 問問帳本 (simple: 首頁 button; classic: 「✨ 問 AI」 next to the ledger search)
+  await closeOverlays(page);
+  if (variant === 'simple') {
+    await page.click('#simpleNav [data-simple-tab="home"]');
+    await page.waitForTimeout(150);
+    await page.click('#homeAiAskBtn');
+  } else {
+    await page.click('#bottomNav .nav-btn[data-tab="log"]');
+    await page.click('#logSubtabBar [data-log-sub="ledger"]');
+    await page.waitForTimeout(150);
+    check('classic: 問 AI button by the ledger search', await isVisible(page, 'ledgerAiAskBtn'));
+    await page.click('#ledgerAiAskBtn');
+  }
+  await page.waitForTimeout(200);
+  await page.fill('#aiAskInput', '吃飯花了多少？');
+  await page.press('#aiAskInput', 'Enter');
+  await page.waitForSelector('#aiAskResult .ai-ask-hero-value', { timeout: 5000 }).catch(() => {});
+  const ask = await page.evaluate(() => ({
+    value: document.querySelector('#aiAskResult .ai-ask-hero-value')?.textContent || '',
+    chips: [...document.querySelectorAll('#aiAskResult .ai-ask-chip')].map((n) => n.textContent).join('|'),
+    warn: document.querySelector('#aiAskResult .ai-draft-warn')?.textContent || '',
+    items: document.querySelectorAll('#aiAskResult .ai-ask-item').length,
+  }));
+  check(`${variant}: 問問帳本 adds up local entries`, /NT\$ [1-9]/.test(ask.value) && ask.items > 0, JSON.stringify(ask));
+  check(`${variant}: 問問帳本 shows the conditions and drops unknown categories`, ask.chips.includes('分類：餐飲') && ask.warn.includes('不存在'), JSON.stringify(ask));
+  await closeOverlays(page);
   await closeOverlays(page);
 }
 

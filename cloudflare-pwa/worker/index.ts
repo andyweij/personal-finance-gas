@@ -98,6 +98,7 @@ import {
   decryptApiKey,
   defaultGeminiModel,
   deleteAiKey,
+  geminiGenerateJson,
   geminiQuickEntry,
   getAiKeyRow,
   getAiUsage,
@@ -109,6 +110,12 @@ import {
   verifyGeminiKey,
 } from './ai';
 import { sanitizeQuickEntryRequest } from '../shared/aiQuickEntry';
+import {
+  GEMINI_LEDGER_QUERY_SCHEMA,
+  buildLedgerQuerySystemPrompt,
+  parseLedgerQuery,
+  sanitizeLedgerQuestion,
+} from '../shared/aiLedgerQuery';
 import { todayInTimeZone } from '../shared/dates';
 import { PUSH_CRON, normalizePushPrefs, testPushPayload } from '../shared/pushNotifications';
 
@@ -1309,26 +1316,68 @@ export function createApp() {
     }
   });
 
+  /**
+   * The shared part of every AI call: the user's own key (decrypted), one request counted against the daily limit,
+   * then `work` calls Gemini and returns its JSON reply plus the tokens it used.
+   */
+  async function withAiKey<T extends object>(
+    c: AppContext,
+    work: (apiKey: string, model: string) => Promise<{ result: T; tokens: number }>
+  ): Promise<T & { usedToday: number; dailyLimit: number }> {
+    const user = c.get('authUser');
+    const row = await getAiKeyRow(c.env.DB, user.id);
+    if (!row) throw new AiError('請先到「設定 → AI 記帳」輸入你的 Gemini 金鑰。', 400);
+    const apiKey = await decryptApiKey(c.env, user.id, row.key_cipher, row.key_iv);
+    const day = aiToday(c);
+    const limit = aiDailyLimit(c.env);
+    const used = await reserveAiRequest(c.env.DB, user.id, day, limit);
+    const { result, tokens } = await work(apiKey, row.model || defaultGeminiModel(c.env));
+    await addAiTokens(c.env.DB, user.id, day, tokens).catch(() => undefined);
+    return { ...result, usedToday: used, dailyLimit: limit };
+  }
+
+  const requireAiAvailable = async (c: AppContext) => {
+    if (!(await isAiAvailable(c.env))) throw new AiError('伺服器尚未設定 AI 加密金鑰（AI_KEY_ENCRYPTION_KEY）。', 503);
+  };
+
   // One sentence → structured drafts (nothing is written here; the browser shows a preview first)
   app.post('/api/ai/quick-entry', requireAuth, async (c) => {
-    const user = c.get('authUser');
     try {
-      if (!(await isAiAvailable(c.env))) throw new AiError('伺服器尚未設定 AI 加密金鑰（AI_KEY_ENCRYPTION_KEY）。', 503);
+      await requireAiAvailable(c);
       // v2.16.0: a receipt photo can be attached, so cap the body instead of reading it whole
       const parsed = await readJsonBodyLimited(c, 3 * 1024 * 1024, '照片太大了，請重新拍一張或裁切後再試。');
       if (!parsed.ok) return parsed.response;
       const req = sanitizeQuickEntryRequest(parsed.body);
-      const row = await getAiKeyRow(c.env.DB, user.id);
-      if (!row) throw new AiError('請先到「設定 → AI 記帳」輸入你的 Gemini 金鑰。', 400);
-      const apiKey = await decryptApiKey(c.env, user.id, row.key_cipher, row.key_iv);
-      const day = aiToday(c);
-      const limit = aiDailyLimit(c.env);
-      const used = await reserveAiRequest(c.env.DB, user.id, day, limit);
-      const result = await geminiQuickEntry(apiKey, row.model || defaultGeminiModel(c.env), req);
-      await addAiTokens(c.env.DB, user.id, day, result.tokens).catch(() => undefined);
-      return c.json({ entries: result.entries, usedToday: used, dailyLimit: limit });
+      return c.json(
+        await withAiKey(c, async (apiKey, model) => {
+          const r = await geminiQuickEntry(apiKey, model, req);
+          return { result: { entries: r.entries }, tokens: r.tokens };
+        })
+      );
     } catch (err) {
       return aiRouteError(c, err, 'AI 記帳失敗');
+    }
+  });
+
+  // v2.18.0 問問帳本: a question → query conditions only (the browser adds up its own entries; no ledger data is sent)
+  app.post('/api/ai/ledger-query', requireAuth, async (c) => {
+    try {
+      await requireAiAvailable(c);
+      const parsed = await readJsonBodyLimited(c, 64 * 1024, '內容太長了。');
+      if (!parsed.ok) return parsed.response;
+      const req = sanitizeLedgerQuestion(parsed.body);
+      return c.json(
+        await withAiKey(c, async (apiKey, model) => {
+          const r = await geminiGenerateJson(apiKey, model, {
+            system: buildLedgerQuerySystemPrompt(req.context),
+            parts: [{ text: req.question }],
+            schema: GEMINI_LEDGER_QUERY_SCHEMA,
+          });
+          return { result: { query: parseLedgerQuery(r.text) }, tokens: r.tokens };
+        })
+      );
+    } catch (err) {
+      return aiRouteError(c, err, 'AI 查詢失敗');
     }
   });
 

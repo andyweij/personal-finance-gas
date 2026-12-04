@@ -26,6 +26,7 @@ import {
 } from './logTab';
 import { petOnEntrySaved } from './petUi';
 import { openCreateSplitModal } from './splitsUi';
+import { openAiAskModal } from './aiAskUi';
 import { closeAutocompleteDropdown, syncLogFormTypeAndCurrencyDom } from './quickTemplatesUi';
 import type { UiContext } from './state';
 
@@ -65,9 +66,22 @@ function setStatus(next: AiStatus | null): void {
   syncAll();
 }
 
+const statusListeners: Array<() => void> = [];
+
+/** v2.18.0: other AI screens (問問帳本) show or hide their entry points when the status changes */
+export function onAiStatusChange(fn: () => void): void {
+  statusListeners.push(fn);
+}
+
+/** v2.18.0: keep the latest usage count after any AI call */
+export function noteAiUsage(usedToday: number, dailyLimit: number): void {
+  if (status) status = { ...status, usedToday, dailyLimit };
+}
+
 function syncAll(): void {
   qe?.sync();
   homeBar?.sync();
+  for (const fn of statusListeners) fn();
 }
 
 /** 這個帳號可以用 AI 記帳（伺服器有設定、自己存了金鑰） */
@@ -152,6 +166,12 @@ export function initAiHomeEntry(ctx: UiContext): void {
       photoBtn.setAttribute('aria-label', '拍收據記帳');
       wrap.appendChild(textBtn);
       wrap.appendChild(photoBtn);
+      const askBtn = button('', 'home-ai-ask', () => openAiAskModal(ctx));
+      askBtn.id = 'homeAiAskBtn';
+      askBtn.appendChild(div('home-ai-ask-icon', '🔎'));
+      askBtn.appendChild(div('home-ai-ask-label', '問問帳本'));
+      askBtn.appendChild(div('muted home-ai-ask-example', '「這個月吃飯花了多少？」'));
+      wrap.appendChild(askBtn);
     } else if (setupTipVisible()) {
       wrap.hidden = false;
       wrap.appendChild(buildSetupTip());
