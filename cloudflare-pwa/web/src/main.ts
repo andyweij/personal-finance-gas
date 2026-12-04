@@ -81,6 +81,7 @@ import { bindBudgetScopeForm, readBudgetScopeForm } from './ui/budgetScopeUi';
 import { bindMoreTabEvents, renderMoreTab } from './ui/moreTab';
 import { initPet, petOnEntrySaved, petOnTabChange, setPetActions } from './ui/petUi';
 import { initAiAsk, openAiAskModal } from './ui/aiAskUi';
+import { initAiMeterPhoto } from './ui/aiMeterUi';
 import { initAiHomeEntry, initAiQuickEntry, isAiQuickEntryReady, maybeRefreshAiStatus, openAiQuickEntry } from './ui/aiUi';
 import { THEME_STORAGE_KEY, applyTheme, readTheme } from './ui/themeLogic';
 import { renderLedgerSwitcherBar, resolveActiveLedger } from './ui/ledgerUi';
@@ -1654,6 +1655,7 @@ function bindEvents(ctx: UiContext): void {
   initAiQuickEntry(ctx);
   initAiHomeEntry(ctx);
   initAiAsk(ctx);
+  initAiMeterPhoto(ctx);
 
   // iOS PWA Auto-Sync on reconnect / return to foreground + Idle Auto-Lock
   const checkIdle = () => {

@@ -3843,3 +3843,23 @@ body.memo-sheet-open { overflow: hidden; }
 .ai-draft-actions { display: flex; gap: 8px; margin-top: 8px; }
 .ai-qe-footer { display: flex; gap: 8px; }
 .ai-qe-footer .btn-primary { flex: 1; }
+
+/* v2.21.0: 水電分攤拍照帶入 */
+#utAiPhotoBtn[hidden] { display: none; }
+.ai-meter { display: flex; flex-direction: column; gap: 10px; }
+.ai-meter-top { display: flex; gap: 12px; align-items: flex-start; }
+.ai-meter-pic { width: 96px; height: 96px; object-fit: cover; border-radius: 10px; border: 1px solid var(--border); flex: none; }
+.ai-meter-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ai-meter-kind { font-size: 15px; font-weight: 700; }
+.ai-meter-conf { font-size: 12.5px; }
+.ai-meter-value { font-size: 22px; font-weight: 700; }
+.ai-meter-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.ai-meter-field {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px; border-radius: 12px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; text-align: left;
+}
+.ai-meter-field.suggested { border-color: var(--primary); background: var(--primary-soft); }
+.ai-meter-field:disabled { opacity: 0.45; cursor: default; }
+.ai-meter-field-name { font-size: 14px; font-weight: 700; }
+.ai-meter-field-sub { font-size: 12px; }
+input.ai-filled { box-shadow: 0 0 0 3px var(--primary-soft); transition: box-shadow 0.3s; }

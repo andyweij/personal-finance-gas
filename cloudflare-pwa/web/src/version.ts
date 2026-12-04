@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.20.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.21.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0033';
@@ -10,6 +10,7 @@ export const DB_SCHEMA_VERSION = '0033';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.21.0：水電分攤可以拍照帶入了：在「1. 填入本期度數與帳單金額」按「📷 拍照帶入」，拍電錶會讀出度數，並依各錶上期度數推薦要填進總表、6F 或 A／B／C 房（可以改數字、改錶）；拍台電或自來水帳單會讀出應繳金額，按一下填入總電費或總水費。填好後照常按「儲存本期」。照片只轉交給 Gemini，不會存在伺服器。不需要資料庫遷移。',
   'v2.20.0：可以選擇小狗夥伴了：除了巴哥犬「小平安」，多了一隻柴犬「栗栗」，到「設定 → 小狗夥伴」切換，選好後新的那隻會馬上換上場打招呼（只套用在這台裝置）。栗栗的動作更多：揮手會先抬腳再揮、托下巴會先瞇眼想一想、點牠跳起來有蹲下和落地，左右閒逛是一步一步跑過去；閒著時還會眨眼、東張西望。只用巴哥犬的話不會多下載柴犬的圖。不需要資料庫遷移。',
   'v2.19.0：新增「🩺 月度財務健檢」：總覽頁選好月份按「產生健檢」，App 先算出儲蓄率、各分類跟前 3 個月比的增減、新的訂閱、預算使用率，再請 AI 寫成 2～3 點白話建議（做得好／要注意／小建議）。只把統計數字交給 AI，不含明細與帳戶；結果存在這台裝置，帳目有變動會提示重新產生。月底與月初時簡潔版首頁也會出現入口。不需要資料庫遷移。',
   'v2.18.0：新增「🔎 問問帳本」：直接問「去年車子相關花了多少？」「上個月哪一類花最多？」「今年最大筆的支出是什麼？」，AI 只負責把問題轉成查詢條件（期間、分類、關鍵字…），金額由 App 在你的帳目上加總，不會算錯，AI 也看不到帳目；結果會列出條件讓你核對，並依分類或月份分組、列出明細。入口在簡潔版首頁、明細頁搜尋列的「✨ 問 AI」與小平安選單。不需要資料庫遷移。',

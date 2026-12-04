@@ -61,6 +61,8 @@ export const requestLedgerQuery = (question: string, context: AiQuickEntryContex
   api<{ query: AiRawLedgerQuery; usedToday: number; dailyLimit: number }>('POST', '/api/ai/ledger-query', { question, context });
 export const requestHealthCheck = (stats: HealthStats) =>
   api<{ report: unknown; usedToday: number; dailyLimit: number }>('POST', '/api/ai/health-check', { stats });
+export const requestMeterRead = (image: AiQuickEntryImage, hint: string) =>
+  api<{ reading: unknown; usedToday: number; dailyLimit: number }>('POST', '/api/ai/meter-read', { image, hint });
 export const requestQuickEntry = (text: string, context: AiQuickEntryContext, image?: AiQuickEntryImage) =>
   api<QuickEntryResponse>('POST', '/api/ai/quick-entry', image ? { text, image, context } : { text, context });
 
