@@ -11,6 +11,17 @@ import {
   PET_STORAGE_KEY,
   readPetSkin,
   writePetSkin,
+  PET_CLIPS,
+  petClipFrames,
+  petSkinHasClip,
+  petSkinSprites,
+  petSpriteHasDirection,
+  petWaveSequence,
+  petReviewSequence,
+  petIdleFidgetSequence,
+  petWaitSequence,
+  petJumpFrame,
+  petRunFrame,
   isIncomeType,
   isPetDrag,
   lookFrameForOffset,
@@ -130,7 +141,7 @@ describe('petRoamTarget', () => {
 describe('sprite files', () => {
   it('ships every sprite the pet can show, for every partner', () => {
     for (const skin of PET_SKINS) {
-      for (const s of PET_ALL_SPRITES) {
+      for (const s of petSkinSprites(skin.id)) {
         expect(existsSync(resolve(__dirname, '../web/public', petSpriteUrl(s, skin.id).slice(1))), `${skin.id}/${s}`).toBe(true);
       }
     }
@@ -226,5 +237,47 @@ describe('dragged position', () => {
   it('tells a tap from a drag', () => {
     expect(isPetDrag(3, 3)).toBe(false);
     expect(isPetDrag(8, 0)).toBe(true);
+  });
+});
+
+describe('multi-frame clips (v2.17.1)', () => {
+  it('names clip frames 01…n', () => {
+    expect(petClipFrames('wave')).toEqual(['wave-01', 'wave-02', 'wave-03', 'wave-04']);
+    expect(petClipFrames('run-left')).toHaveLength(8);
+  });
+
+  it('only the shiba has the extra clips; the pug keeps its single sprites', () => {
+    for (const c of PET_CLIPS) {
+      expect(petSkinHasClip('shiba', c)).toBe(true);
+      expect(petSkinHasClip('pug', c)).toBe(false);
+    }
+    expect(petSkinSprites('pug')).toEqual(PET_ALL_SPRITES);
+    expect(petSkinSprites('shiba').length).toBe(PET_ALL_SPRITES.length + 43);
+  });
+
+  it('sequences only use frames the shiba ships, with positive durations', () => {
+    const shiba = new Set(petSkinSprites('shiba'));
+    for (const seq of [petWaveSequence(), petReviewSequence(), petIdleFidgetSequence(), petWaitSequence()]) {
+      expect(seq.length).toBeGreaterThan(2);
+      for (const [frame, ms] of seq) {
+        expect(shiba.has(frame), frame).toBe(true);
+        expect(ms).toBeGreaterThan(0);
+      }
+    }
+    expect(petWaveSequence(1234).find(([f]) => f === 'wave-03')?.[1]).toBe(1234);
+    expect(petReviewSequence(999).find(([f]) => f === 'review-05')?.[1]).toBe(999);
+  });
+
+  it('jump goes crouch → push → air → land → settle', () => {
+    expect([0, 0.12, 0.5, 0.85, 1].map(petJumpFrame)).toEqual(['jump-01', 'jump-02', 'jump-03', 'jump-04', 'jump-05']);
+  });
+
+  it('runs through 8 frames per hop in the direction of travel, and never flips them', () => {
+    expect(petRunFrame(10, 0)).toBe('run-right-01');
+    expect(petRunFrame(10, 0.45)).toBe('run-right-04');
+    expect(petRunFrame(-10, 0.99)).toBe('run-left-08');
+    expect(petRunFrame(-10, 1)).toBe('run-left-08');
+    expect(petSpriteHasDirection('run-left-03')).toBe(true);
+    expect(petSpriteHasDirection('wave-02')).toBe(false);
   });
 });

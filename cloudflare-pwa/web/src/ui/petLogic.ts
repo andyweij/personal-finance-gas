@@ -11,16 +11,40 @@ export const PET_NAME = '小平安';
  * 放在各自的資料夾（巴哥犬留在原本的 /pet/，柴犬在 /pet/shiba/）。
  */
 export type PetSkin = 'pug' | 'shiba';
+/**
+ * v2.17.1：多格動作片段（取自總表裡巴哥犬沒有的列）。有這些圖的夥伴，揮手、托下巴、原地跳、
+ * 左右閒逛會逐格播放，閒著時也多了眨眼、東張西望；沒有的夥伴維持原本的單張圖。
+ */
+export const PET_CLIP_LENGTHS = {
+  idle: 6,
+  wait: 6,
+  review: 6,
+  wave: 4,
+  jump: 5,
+  'run-right': 8,
+  'run-left': 8,
+} as const;
+export type PetClip = keyof typeof PET_CLIP_LENGTHS;
+type FrameNo = '01' | '02' | '03' | '04' | '05' | '06' | '07' | '08';
+export type PetClipSprite = `${PetClip}-${FrameNo}`;
+export const PET_CLIPS = Object.keys(PET_CLIP_LENGTHS) as PetClip[];
+
+export function petClipFrames(clip: PetClip): PetClipSprite[] {
+  return Array.from({ length: PET_CLIP_LENGTHS[clip] }, (_, i) => `${clip}-${String(i + 1).padStart(2, '0')}` as PetClipSprite);
+}
+
 export interface PetSkinInfo {
   id: PetSkin;
   /** 夥伴的名字（選單、台詞、設定裡用） */
   name: string;
   breed: string;
   dir: string;
+  /** 這隻夥伴有哪些多格動作片段 */
+  clips: readonly PetClip[];
 }
 export const PET_SKINS: readonly PetSkinInfo[] = [
-  { id: 'pug', name: PET_NAME, breed: '巴哥犬', dir: '/pet/' },
-  { id: 'shiba', name: '栗栗', breed: '柴犬', dir: '/pet/shiba/' },
+  { id: 'pug', name: PET_NAME, breed: '巴哥犬', dir: '/pet/', clips: [] },
+  { id: 'shiba', name: '栗栗', breed: '柴犬', dir: '/pet/shiba/', clips: PET_CLIPS },
 ];
 export const PET_SKIN_STORAGE_KEY = 'finance_pet_skin';
 export const DEFAULT_PET_SKIN: PetSkin = 'pug';
@@ -65,7 +89,7 @@ export type PetLookFrame = (typeof PET_LOOK_FRAMES)[number];
 export const PET_WORK_FRAMES = ['work-01', 'work-02', 'work-03', 'work-04', 'work-05', 'work-06'] as const;
 export const PET_SAD_FRAMES = ['sad-01', 'sad-02', 'sad-03', 'sad-04', 'sad-05', 'sad-06', 'sad-07', 'sad-08'] as const;
 export type PetFrameSprite = (typeof PET_WORK_FRAMES)[number] | (typeof PET_SAD_FRAMES)[number];
-export type PetSprite = PetPose | `look-${PetLookFrame}` | PetFrameSprite;
+export type PetSprite = PetPose | `look-${PetLookFrame}` | PetFrameSprite | PetClipSprite;
 
 export const PET_POSES: PetPose[] = ['idle', 'waving', 'jumping', 'review', 'sleep', 'sleep-lying', 'hop-left', 'hop-right'];
 
@@ -74,7 +98,7 @@ export const PET_WIDE_SPRITES: ReadonlySet<PetSprite> = new Set<PetSprite>(['sle
 
 /** 有方向的圖不能左右翻面（視線圖、側身跳） */
 export function petSpriteHasDirection(sprite: PetSprite): boolean {
-  return sprite.startsWith('look-') || sprite.startsWith('hop-');
+  return sprite.startsWith('look-') || sprite.startsWith('hop-') || sprite.startsWith('run-');
 }
 
 /** 往 dx 方向跳時空中用哪一張 */
@@ -94,6 +118,53 @@ export const PET_ALL_SPRITES: PetSprite[] = [
  */
 export function petSadSequence(holdMs = 1400, stepMs = 150): Array<[PetFrameSprite, number]> {
   return PET_SAD_FRAMES.map((f, i) => [f, i === 4 ? holdMs : stepMs]);
+}
+
+export function petSkinHasClip(skin: PetSkin, clip: PetClip): boolean {
+  return petSkinInfo(skin).clips.includes(clip);
+}
+
+/** 這隻夥伴所有要預載的圖（共用的一套 + 牠有的多格片段） */
+export function petSkinSprites(skin: PetSkin): PetSprite[] {
+  return [...PET_ALL_SPRITES, ...petSkinInfo(skin).clips.flatMap((c) => petClipFrames(c))];
+}
+
+/** 逐格動作的播放順序：每一項是 [圖, 停留毫秒] */
+export type PetFrameSequence = Array<[PetSprite, number]>;
+
+/** 揮手：抬起前腳 → 揮（停住）→ 放下 */
+export function petWaveSequence(holdMs = 1000): PetFrameSequence {
+  return [['wave-01', 110], ['wave-02', 140], ['wave-03', holdMs], ['wave-02', 130], ['wave-04', 220]];
+}
+
+/** 托下巴思考：看一看、瞇眼想、托住下巴（停住）、放下 */
+export function petReviewSequence(holdMs = 1800): PetFrameSequence {
+  return [['review-01', 160], ['review-02', 260], ['review-03', 420], ['review-04', 380], ['review-05', holdMs], ['review-06', 320]];
+}
+
+/** 待機的小動作：左右看、眨一隻眼，再坐好 */
+export function petIdleFidgetSequence(): PetFrameSequence {
+  return [['idle-02', 420], ['idle-03', 420], ['idle-04', 380], ['idle-05', 320], ['idle-06', 360], ['idle-01', 200]];
+}
+
+/** 等待：東張西望、歪頭 */
+export function petWaitSequence(): PetFrameSequence {
+  return [['wait-01', 360], ['wait-02', 420], ['wait-03', 420], ['wait-04', 700], ['wait-05', 380], ['wait-06', 360]];
+}
+
+/** 原地跳每一刻用哪一格：蹲 → 蹬 → 空中 → 落地 → 站穩（p 是這一跳的進度 0～1） */
+export function petJumpFrame(p: number): PetClipSprite {
+  if (p < 0.09) return 'jump-01';
+  if (p < 0.18) return 'jump-02';
+  if (p < 0.8) return 'jump-03';
+  if (p < 0.9) return 'jump-04';
+  return 'jump-05';
+}
+
+/** 左右閒逛：每一跳播完一輪 8 格跑步（第 4 格是騰空那格，剛好落在拋物線最高點附近） */
+export function petRunFrame(dx: number, p: number): PetClipSprite {
+  const i = Math.min(7, Math.max(0, Math.floor(p * 8)));
+  return `${dx < 0 ? 'run-left' : 'run-right'}-0${i + 1}` as PetClipSprite;
 }
 
 export function petSpriteUrl(sprite: PetSprite, skin: PetSkin = DEFAULT_PET_SKIN): string {

@@ -27,7 +27,6 @@ import { DEFAULT_LEDGER_ID } from '../../../shared/constants';
 import { todayInTimeZone } from '../../../shared/dates';
 import { resolveActiveLedger } from './ledgerUi';
 import {
-  PET_ALL_SPRITES,
   PET_WORK_FRAMES,
   PET_WIDE_SPRITES,
   isIncomeType,
@@ -51,6 +50,16 @@ import {
   petTurnPath,
   readPetEnabled,
   readPetSkin,
+  petSkinSprites,
+  petSkinHasClip,
+  petWaveSequence,
+  petReviewSequence,
+  petIdleFidgetSequence,
+  petWaitSequence,
+  petJumpFrame,
+  petRunFrame,
+  type PetClip,
+  type PetFrameSequence,
   readPetPosition,
   writePetEnabled,
   writePetSkin,
@@ -189,12 +198,14 @@ function safeStorage(): Storage | null {
 function preloadSprites(): void {
   if (preloadedSkin === skin) return;
   preloadedSkin = skin;
-  for (const s of PET_ALL_SPRITES) {
+  for (const s of petSkinSprites(skin)) {
     const img = new Image();
     img.decoding = 'async';
     img.src = petSpriteUrl(s, skin);
   }
 }
+
+const hasClip = (clip: PetClip): boolean => petSkinHasClip(skin, clip);
 
 /* ------------------------------------------------------------------ 換圖 */
 
@@ -249,6 +260,29 @@ function backToIdle(run: PetRuntime): void {
 }
 
 /** 保持某個姿勢一段時間後回到待機 */
+/**
+ * v2.17.1：逐格播放一段動作，播完回到待機。被別的動作（拖曳、跳、選單…）打斷就停。
+ * 回傳 true 表示完整播完。
+ */
+async function playSequence(run: PetRuntime, seq: PetFrameSequence, fadeMs = 90): Promise<boolean> {
+  const token = ++run.motionToken;
+  run.busyUntil = Date.now() + seq.reduce((sum, [, ms]) => sum + ms, 0) + 300;
+  for (const [frame, ms] of seq) {
+    if (token !== run.motionToken || run.drag || rt !== run) return false;
+    setPose(run, frame, fadeMs);
+    if (!(await wait(run, ms))) return false;
+  }
+  if (token !== run.motionToken || run.drag) return false;
+  backToIdle(run);
+  return true;
+}
+
+/** 托著下巴想一想：有逐格動作的夥伴播整段，否則停在單張圖 */
+function think(run: PetRuntime, ms: number): void {
+  if (hasClip('review') && !reducedMotion()) void playSequence(run, petReviewSequence(Math.max(600, ms - 1540)));
+  else holdPose(run, 'review', ms);
+}
+
 function holdPose(run: PetRuntime, sprite: PetSprite, ms: number, turn = false): void {
   if (turn) void turnTo(run, sprite);
   else setPose(run, sprite);
@@ -386,6 +420,8 @@ interface HopPlan {
   groundSprite: PetSprite;
   /** 空中的圖（預設 jumping；左右閒逛時是側身跳） */
   airSprite?: PetSprite;
+  /** v2.17.1：有逐格動作時，依這一跳的進度 p（0～1）決定每一刻的圖，取代 ground／air 兩張 */
+  frameFor?: (p: number) => PetSprite;
 }
 
 /**
@@ -440,7 +476,10 @@ function hop(run: PetRuntime, plan: HopPlan): Promise<boolean> {
         travelled = plan.hops;
         phase = 'ground';
       }
-      if (phase !== lastPhase) {
+      if (plan.frameFor) {
+        const s = plan.frameFor(elapsed >= total ? 1 : p);
+        if (s !== run.current) setPose(run, s, 50);
+      } else if (phase !== lastPhase) {
         setPose(run, phase === 'air' ? (plan.airSprite ?? 'jumping') : plan.groundSprite, 90);
         lastPhase = phase;
       }
@@ -458,12 +497,18 @@ function jump(run: PetRuntime, height = 34): void {
     holdPose(run, 'jumping', 700);
     return;
   }
-  void hop(run, { hops: 1, stride: 0, height, hopMs: 640, groundSprite: 'idle' }).then((done) => {
+  const frameFor = hasClip('jump') ? petJumpFrame : undefined;
+  void hop(run, { hops: 1, stride: 0, height, hopMs: 640, groundSprite: 'idle', frameFor }).then((done) => {
     if (done) backToIdle(run);
   });
 }
 
 function wave(run: PetRuntime, text?: string): void {
+  if (hasClip('wave') && !reducedMotion()) {
+    if (text) say(run, text, 2800);
+    void playSequence(run, petWaveSequence());
+    return;
+  }
   run.motionToken++;
   setPose(run, 'waving');
   run.busyUntil = Date.now() + 1800;
@@ -498,13 +543,15 @@ async function roam(run: PetRuntime): Promise<void> {
   hideBubble(run);
   if (!(await turnTo(run, facing))) return;
   if (!(await wait(run, 160))) return;
+  const running = hasClip(distance < 0 ? 'run-left' : 'run-right');
   const done = await hop(run, {
     hops,
     stride: distance / hops,
-    height: 16,
+    height: running ? 9 : 16, // the run frames already bob up and down
     hopMs: HOP_MS,
     groundSprite: facing,
     airSprite: petHopSprite(distance),
+    frameFor: running ? (p) => petRunFrame(distance, p) : undefined,
   });
   if (!done) return;
   savePosition(run);
@@ -695,7 +742,7 @@ function idleAction(run: PetRuntime): void {
   const r = Math.random();
   if (reducedMotion()) {
     if (r < 0.4) glance(run);
-    else if (r < 0.6) holdPose(run, 'review', 2600);
+    else if (r < 0.6) think(run, 2600);
     return;
   }
   if ((mood === 'sad' || mood === 'worried') && r < 0.15) {
@@ -707,13 +754,16 @@ function idleAction(run: PetRuntime): void {
     [26, () => void roam(run)],
     [18, () => glance(run)],
     [12, () => tiltHead(run)],
-    [10, () => holdPose(run, 'review', 2800)],
+    [10, () => think(run, 2800)],
     [8, () => holdPose(run, 'look-000', 1800, true)],
     [8, () => void turnAround(run)],
     [7, () => stretch(run)],
     [6, () => shake(run)],
     [5, () => wave(run)],
   ];
+  // v2.17.1: partners with the extra frames also blink / look around on the spot
+  if (hasClip('idle')) actions.push([12, () => void playSequence(run, petIdleFidgetSequence())]);
+  if (hasClip('wait')) actions.push([9, () => void playSequence(run, petWaitSequence())]);
   const total = actions.reduce((sum, [w]) => sum + w, 0);
   let pick = Math.random() * total;
   for (const [w, act] of actions) {
@@ -890,7 +940,7 @@ async function runMenuAction(run: PetRuntime, action: PetMenuAction): Promise<vo
       handlers.budget();
       run.motionToken++;
       setBody(run, 0, 1, 1, 0);
-      holdPose(run, 'review', 2400);
+      think(run, 2400);
       say(run, petBudgetMessage(petCtx ? currentBudgetUsagePct(petCtx) : null, Boolean(petCtx?.state.masked)));
       return;
     case 'mask':
@@ -1199,7 +1249,7 @@ export function petOnTabChange(tab: AppUiState['activeTab']): void {
   if (tab === 'overview' || tab === 'assets') {
     run.motionToken++;
     setBody(run, 0, 1, 1, 0);
-    holdPose(run, 'review', 2200);
+    think(run, 2200);
     if (tab === 'overview' && !overviewHintShown) {
       overviewHintShown = true;
       say(run, '讓我看看這個月…');
