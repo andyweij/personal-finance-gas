@@ -10,7 +10,8 @@
  * - 打開 App／解鎖時揮手打招呼；記一筆收入會跳起來；超支時垂頭喪氣；打開總覽時托著下巴思考。
  * - 捲動畫面時變半透明、點不到，停下來再恢復，不會擋住要點的東西。
  * - 閒著時輪流換姿勢：歪頭、抬頭看、托下巴想事情、小揮手、伸懶腰、抖一抖、轉身（左右翻面）；
- *   一陣子沒操作（或選單按「去睡覺」）會先往下看、點兩下頭，再閉上眼睛睡著，頭上飄出 z；點畫面就醒來伸懶腰。
+ *   一陣子沒操作（或選單按「去睡覺」）會先往下看、點兩下頭、閉上眼睛，再趴下來睡，頭上飄出 z；點畫面就醒來伸懶腰。
+ * - 左右閒逛時先轉頭看要去的方向，空中換成側身跳的圖。
  *
  * 動畫：兩張圖疊在一起交叉淡入換圖（不會一格一格硬切）；跳躍用 requestAnimationFrame 逐格計算
  * 「蹲下蓄力 → 起跳拉長 → 空中弧線＋身體前傾 → 落地壓扁回彈」，只有在空中時水平移動。
@@ -27,6 +28,7 @@ import { todayInTimeZone } from '../../../shared/dates';
 import { resolveActiveLedger } from './ledgerUi';
 import {
   PET_ALL_SPRITES,
+  PET_WIDE_SPRITES,
   PET_NAME,
   isIncomeType,
   isPetDrag,
@@ -35,11 +37,13 @@ import {
   petFractionToPosition,
   petBudgetMessage,
   petGreeting,
+  petHopSprite,
   petMenuItems,
   petMenuPlacement,
   petMoodFromBudget,
   petPositionToFraction,
   petRoamTarget,
+  petSpriteHasDirection,
   petSpriteUrl,
   petTaskMessage,
   petTapMessage,
@@ -189,12 +193,13 @@ function showSprite(run: PetRuntime, sprite: PetSprite, fadeMs = FADE_MS): void 
   run.current = sprite;
   run.root.dataset.sprite = sprite;
   run.sprite.classList.toggle('breathing', sprite === 'idle');
-  run.sprite.classList.toggle('mirrored', run.mirrored && !sprite.startsWith('look-'));
+  run.sprite.classList.toggle('mirrored', run.mirrored && !petSpriteHasDirection(sprite));
   const fade = reducedMotion() ? 0 : fadeMs;
   const next = run.front === 0 ? 1 : 0;
   const incoming = run.frames[next];
   const outgoing = run.frames[run.front];
   incoming.src = petSpriteUrl(sprite);
+  incoming.classList.toggle('wide', PET_WIDE_SPRITES.has(sprite));
   incoming.style.transitionDuration = `${fade}ms`;
   outgoing.style.transitionDuration = `${fade}ms`;
   incoming.classList.add('on');
@@ -366,8 +371,10 @@ interface HopPlan {
   stride: number;
   height: number;
   hopMs: number;
-  /** 在地上時的圖（蓄力、落地），空中一律用 jumping */
+  /** 在地上時的圖（蓄力、落地） */
   groundSprite: PetSprite;
+  /** 空中的圖（預設 jumping；左右閒逛時是側身跳） */
+  airSprite?: PetSprite;
 }
 
 /**
@@ -423,7 +430,7 @@ function hop(run: PetRuntime, plan: HopPlan): Promise<boolean> {
         phase = 'ground';
       }
       if (phase !== lastPhase) {
-        setPose(run, phase === 'air' ? 'jumping' : plan.groundSprite, 90);
+        setPose(run, phase === 'air' ? (plan.airSprite ?? 'jumping') : plan.groundSprite, 90);
         lastPhase = phase;
       }
       if (plan.stride !== 0) placeAt(run, startX + plan.stride * travelled);
@@ -480,7 +487,14 @@ async function roam(run: PetRuntime): Promise<void> {
   hideBubble(run);
   if (!(await turnTo(run, facing))) return;
   if (!(await wait(run, 160))) return;
-  const done = await hop(run, { hops, stride: distance / hops, height: 16, hopMs: HOP_MS, groundSprite: facing });
+  const done = await hop(run, {
+    hops,
+    stride: distance / hops,
+    height: 16,
+    hopMs: HOP_MS,
+    groundSprite: facing,
+    airSprite: petHopSprite(distance),
+  });
   if (!done) return;
   savePosition(run);
   if (!(await wait(run, 220))) return;
@@ -592,11 +606,29 @@ function fallAsleep(run: PetRuntime): void {
     });
   nod(500);
   nod(1300);
+  // eyes close while still sitting…
   later(run, 2100, () => {
     if (!still()) return;
     setPose(run, 'sleep', 380);
-    run.sprite.classList.add('sleeping');
-    run.root.classList.add('asleep');
+  });
+  // …then it lies down: sink a little, swap to the lying sprite, settle
+  later(run, 3500, () => {
+    if (!still()) return;
+    animateSprite(
+      run,
+      [
+        { transform: 'translateY(0) scale(1, 1)' },
+        { transform: 'translateY(4px) scale(1.04, 0.9)', offset: 0.5 },
+        { transform: 'translateY(0) scale(1, 1)' },
+      ],
+      520
+    );
+    later(run, 200, () => {
+      if (!still()) return;
+      setPose(run, 'sleep-lying', 320);
+      run.sprite.classList.add('sleeping');
+      run.root.classList.add('asleep');
+    });
   });
 }
 

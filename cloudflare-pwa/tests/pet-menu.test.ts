@@ -65,3 +65,15 @@ describe('pet menu messages', () => {
       for (const p of ['busy', 'done', 'fail'] as const) expect(petTaskMessage(a, p).length).toBeGreaterThan(0);
   });
 });
+
+describe('v2.14.1 sprites', () => {
+  it('hops sideways with the side-view sprites, and never mirrors directional sprites', async () => {
+    const { petHopSprite, petSpriteHasDirection, PET_WIDE_SPRITES } = await import('../web/src/ui/petLogic');
+    expect(petHopSprite(-30)).toBe('hop-left');
+    expect(petHopSprite(30)).toBe('hop-right');
+    expect(petSpriteHasDirection('hop-left')).toBe(true);
+    expect(petSpriteHasDirection('look-090')).toBe(true);
+    expect(petSpriteHasDirection('sleep-lying')).toBe(false);
+    expect([...PET_WIDE_SPRITES].sort()).toEqual(['hop-left', 'hop-right', 'sleep-lying']);
+  });
+});
