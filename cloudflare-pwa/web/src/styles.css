@@ -3653,3 +3653,26 @@ body.memo-sheet-open { overflow: hidden; }
 .push-hour { padding: 7px 10px; border-radius: 10px; border: 1px solid transparent; background: var(--fill); color: var(--text); font: inherit; font-size: 14px; max-width: 60%; }
 .push-hour:disabled { opacity: 0.5; }
 .push-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* v2.14.0: 小平安的快捷選單（web/src/ui/petUi.ts） */
+.pet-menu {
+  position: fixed; z-index: 46; min-width: 168px; max-width: min(240px, calc(100vw - 16px));
+  padding: 6px; border-radius: 16px; background: var(--surface); color: var(--text);
+  border: 0.5px solid var(--sep); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+  opacity: 0; transform: scale(0.92) translateY(6px); transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.pet-menu.below { transform: scale(0.92) translateY(-6px); }
+.pet-menu.open { opacity: 1; transform: none; }
+.pet-menu-head { padding: 6px 10px 8px; font-size: 13px; font-weight: 600; line-height: 1.35; color: var(--text-secondary, var(--text)); border-bottom: 0.5px solid var(--sep); margin-bottom: 4px; }
+.pet-menu-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0; border-radius: 10px;
+  background: transparent; color: inherit; font: inherit; font-size: 15px; text-align: left; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.pet-menu-item:hover:not(:disabled), .pet-menu-item:focus-visible { background: var(--fill); outline: none; }
+.pet-menu-item:active:not(:disabled) { background: var(--fill); transform: scale(0.98); }
+.pet-menu-item:disabled { opacity: 0.45; cursor: default; }
+.pet-menu-icon { width: 22px; text-align: center; font-size: 17px; line-height: 1; }
+.pet-menu-label { flex: 1; }
+.pet-menu-hint { font-size: 12px; opacity: 0.8; }
+@media (prefers-reduced-motion: reduce) { .pet-menu, .pet-menu.below { transition: none; transform: none; } }

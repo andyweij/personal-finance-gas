@@ -225,3 +225,97 @@ export function petTurnPath(from: PetSprite, to: PetSprite, maxLead = 3): PetSpr
   }
   return [to];
 }
+
+/* ------------------------------------------------------------------ v2.14.0 快捷選單 */
+
+export type PetMenuAction = 'add' | 'sync' | 'stocks' | 'budget' | 'mask' | 'sleep';
+
+export interface PetMenuItem {
+  action: PetMenuAction;
+  icon: string;
+  label: string;
+  disabled: boolean;
+  /** 不能按時顯示的原因（離線、進行中） */
+  hint?: string;
+}
+
+export interface PetMenuOptions {
+  /** 已登入（同步、更新股價需要伺服器） */
+  authenticated: boolean;
+  online: boolean;
+  masked: boolean;
+  /** 有持股才顯示「更新股價」 */
+  hasStocks: boolean;
+  /** 同步或更新股價進行中 */
+  busy: PetMenuAction | null;
+}
+
+/** 點小平安時跳出的選單項目，依登入、連線、持股狀態增減 */
+export function petMenuItems(opts: PetMenuOptions): PetMenuItem[] {
+  const remote = (action: PetMenuAction, icon: string, label: string): PetMenuItem => {
+    if (opts.busy === action) return { action, icon, label, disabled: true, hint: '進行中…' };
+    if (opts.busy) return { action, icon, label, disabled: true, hint: '請稍候' };
+    if (!opts.online) return { action, icon, label, disabled: true, hint: '離線' };
+    return { action, icon, label, disabled: false };
+  };
+  const items: PetMenuItem[] = [{ action: 'add', icon: '➕', label: '記一筆', disabled: false }];
+  if (opts.authenticated) items.push(remote('sync', '🔄', '立即同步'));
+  if (opts.authenticated && opts.hasStocks) items.push(remote('stocks', '📈', '更新股價'));
+  items.push({ action: 'budget', icon: '📊', label: '本月預算', disabled: false });
+  items.push({ action: 'mask', icon: opts.masked ? '👀' : '🙈', label: opts.masked ? '顯示金額' : '隱藏金額', disabled: false });
+  items.push({ action: 'sleep', icon: '💤', label: '去睡覺', disabled: false });
+  return items;
+}
+
+export interface PetRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/**
+ * 選單放在小平安上方（空間不夠時放下方），水平對齊牠的中心，並且整個留在畫面內。
+ */
+export function petMenuPlacement(
+  anchor: PetRect,
+  size: { width: number; height: number },
+  view: { width: number; height: number },
+  gap = 8,
+  edge = 8
+): { left: number; top: number; below: boolean } {
+  const center = (anchor.left + anchor.right) / 2;
+  const maxLeft = Math.max(edge, view.width - edge - size.width);
+  const left = Math.round(Math.min(maxLeft, Math.max(edge, center - size.width / 2)));
+  const above = anchor.top - gap - size.height;
+  if (above >= edge) return { left, top: Math.round(above), below: false };
+  const maxTop = Math.max(edge, view.height - edge - size.height);
+  return { left, top: Math.round(Math.min(maxTop, anchor.bottom + gap)), below: true };
+}
+
+/** 同步／更新股價時小平安說的話 */
+export function petTaskMessage(action: 'sync' | 'stocks', phase: 'busy' | 'done' | 'fail'): string {
+  if (action === 'sync') {
+    if (phase === 'busy') return '同步中，等我一下…';
+    if (phase === 'done') return '同步好了！';
+    return '嗚…同步失敗了';
+  }
+  if (phase === 'busy') return '去看看股價…';
+  if (phase === 'done') return '股價更新好了！';
+  return '嗚…股價沒拿到';
+}
+
+/** 「本月預算」：隱藏金額時不說百分比 */
+export function petBudgetMessage(usagePct: number | null, masked: boolean): string {
+  if (usagePct === null || !Number.isFinite(usagePct)) return '這個月還沒設定預算喔';
+  const mood = petMoodFromBudget(usagePct);
+  if (masked) {
+    if (mood === 'sad') return '這個月超支了…';
+    if (mood === 'worried') return '預算快用完了，要小心';
+    return '預算還很夠，很棒！';
+  }
+  const pct = Math.round(usagePct);
+  if (mood === 'sad') return `預算用了 ${pct}%，超支了…`;
+  if (mood === 'worried') return `預算用了 ${pct}%，要小心`;
+  return `預算用了 ${pct}%，還很夠！`;
+}
