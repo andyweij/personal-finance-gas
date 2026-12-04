@@ -7,6 +7,8 @@
  *   只有這個帳號設定了金鑰才會出現。
  * - v2.16.0 拍照記帳：輸入框旁的相機按鈕可以拍收據／發票或選付款截圖，縮小後連同輸入框的文字（補充說明）
  *   一起交給 AI，一樣先出草稿再確認。
+ * - v2.17.0 AI 拆帳：「跟小明、阿華吃燒肉 3600 均分」會出現 🤝 拆帳草稿；寫入時走跟手動拆帳一樣的
+ *   createSplitExpense（自己的部分記成消費、其他人記成代墊應收），「編輯」打開拆帳表單並帶入草稿。
  * - v2.16.0 入口：簡潔版首頁有「✨ 說一句話記帳／📷」列，小平安選單有「AI 記帳」「拍收據記帳」；
  *   伺服器開了 AI 但這個帳號還沒設定金鑰時，首頁與記帳表單上方顯示一次「去設定」提示（可關閉）。
  */
@@ -23,6 +25,7 @@ import {
   updateSavingsPreview,
 } from './logTab';
 import { petOnEntrySaved } from './petUi';
+import { openCreateSplitModal } from './splitsUi';
 import { closeAutocompleteDropdown, syncLogFormTypeAndCurrencyDom } from './quickTemplatesUi';
 import type { UiContext } from './state';
 
@@ -531,10 +534,40 @@ export function initAiQuickEntry(ctx: UiContext): void {
       card.appendChild(mid);
       const meta = [accountName(d.linkedAccountId), d.note].filter(Boolean).join('・');
       if (meta) card.appendChild(div('ai-draft-meta muted', meta));
+      if (d.split) {
+        const money = (n: number) => formatCurrencyRaw(n, d.currency, ctx.state.masked);
+        const others = d.split.participants.map((p) => `${p.name} ${money(p.amount)}`);
+        const label =
+          d.split.myShare === 0
+            ? `幫忙代墊：${others.join('・')}`
+            : `${d.split.equal ? `${others.length + 1} 人均分` : '拆帳'}：${[`我 ${money(d.split.myShare)}`, ...others].join('・')}`;
+        const line = div('ai-draft-split', `🤝 ${label}`);
+        card.appendChild(line);
+      }
       for (const w of d.warnings) card.appendChild(div('ai-draft-warn', `⚠ ${w}`));
       const actions = div('ai-draft-actions');
       actions.appendChild(
         button('編輯', 'btn btn-outline btn-sm', () => {
+          if (d.split) {
+            // the entry form has no split fields: open the 拆帳 form with this draft instead
+            openCreateSplitModal(ctx, {
+              date: d.date,
+              itemName: d.itemName,
+              category: d.category,
+              currency: d.currency,
+              total: d.amount,
+              myShare: d.split.myShare,
+              participants: d.split.participants,
+              sourceAccountId: d.linkedAccountId,
+              note: d.note,
+            }, () => {
+              const at = drafts.indexOf(d);
+              if (at >= 0) drafts.splice(at, 1);
+              renderList();
+              if (!drafts.length) hint.textContent = '';
+            });
+            return;
+          }
           fillEntryForm(ctx, d);
           drafts.splice(i, 1);
           renderList();
@@ -571,9 +604,31 @@ export function initAiQuickEntry(ctx: UiContext): void {
     busy = true;
     const todo = [...drafts];
     let saved = 0;
+    let splits = 0;
     let lastType = '';
+    const snap = ctx.engine.getSnapshot();
+    const isSavings = (id: string | null) =>
+      Boolean(id && snap.assetItems.some((a) => a.id === id && !a.deletedAt && a.isLinkedSavings));
     try {
       for (const d of todo) {
+        if (d.split) {
+          await ctx.engine.createSplitExpense({
+            date: d.date,
+            itemName: d.itemName,
+            category: d.category,
+            currency: d.currency,
+            myShareAmount: d.split.myShare,
+            participants: d.split.participants.map((p) => ({ counterparty: p.name, amount: p.amount })),
+            sourceAccountId: isSavings(d.linkedAccountId) ? d.linkedAccountId : null,
+            ledgerId: ctx.state.activeLedgerId,
+            note: d.note,
+          });
+          saved++;
+          splits++;
+          lastType = d.type;
+          drafts.shift();
+          continue;
+        }
         await ctx.engine.addCashFlow({
           date: d.date,
           type: d.type,
@@ -599,7 +654,7 @@ export function initAiQuickEntry(ctx: UiContext): void {
     if (saved) {
       hint.textContent = drafts.length ? `已記 ${saved} 筆，剩下的請修正後再試。` : '';
       if (!drafts.length) {
-        showToast(`已記帳 ${saved} 筆`, 'success');
+        showToast(`已記帳 ${saved} 筆${splits ? `（含 ${splits} 筆拆帳，代墊款在「代墊與拆帳」查看）` : ''}`, 'success');
         form!.dispatchEvent(new CustomEvent('finance:entry-saved'));
       }
       petOnEntrySaved(lastType);

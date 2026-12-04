@@ -3762,6 +3762,7 @@ body.memo-sheet-open { overflow: hidden; }
 }
 .ai-qe-input:focus { outline: none; border-color: var(--primary); background: var(--surface); }
 .ai-qe-go { flex: none; }
+.ai-draft-split { font-size: 12.5px; margin-top: 4px; color: var(--primary); line-height: 1.45; }
 /* v2.16.0 拍照記帳 */
 .ai-qe-photo-btn { flex: none; padding-left: 10px; padding-right: 10px; font-size: 16px; line-height: 1; }
 .ai-qe-thumb { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
