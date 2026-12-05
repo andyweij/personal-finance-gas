@@ -1,3 +1,5 @@
+import type { StockScreenshotDraft } from '../../../shared/aiStockTx';
+import type { AffordabilityAdviceRequest, AffordabilityChoice } from '../../../shared/aiAffordability';
 /**
  * v2.15.0: AI 一句話記帳的前端 API 與上下文（分類、帳戶名稱）。
  */
@@ -52,6 +54,18 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<T> 
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) throw new Error(data.error === 'AUTH_REQUIRED' ? '請先重新登入' : data.error || 'AI 記帳失敗');
   return data;
+}
+
+export function requestAffordabilityAdvice(body: AffordabilityAdviceRequest) {
+  return api<{ recommendation: AffordabilityChoice; comment: string; usedToday: number; dailyLimit: number }>(
+    'POST', '/api/ai/affordability', body
+  );
+}
+
+export function requestStockScreenshot(image: AiQuickEntryImage) {
+  return api<{ transactions: StockScreenshotDraft[]; usedToday: number; dailyLimit: number }>(
+    'POST', '/api/ai/stock-tx', { image }
+  );
 }
 
 export const fetchAiStatus = () => api<AiStatus>('GET', '/api/ai/status');

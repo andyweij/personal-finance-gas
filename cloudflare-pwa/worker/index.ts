@@ -87,6 +87,7 @@ import {
   parseSubscriptionInput,
   rowToPrefs,
   runPushNotifications,
+  isMissingBillAlertSchema,
   updatePushPrefs,
   upsertPushSubscription,
 } from './push';
@@ -137,6 +138,10 @@ import {
   sanitizeLedgerQuestion,
 } from '../shared/aiLedgerQuery';
 import { todayInTimeZone } from '../shared/dates';
+import {
+  affordabilityPrompt, GEMINI_AFFORDABILITY_SCHEMA, parseAffordabilityAdvice, sanitizeAffordabilityAdviceRequest,
+} from '../shared/aiAffordability';
+import { GEMINI_STOCK_TX_SCHEMA, parseStockScreenshot, sanitizeStockScreenshotRequest, STOCK_SCREENSHOT_PROMPT } from '../shared/aiStockTx';
 import { PUSH_CRON, normalizePushPrefs, testPushPayload } from '../shared/pushNotifications';
 
 type AppVariables = {
@@ -1180,6 +1185,9 @@ export function createApp() {
     if (err instanceof Error && /no such table: push_subscriptions/i.test(err.message)) {
       return c.json({ error: '伺服器尚未啟用推播（需執行資料庫遷移 0032）。' }, 503);
     }
+    if (isMissingBillAlertSchema(err)) {
+      return c.json({ error: '帳單與到期提醒需要資料庫遷移 0034。' }, 503);
+    }
     return routeErrorResponse(c, err, fallback);
   };
   const readEndpoint = (body: unknown): string => {
@@ -1204,8 +1212,8 @@ export function createApp() {
       const body = (parsed.body || {}) as Record<string, unknown>;
       const sub = parseSubscriptionInput(body.subscription);
       const prefs = normalizePushPrefs(body.prefs);
-      await upsertPushSubscription(c.env.DB, user.id, sub, prefs, c.req.header('user-agent') || '');
-      return c.json({ ok: true, prefs });
+      const saved = await upsertPushSubscription(c.env.DB, user.id, sub, prefs, c.req.header('user-agent') || '');
+      return c.json({ ok: true, prefs: saved });
     } catch (err) {
       return pushRouteError(c, err, '儲存推播訂閱失敗');
     }
@@ -1229,9 +1237,12 @@ export function createApp() {
       const body = (await c.req.json()) as Record<string, unknown>;
       const endpoint = readEndpoint(body);
       const prefs = normalizePushPrefs(body.prefs);
-      const found = await updatePushPrefs(c.env.DB, user.id, endpoint, prefs);
-      if (!found) return c.json({ error: '這台裝置尚未開啟通知。' }, 404);
-      return c.json({ ok: true, prefs });
+      const rawPrefs = body.prefs as { billAlert?: unknown } | undefined;
+      const saved = await updatePushPrefs(c.env.DB, user.id, endpoint, {
+        ...prefs, billAlert: typeof rawPrefs?.billAlert === 'boolean' ? prefs.billAlert : undefined,
+      });
+      if (!saved) return c.json({ error: '這台裝置尚未開啟通知。' }, 404);
+      return c.json({ ok: true, prefs: saved });
     } catch (err) {
       return pushRouteError(c, err, '儲存推播設定失敗');
     }
@@ -1446,6 +1457,25 @@ export function createApp() {
     }
   });
 
+  app.post('/api/ai/affordability', requireAuth, async (c) => {
+    try {
+      await requireAiAvailable(c);
+      const parsed = await readJsonBodyLimited(c, 8 * 1024, '內容太長了。');
+      if (!parsed.ok) return parsed.response;
+      const req = sanitizeAffordabilityAdviceRequest(parsed.body);
+      return c.json(await withAiKey(c, async (apiKey, model) => {
+        const reply = await geminiGenerateJson(apiKey, model, {
+          system: affordabilityPrompt(req),
+          parts: [{ text: JSON.stringify({ category: req.category, scenarios: req.scenarios }) }],
+          schema: GEMINI_AFFORDABILITY_SCHEMA,
+        });
+        return { result: parseAffordabilityAdvice(JSON.parse(reply.text)), tokens: reply.tokens };
+      }));
+    } catch (err) {
+      return aiRouteError(c, err, '買前短評暫時無法取得');
+    }
+  });
+
   // v2.21.0 水電分攤: a photo of a meter or a bill → the reading or amount (the browser asks which field to fill)
   app.post('/api/ai/meter-read', requireAuth, async (c) => {
     try {
@@ -1469,6 +1499,26 @@ export function createApp() {
       );
     } catch (err) {
       return aiRouteError(c, err, 'AI 讀取失敗');
+    }
+  });
+
+  app.post('/api/ai/stock-tx', requireAuth, async (c) => {
+    try {
+      await requireAiAvailable(c);
+      const parsed = await readJsonBodyLimited(c, 3 * 1024 * 1024, '截圖太大了，請裁切後再試。');
+      if (!parsed.ok) return parsed.response;
+      const image = sanitizeStockScreenshotRequest(parsed.body);
+      return c.json(await withAiKey(c, async (apiKey, model) => {
+        const reply = await geminiGenerateJson(apiKey, model, {
+          system: STOCK_SCREENSHOT_PROMPT,
+          parts: [{ inlineData: image }, { text: '請讀取這張券商截圖裡的交易與配息。' }],
+          schema: GEMINI_STOCK_TX_SCHEMA,
+          timeoutMs: 45_000,
+        });
+        return { result: { transactions: parseStockScreenshot(reply.text) }, tokens: reply.tokens };
+      }));
+    } catch (err) {
+      return aiRouteError(c, err, '券商截圖讀取失敗');
     }
   });
 

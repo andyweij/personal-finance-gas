@@ -5,6 +5,7 @@
  */
 import { sheetMoney, type UtilitySheet } from '../../../shared/utilitySheet';
 import { closeModal, openModal, showToast } from './helpers';
+import { canShareFile, downloadBlob } from './imageExport';
 
 const W = 720;
 const PAD = 36;
@@ -140,25 +141,6 @@ export function utilitySheetBlob(s: UtilitySheet): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('產生圖片失敗'))), 'image/png');
   });
-}
-
-function downloadBlob(blob: Blob, fileName: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
-
-function canShareFile(file: File): boolean {
-  try {
-    return typeof navigator.share === 'function' && typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] });
-  } catch {
-    return false;
-  }
 }
 
 /** 預覽圖片，提供「分享」（手機可直接選 LINE）與「下載」 */

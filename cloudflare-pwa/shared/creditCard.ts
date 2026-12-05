@@ -1,6 +1,6 @@
 import { CASHFLOW_TYPES } from './constants';
 import { getCurrencyDecimals, resolveFxRate, type FxRateSource } from './currency';
-import { todayInTimeZone } from './dates';
+import { addDaysYmd, todayInTimeZone } from './dates';
 import { roundTo } from './format';
 import type {
   AllCreditCardsSummary,
@@ -30,12 +30,6 @@ function shiftYearMonth(year: number, month: number, deltaMonths: number): { yea
   const nextYear = Math.floor(total / 12);
   const nextMonth = ((total % 12) + 12) % 12 + 1;
   return { year: nextYear, month: nextMonth };
-}
-
-function addDaysYmd(ymd: string, deltaDays: number): string {
-  const [y, m, d] = ymd.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
-  return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
 }
 
 export function addMonthsToYm(ym: string, offsetMonths: number): string {
@@ -252,6 +246,7 @@ export function computeCreditCardSummary(
   let cashflowChargesNative = 0;
   let cashflowChargesTwd = 0;
   let unbilledChargesTwd = 0;
+  let unbilledChargesNative = 0;
   let billedCycleChargesTwd = 0;
   let linkedLogCount = 0;
 
@@ -261,15 +256,17 @@ export function computeCreditCardSummary(
     // Expense increases unpaid liability (+1); refund/cashback income reduces liability (-1)
     const sign = isIncomeLog(log.type) ? -1 : 1;
     const twdDelta = sign * Math.round(Number(log.twdAmount) || 0);
+    const nativeDelta = isForeign
+      ? sign * (log.currency === curr ? Number(log.amount) || 0 : (Number(log.twdAmount) || 0) / rate)
+      : twdDelta;
     if (isForeign) {
-      const native =
-        log.currency === curr ? Number(log.amount) || 0 : (Number(log.twdAmount) || 0) / (rate || 1);
-      cashflowChargesNative += sign * native;
+      cashflowChargesNative += nativeDelta;
     } else {
       cashflowChargesTwd += twdDelta;
     }
     if (log.date > billingWindow.statementEnd) {
       unbilledChargesTwd += twdDelta;
+      unbilledChargesNative += nativeDelta;
     } else if (log.date >= billingWindow.statementStart && log.date <= billingWindow.statementEnd) {
       billedCycleChargesTwd += twdDelta;
     }
@@ -322,6 +319,8 @@ export function computeCreditCardSummary(
     currentBalanceNative,
     currentBalanceTwd,
     unbilledChargesTwd: Math.round(unbilledChargesTwd),
+    unbilledChargesNative: roundTo(unbilledChargesNative, dec),
+    billedUnpaidNative: Math.max(0, roundTo(currentBalanceNative - Math.max(0, unbilledChargesNative), dec)),
     billedCycleChargesTwd: Math.round(billedCycleChargesTwd),
     billedUnpaidTwd,
     activeInstallmentCount,

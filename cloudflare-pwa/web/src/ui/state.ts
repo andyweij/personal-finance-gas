@@ -121,7 +121,7 @@ export interface UiContext {
   /** v2.2.0: switch between the 簡潔版 and 經典版 on this device */
   setUiVariant: (variant: 'classic' | 'simple') => void;
   /** v2.2.0: open the 記一筆 sheet (簡潔版); in the 經典版 it goes to the entry form */
-  openQuickAdd: () => void;
+  openQuickAdd: (refreshAi?: boolean) => void;
 }
 
 

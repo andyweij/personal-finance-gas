@@ -1,0 +1,275 @@
+import { buildCashflowMemoIndex, liveMemos, memoDisplayTitle, memoPreviewLines, memosForCashflow } from '../../../shared/memo';
+import { toggleTaskAt } from '../../../shared/memoMarkdown';
+import { DEFAULT_LEDGER_ID } from '../../../shared/constants';
+import { ensureActiveLedgers } from '../../../shared/calculations';
+import type { CashFlowLog, Ledger, Memo } from '../../../shared/types';
+import { lazyModule, openDeferred } from './deferredUi';
+import { escapeHtml, showToast } from './helpers';
+import type { UiContext } from './state';
+
+export const HOME_PREF_KEY = 'finance_home_memos';
+const HOME_MAX = 2;
+export const memoModule = lazyModule(() => import('./memoUi'));
+
+export function openMemoSheet(ctx: UiContext, memoId: string | null, options?: import('./memoUi').SheetOptions): void {
+  const engine = ctx.engine;
+  void openDeferred(memoModule, (ui) => {
+    if (ctx.engine === engine) ui.openMemoSheet(ctx, memoId, options);
+  });
+}
+
+export function safeGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export function safeSet(key: string, value: string | null): void {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function ledgersOf(ctx: UiContext): Ledger[] {
+  return ensureActiveLedgers(ctx.engine.getSnapshot().ledgers);
+}
+
+export function ledgerName(ctx: UiContext, id: string | undefined): string {
+  if (!id || id === DEFAULT_LEDGER_ID) return '個人';
+  return ledgersOf(ctx).find((l) => l.id === id)?.name || '已刪除的帳本';
+}
+
+export function isSharedLedger(ctx: UiContext, id: string | undefined): boolean {
+  return Boolean(id && id !== DEFAULT_LEDGER_ID && ledgersOf(ctx).find((l) => l.id === id)?.isShared);
+}
+
+/** v2.9.0: 共同帳本「僅檢視」的成員不能修改 memo（也不能勾選待辦） */
+export function canWriteMemo(ctx: UiContext, memo: Pick<Memo, 'ledgerId'>): boolean {
+  return !ctx.engine.isLedgerReadOnly(memo.ledgerId || DEFAULT_LEDGER_ID);
+}
+
+/** 「家用公費 · ✍️ Bob · 2 小時前」 */
+export function memoMetaText(ctx: UiContext, m: Memo): string {
+  const parts: string[] = [];
+  if (m.ledgerId && m.ledgerId !== DEFAULT_LEDGER_ID) parts.push(ledgerName(ctx, m.ledgerId));
+  if (m.updatedByName && isSharedLedger(ctx, m.ledgerId)) parts.push(`✍️ ${m.updatedByName}`);
+  parts.push(relativeTime(m.updatedAt));
+  return parts.filter(Boolean).join(' · ');
+}
+
+export function isHomeMemosEnabled(): boolean {
+  return safeGet(HOME_PREF_KEY) !== '0';
+}
+
+export function relativeTime(iso: string): string {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return '';
+  const diff = Math.max(0, Date.now() - t);
+  const min = Math.floor(diff / 60_000);
+  if (min < 1) return '剛剛';
+  if (min < 60) return `${min} 分鐘前`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr} 小時前`;
+  const day = Math.floor(hr / 24);
+  if (day === 1) return '昨天';
+  if (day < 7) return `${day} 天前`;
+  const d = new Date(t);
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+/** 明細列表用：memo 陣列換新才重建索引 */
+let indexCache: { memos: readonly Memo[] | undefined; index: Map<string, Memo[]> } | null = null;
+export function getCashflowMemoIndex(ctx: UiContext): Map<string, Memo[]> {
+  const memos = ctx.engine.getSnapshot().memos;
+  if (!indexCache || indexCache.memos !== memos) indexCache = { memos, index: buildCashflowMemoIndex(memos) };
+  return indexCache.index;
+}
+
+export function previewHtml(memo: Memo, max: number, interactive: boolean): string {
+  return memoPreviewLines(memo, max)
+    .map((line) => {
+      if (line.kind === 'task') {
+        return `<div class="memo-line${line.done ? ' done' : ''}"><input type="checkbox" class="memo-line-check" data-memo-id="${escapeHtml(memo.id)}" data-task-line="${line.lineIndex}"${line.done ? ' checked' : ''}${interactive ? '' : ' disabled'} aria-label="${escapeHtml(line.text)}" /><span>${escapeHtml(line.text)}</span></div>`;
+      }
+      return `<div class="memo-line">${line.kind === 'bullet' ? '<span class="memo-dot">•</span>' : ''}<span>${escapeHtml(line.text)}</span></div>`;
+    })
+    .join('');
+}
+
+/** 從卡片直接勾選待辦（首頁、列表） */
+async function toggleTaskFromCard(ctx: UiContext, memoId: string, lineIndex: number): Promise<void> {
+  const memo = (ctx.engine.getSnapshot().memos || []).find((m) => m.id === memoId);
+  if (!memo) return;
+  try {
+    await ctx.engine.saveMemo({ id: memo.id, body: toggleTaskAt(memo.body, lineIndex) }, { taskOnlyLines: [lineIndex] });
+    ctx.scheduleSync();
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : '儲存失敗', 'error');
+  }
+}
+
+export function bindCardClicks(container: HTMLElement, ctx: UiContext): void {
+  container.addEventListener('change', (e) => {
+    const box = (e.target as HTMLElement).closest<HTMLInputElement>('input.memo-line-check');
+    if (!box) return;
+    void toggleTaskFromCard(ctx, box.dataset.memoId!, Number(box.dataset.taskLine));
+  });
+  container.addEventListener('click', (e) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('input, label, button:not([data-memo-open])')) return;
+    const card = target.closest<HTMLElement>('[data-memo-open]');
+    if (card) openMemoSheet(ctx, card.dataset.memoOpen!);
+  });
+  container.addEventListener('keydown', (e) => {
+    const card = (e.target as HTMLElement).closest<HTMLElement>('[data-memo-open]');
+    if (card && e.target === card && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      openMemoSheet(ctx, card.dataset.memoOpen!);
+    }
+  });
+}
+
+// ---------------------------------------------------------------- 簡潔版首頁置頂卡片
+
+let homeBound = false;
+
+export function renderHomeMemos(ctx: UiContext): void {
+  const block = document.getElementById('homeMemoBlock');
+  if (!block) return;
+  if (!homeBound) {
+    homeBound = true;
+    bindCardClicks(block, ctx);
+    block.addEventListener('click', (e) => {
+      const t = e.target as HTMLElement;
+      if (t.closest('#homeMemoAddBtn')) openMemoSheet(ctx, null);
+      else if (t.closest('#homeMemoAllBtn')) {
+        ctx.navigateToTab('tools');
+        document.querySelector<HTMLButtonElement>('#toolsSubtabBar [data-tools-sub="memo"]')?.click();
+      }
+    });
+  }
+  if (!isHomeMemosEnabled()) {
+    block.style.display = 'none';
+    return;
+  }
+  block.style.display = '';
+  const pinned = liveMemos(ctx.engine.getSnapshot().memos).filter((m) => m.pinned).slice(0, HOME_MAX);
+  const cards = pinned
+    .map(
+      (m) => `
+      <div class="memo-card memo-c-${m.color || 'none'}${ctx.state.masked ? ' memo-masked' : ''}" data-memo-open="${escapeHtml(m.id)}" role="button" tabindex="0">
+        <div class="memo-title">${escapeHtml(memoDisplayTitle(m))}</div>
+        <div class="memo-card-lines">${previewHtml(m, 3, canWriteMemo(ctx, m))}</div>
+        <div class="memo-meta">${escapeHtml(memoMetaText(ctx, m))}</div>
+      </div>`
+    )
+    .join('');
+  block.innerHTML = `
+    ${pinned.length ? `<div class="section-heading"><span>📌 置頂 Memo</span><button type="button" class="link-btn" id="homeMemoAllBtn">全部 Memo</button></div><div class="memo-grid${pinned.length === 1 ? ' single' : ''}">${cards}</div>` : ''}
+    <button type="button" class="memo-add" id="homeMemoAddBtn">＋ Memo</button>`;
+}
+
+// ---------------------------------------------------------------- 明細標記與編輯流水帳視窗
+
+/** 明細列名稱後面的「📝 memo 標題」標記；點標記直接開啟 memo */
+export function createCashflowMemoBadge(ctx: UiContext, cashflowId: string): HTMLButtonElement | null {
+  const memos = getCashflowMemoIndex(ctx).get(cashflowId);
+  if (!memos?.length) return null;
+  const badge = document.createElement('button');
+  badge.type = 'button';
+  badge.className = 'memo-badge';
+  const first = memoDisplayTitle(memos[0]);
+  badge.textContent = `📝 ${first.length > 10 ? first.slice(0, 10) + '…' : first}${memos.length > 1 ? ` +${memos.length - 1}` : ''}`;
+  badge.title = `開啟 Memo：${first}`;
+  badge.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openMemoSheet(ctx, memos[0].id);
+  });
+  return badge;
+}
+
+/** 編輯流水帳視窗的「📝 相關 Memo」區塊 */
+export function createRelatedMemosSection(ctx: UiContext, item: CashFlowLog): HTMLElement {
+  const section = document.createElement('div');
+  section.className = 'memo-related';
+  const render = () => {
+    const memos = memosForCashflow(ctx.engine.getSnapshot().memos, item.id);
+    const itemLedger = item.ledgerId || DEFAULT_LEDGER_ID;
+    // v2.9.0: 同帳本的 memo，或個人主帳本的 memo（只有自己看得到）
+    const linkable = liveMemos(ctx.engine.getSnapshot().memos).filter(
+      (m) =>
+        !m.linkedCashflowIds.includes(item.id) &&
+        canWriteMemo(ctx, m) &&
+        ((m.ledgerId || DEFAULT_LEDGER_ID) === itemLedger || (m.ledgerId || DEFAULT_LEDGER_ID) === DEFAULT_LEDGER_ID)
+    );
+    section.innerHTML = `
+      <div class="section-label">📝 相關 Memo</div>
+      ${memos
+        .map(
+          (m) => `
+        <div class="memo-prev" data-memo-id="${escapeHtml(m.id)}">
+          <div class="memo-prev-title">${escapeHtml(memoDisplayTitle(m))}</div>
+          <div class="memo-meta" style="margin:-2px 0 4px">${escapeHtml(memoMetaText(ctx, m))}</div>
+          ${previewHtml(m, 3, false)}
+          <div class="memo-prev-actions">
+            <button type="button" class="btn btn-tinted btn-sm" data-act="open">開啟 Memo</button>
+            ${canWriteMemo(ctx, m) ? '<button type="button" class="btn btn-outline btn-sm" data-act="unlink">解除連結</button>' : ''}
+          </div>
+        </div>`
+        )
+        .join('')}
+      <div class="memo-related-add">
+        <button type="button" class="memo-add" data-act="new">＋ 新增 Memo 並連結</button>
+        ${
+          linkable.length
+            ? `<div class="memo-related-pick"><select aria-label="連結既有 Memo" data-act="pick"><option value="">連結既有 Memo…</option>${linkable
+                .slice(0, 100)
+                .map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(memoDisplayTitle(m))}</option>`)
+                .join('')}</select></div>`
+            : ''
+        }
+      </div>`;
+  };
+  render();
+  section.addEventListener('click', async (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-act]');
+    if (!btn) return;
+    const memoId = btn.closest<HTMLElement>('[data-memo-id]')?.dataset.memoId;
+    if (btn.dataset.act === 'open' && memoId) {
+      openMemoSheet(ctx, memoId, { onClose: render });
+    } else if (btn.dataset.act === 'unlink' && memoId) {
+      const memo = (ctx.engine.getSnapshot().memos || []).find((m) => m.id === memoId);
+      if (!memo) return;
+      try {
+        await ctx.engine.saveMemo({ id: memo.id, linkedCashflowIds: memo.linkedCashflowIds.filter((id) => id !== item.id) });
+        ctx.scheduleSync();
+        render();
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '儲存失敗', 'error');
+      }
+    } else if (btn.dataset.act === 'new') {
+      const ledgerId = item.ledgerId && !ctx.engine.isLedgerReadOnly(item.ledgerId) ? item.ledgerId : DEFAULT_LEDGER_ID;
+      openMemoSheet(ctx, null, { linkCashflowId: item.id, title: item.itemName || item.category, ledgerId, onClose: render });
+    }
+  });
+  section.addEventListener('change', async (e) => {
+    const sel = e.target;
+    if (!(sel instanceof HTMLSelectElement) || sel.dataset.act !== 'pick' || !sel.value) return;
+    const memo = (ctx.engine.getSnapshot().memos || []).find((m) => m.id === sel.value);
+    if (!memo) return;
+    try {
+      await ctx.engine.saveMemo({ id: memo.id, linkedCashflowIds: [...memo.linkedCashflowIds, item.id] });
+      ctx.scheduleSync();
+      showToast(`已連結「${memoDisplayTitle(memo)}」`, 'success');
+      render();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '儲存失敗', 'error');
+    }
+  });
+  return section;
+}

@@ -1,3 +1,4 @@
+import { clearManualWarranty } from './warrantyEntry';
 import { buildAutocompleteSuggestions, resolveQuickTemplateForEntry } from '../../../shared/autocomplete';
 import { getEffectiveLedgerId } from '../../../shared/calculations';
 import { QUICK_ENTRY_TYPES, WEBAPP_CATEGORY_MAP } from '../../../shared/constants';
@@ -32,6 +33,7 @@ export function closeAutocompleteDropdown(): void {
 export function syncLogFormTypeAndCurrencyDom(ctx: UiContext): void {
   document.querySelectorAll<HTMLButtonElement>('#logTypeChips .chip-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.type === ctx.state.logType);
+    if (btn.hasAttribute('data-copy-only')) btn.hidden = btn.dataset.type !== ctx.state.logType;
   });
   document.querySelectorAll<HTMLButtonElement>('.curr-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.curr === ctx.state.logCurrency);
@@ -546,6 +548,7 @@ export function renderQuickTemplatesStrip(ctx: UiContext): void {
       }
 
       // Fill form mode
+      clearManualWarranty();
       if (resolved.ledgerId !== ctx.state.activeLedgerId) {
         ctx.state.activeLedgerId = resolved.ledgerId;
         ctx.state.ledgerPage = 1;

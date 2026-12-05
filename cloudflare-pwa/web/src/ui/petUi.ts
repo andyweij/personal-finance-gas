@@ -160,6 +160,7 @@ export interface PetActionHandlers {
   photo: () => void;
   /** v2.18.0: 問問帳本 */
   ask: () => void;
+  afford: () => void;
   aiReady: () => boolean;
   /** v2.23.0: 小平安 AI 對話；沒有可用的 AI 台詞時回 null（改說內建台詞） */
   aiLine?: (info: { mood: PetMood; usagePct: number | null; masked: boolean; petName: string; breed: string; style: PetTalkStyle }) => string | null;
@@ -947,6 +948,9 @@ async function runMenuAction(run: PetRuntime, action: PetMenuAction): Promise<vo
       return;
     case 'ask':
       handlers.ask();
+      return;
+    case 'afford':
+      handlers.afford();
       return;
     case 'photo':
       // still inside the tap, so the browser lets the photo picker open

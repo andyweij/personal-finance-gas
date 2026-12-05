@@ -1,4 +1,10 @@
-import { createCashflowMemoBadge } from './memoUi';
+import { clearManualWarranty, syncManualWarrantyScope } from './warrantyEntry';
+import { renderCashflowForecast } from './cashflowForecastUi';
+import { getCurrentUiVariant } from './uiVariant';
+import { createCashflowMemoBadge } from './memoWidgets';
+import { computeMonthDailyCalendar, groupLogsByDate } from '../../../shared/ledgerGrouping';
+import { getCashFlowEditPolicy } from '../../../shared/cashflowEdit';
+import { createLedgerDeleteQueue } from './ledgerDeleteQueue';
 import { todayInTimeZone } from '../../../shared/dates';
 import { computeBudgetUsage, describeBudgetUsage } from '../../../shared/budget';
 import { ALL_CASHFLOW_TYPES, CASHFLOW_TYPES, DEFAULT_LEDGER_ID } from '../../../shared/constants';
@@ -24,13 +30,188 @@ import {
   type LedgerSearchResult,
 } from '../../../shared/ledgerSearch';
 import type { AssetItem, CashFlowLog, Ledger } from '../../../shared/types';
-import { openAccountTransferModal, openSavingsAccountModal } from './assetsTab';
+import { openAccountTransferModal, openSavingsAccountModal } from './assetEntries';
 import { openCashFlowEditModal } from './cashflowEditUi';
 import { downloadTextFile, el, fmtMoney, fmtNum, showToast, TRASH_SVG, fmtPct } from './helpers';
 import { getActiveLedgers, renderLedgerSwitcherBar, resolveActiveLedger } from './ledgerUi';
-import { openCustomCategoriesModal, renderQuickTemplatesStrip } from './quickTemplatesUi';
+import { openCustomCategoriesModal, renderQuickTemplatesStrip, syncLogFormTypeAndCurrencyDom } from './quickTemplatesUi';
 import { createDefaultLedgerSearchState, type UiContext } from './state';
 
+
+const LEDGER_VIEW_KEY = 'finance_ledger_view_v1';
+const deleteQueues = new WeakMap<UiContext['engine'], ReturnType<typeof createLedgerDeleteQueue>>();
+
+export function readLedgerView(): UiContext['state']['ledgerMode'] {
+  try {
+    return localStorage.getItem(LEDGER_VIEW_KEY) === 'calendar' ? 'calendar' : 'list';
+  } catch {
+    return 'list';
+  }
+}
+
+export function saveLedgerView(mode: UiContext['state']['ledgerMode']): void {
+  try {
+    localStorage.setItem(LEDGER_VIEW_KEY, mode);
+  } catch {
+    // The in-memory view stays available when storage is blocked.
+  }
+}
+
+function renderLedgerUndo(ctx: UiContext): void {
+  const queue = deleteQueues.get(ctx.engine);
+  queue?.reconcile();
+  const latest = queue?.latest();
+  const toast = el('ledgerUndoToast');
+  toast.hidden = !latest;
+  if (!latest || !queue) return;
+  const others = queue.count() - 1;
+  el('ledgerUndoText').textContent = `已刪除「${latest.itemName || latest.category}」${others ? ` · 另有 ${others} 筆待刪除` : ''}`;
+}
+
+export async function flushLedgerDeletes(ctx: UiContext): Promise<void> {
+  await deleteQueues.get(ctx.engine)?.flush();
+}
+
+export function bindLedgerUndo(ctx: UiContext): void {
+  el('ledgerUndoBtn').addEventListener('click', () => deleteQueues.get(ctx.engine)?.undoLatest());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') void flushLedgerDeletes(ctx);
+  });
+  window.addEventListener('pagehide', () => void flushLedgerDeletes(ctx));
+}
+
+function queueLedgerDelete(ctx: UiContext, item: CashFlowLog): void {
+  const engine = ctx.engine;
+  let queue = deleteQueues.get(engine);
+  if (!queue) {
+    queue = createLedgerDeleteQueue(
+      () => engine.getSnapshot().cashflowLogs,
+      async (log) => {
+        await engine.deleteCashFlow(log.id, log);
+        if (ctx.engine === engine) ctx.scheduleSync();
+      },
+      () => {
+        if (ctx.engine !== engine) return;
+        renderLedgerUndo(ctx);
+        ctx.renderAll();
+      },
+      (error) => showToast(error instanceof Error ? error.message : '刪除失敗', 'error')
+    );
+    deleteQueues.set(engine, queue);
+  }
+  queue.enqueue(item);
+}
+
+function copyLedgerEntry(ctx: UiContext, item: CashFlowLog): void {
+  const ledgerId = getEffectiveLedgerId(item);
+  if (ctx.engine.isLedgerReadOnly(ledgerId)) return;
+  if (ctx.state.activeLedgerId !== ledgerId) {
+    ctx.state.activeLedgerId = ledgerId;
+    try {
+      localStorage.setItem('finance_active_ledger_id', ledgerId);
+    } catch {
+      // The copied entry keeps its ledger for this session.
+    }
+  }
+  clearManualWarranty();
+  ctx.state.logType = item.type;
+  ctx.state.logCategory = item.category;
+  el('categoryChips').dataset.copiedCategory = item.category;
+  ctx.state.logCurrency = item.currency;
+  ctx.state.logLinkedAccountId = item.linkedAccountId || null;
+  ctx.state.logLinkedAccountTouched = true;
+  el<HTMLInputElement>('dateInput').value = getTodayYmd();
+  el<HTMLInputElement>('itemNameInput').value = item.itemName;
+  el<HTMLInputElement>('amountInput').value = String(item.amount);
+  el<HTMLInputElement>('noteInput').value = '';
+  el<HTMLInputElement>('makeRecurringCheckbox').checked = false;
+  delete el('logSinkingSelect').dataset.touched;
+  renderLogTab(ctx);
+  syncLogFormTypeAndCurrencyDom(ctx);
+  ctx.openQuickAdd(false);
+  el<HTMLInputElement>('amountInput').focus();
+}
+
+function createSwipeLedgerRow(
+  ctx: UiContext,
+  item: CashFlowLog,
+  accounts: Map<string, string>,
+  tokens: string[],
+  ledgers: Map<string, string> | null
+): HTMLElement {
+  const row = createLedgerRow(ctx, item, accounts, tokens, ledgers);
+  if (!ALL_CASHFLOW_TYPES.includes(item.type) || !row.classList.contains('editable')) return row;
+
+  const snap = ctx.engine.getSnapshot();
+  const policy = getCashFlowEditPolicy(item, { splitReceivables: snap.splitReceivables });
+  const canDelete = !policy.notice && !item.recurringDedupKey
+    && !/^\[(?:呆帳\/免還|轉帳手續費|繳卡費手續費)/.test(item.note)
+    && !snap.stockTransactions?.some((tx) => !tx.deletedAt && tx.linkedCashflowId === item.id);
+
+  const wrap = document.createElement('div');
+  wrap.className = 'ledger-swipe';
+  const actions = document.createElement('div');
+  actions.className = 'ledger-swipe-actions';
+  actions.inert = true;
+  const button = (label: string, className: string, action: () => void) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = className;
+    btn.textContent = label;
+    btn.addEventListener('click', action);
+    actions.appendChild(btn);
+  };
+  button('複製', 'btn btn-tinted btn-sm', () => copyLedgerEntry(ctx, item));
+  if (canDelete) {
+    button('刪除', 'btn btn-danger btn-sm', () => queueLedgerDelete(ctx, item));
+  } else if (policy.notice) {
+    button('說明', 'btn btn-outline btn-sm', () => openCashFlowEditModal(ctx, item));
+  }
+  wrap.appendChild(actions);
+  wrap.appendChild(row);
+
+  const setOpen = (open: boolean) => {
+    wrap.classList.toggle('swipe-open', open);
+    actions.inert = !open;
+    row.inert = open;
+    if (open) {
+      for (const previous of wrap.closest('#recentList, #calDayList')?.querySelectorAll('.swipe-open') || []) {
+        if (previous !== wrap) previous.dispatchEvent(new Event('close-swipe'));
+      }
+    }
+  };
+  let start: { x: number; y: number; id: number } | undefined;
+  let swipeAt = -Infinity;
+  wrap.addEventListener('pointerdown', (event) => {
+    swipeAt = -Infinity;
+    if (event.pointerType !== 'touch' || !event.isPrimary) return;
+    start = { x: event.clientX, y: event.clientY, id: event.pointerId };
+  });
+  wrap.addEventListener('pointercancel', () => { start = undefined; });
+  wrap.addEventListener('pointerup', (event) => {
+    if (!start || start.id !== event.pointerId) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    start = undefined;
+    if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy)) {
+      swipeAt = event.timeStamp;
+      setOpen(dx < 0);
+    }
+  });
+  wrap.addEventListener('click', (event) => {
+    if (event.timeStamp - swipeAt > 400) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+  wrap.addEventListener('close-swipe', () => setOpen(false));
+  wrap.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && wrap.classList.contains('swipe-open')) {
+      setOpen(false);
+      row.focus();
+    }
+  });
+  return wrap;
+}
 
 /**
  * v1.15.0 review finding 5: accounts an entry can be linked to — linked savings and credit cards (a card charge links
@@ -62,7 +243,11 @@ export function renderLogCategories(ctx: UiContext): void {
   const snap = ctx.engine.getSnapshot();
   const cats = getEffectiveCategoriesForType(ctx.state.logType, snap.settings.customCategories);
   if (!cats.includes(ctx.state.logCategory)) {
-    ctx.state.logCategory = cats[0];
+    if (ctx.state.logCategory && box.dataset.copiedCategory === ctx.state.logCategory) {
+      cats.push(ctx.state.logCategory);
+    } else {
+      ctx.state.logCategory = cats[0];
+    }
   }
   for (const c of cats) {
     const b = document.createElement('button');
@@ -70,6 +255,7 @@ export function renderLogCategories(ctx: UiContext): void {
     b.className = 'chip-btn sm' + (c === ctx.state.logCategory ? ' active' : '');
     b.textContent = c;
     b.addEventListener('click', () => {
+      if (c !== box.dataset.copiedCategory) delete box.dataset.copiedCategory;
       ctx.state.logCategory = c;
       renderLogCategories(ctx);
     });
@@ -809,9 +995,12 @@ function renderLedgerSearchControls(
   const listBtn = document.querySelector<HTMLButtonElement>('#ledgerModeToggle [data-ledger-mode="list"]');
   if (calBtn) {
     calBtn.disabled = isCrossMonth;
-    calBtn.title = isCrossMonth ? '跨月搜尋僅支援列表檢視' : '切換至單月日曆檢視';
+    calBtn.title = isCrossMonth ? '跨月搜尋僅支援列表檢視' : '切換至單月月曆檢視';
   }
+  el('ledgerCalendarHint').hidden = !isCrossMonth;
   const showCalendar = !isCrossMonth && ctx.state.ledgerMode === 'calendar';
+  listBtn?.setAttribute('aria-pressed', String(!showCalendar));
+  calBtn?.setAttribute('aria-pressed', String(showCalendar));
   listBtn?.classList.toggle('active', !showCalendar);
   calBtn?.classList.toggle('active', showCalendar);
   el('ledgerListMode').style.display = showCalendar ? 'none' : 'flex';
@@ -949,8 +1138,14 @@ export function bindLedgerSearchEvents(ctx: UiContext): void {
 }
 
 export function renderLogTab(ctx: UiContext): void {
+  syncManualWarrantyScope(ctx);
   const snap = ctx.engine.getSnapshot();
   const activeLedger = resolveActiveLedger(ctx);
+  if (getCurrentUiVariant() === 'classic') {
+    renderCashflowForecast(ctx, activeLedger, 'logForecastWarnings', (accountId, amount) =>
+      openAccountTransferModal(ctx, undefined, { accountId, amount })
+    );
+  }
   const ledgers = getActiveLedgers(ctx);
   const ym = getSelectedYearMonth(ctx.state.selectedYear, ctx.state.selectedMonth);
 
@@ -967,7 +1162,7 @@ export function renderLogTab(ctx: UiContext): void {
   });
 
   const isolatedBanner = el('logIsolatedBanner');
-  const submitLogBtn = document.getElementById('submitLogBtn') as HTMLButtonElement | null;
+  const submitLogBtn = document.getElementById('submitBtn') as HTMLButtonElement | null;
   const isViewerLedger = Boolean(activeLedger.isShared && activeLedger.myRole === 'viewer');
   if (submitLogBtn) {
     submitLogBtn.disabled = isViewerLedger;
@@ -1006,7 +1201,10 @@ export function renderLogTab(ctx: UiContext): void {
 
   const savingsNameById = linkableAccountNames(snap);
   const searchFilter = buildLedgerSearchFilter(ctx, activeLedger.id, ym);
-  const searchResult = searchCashFlowLogs(snap.cashflowLogs, searchFilter, ledgers, activeLedger.id, {
+  renderLedgerUndo(ctx);
+  const queue = deleteQueues.get(ctx.engine);
+  const searchResult = searchCashFlowLogs(
+    queue ? snap.cashflowLogs.filter((log) => !queue.isHidden(log.id)) : snap.cashflowLogs, searchFilter, ledgers, activeLedger.id, {
     accountNameById: savingsNameById,
   });
 
@@ -1069,7 +1267,7 @@ export function renderLogTab(ctx: UiContext): void {
   renderLedgerSearchControls(ctx, activeLedger, ledgers, ym, searchResult);
 
   const ledgerNameById = new Map(ledgers.map((l) => [l.id, l.name]));
-  renderLedgerList(
+  if (el('ledgerListMode').style.display !== 'none') renderLedgerList(
     ctx,
     searchResult.items,
     savingsNameById,
@@ -1077,7 +1275,10 @@ export function renderLogTab(ctx: UiContext): void {
     searchResult.tokens,
     searchResult.summary.hasActiveFilter
   );
-  renderLedgerCalendar(ctx, searchResult.items, ym, savingsNameById, searchResult.tokens, ledgerNameById);
+  if (el('ledgerCalendarMode').style.display !== 'none') {
+    renderLedgerCalendar(ctx, searchResult.items, ym, savingsNameById, searchResult.tokens, ledgerNameById);
+    el<HTMLButtonElement>('calQuickAddBtn').disabled = isViewerLedger;
+  }
 }
 
 function renderLedgerList(
@@ -1109,8 +1310,30 @@ function renderLedgerList(
     empty.textContent = emptyMsg;
     list.appendChild(empty);
   } else {
-    for (const item of slice) {
-      list.appendChild(createLedgerRow(ctx, item, savingsNameById, tokens, ledgerNameById));
+    const today = getTodayYmd();
+    const weekday = new Intl.DateTimeFormat('zh-TW', { weekday: 'short', timeZone: 'UTC' });
+    const totals = new Map(groupLogsByDate(logs).map((group) => [group.date, group]));
+    for (const group of groupLogsByDate(slice)) {
+      const section = document.createElement('section');
+      section.className = 'ledger-day';
+      const header = document.createElement('h3');
+      header.className = 'ledger-day-header tnum';
+      const title = document.createElement('span');
+      title.textContent = `${group.date.slice(5).replace('-', '/')} ${weekday.format(new Date(group.date))}${group.date === today ? '（今天）' : ''}`;
+      const daily = totals.get(group.date)!;
+      const subtotal = document.createElement('span');
+      subtotal.className = 'ledger-day-total';
+      subtotal.textContent = `−${fmtMoney(daily.dayExpenseTwd, ctx.state.masked, '')} / +${fmtMoney(daily.dayIncomeTwd, ctx.state.masked, '')}`;
+      header.appendChild(title);
+      header.appendChild(subtotal);
+      const rows = document.createElement('div');
+      rows.className = 'list-group';
+      for (const item of group.logs) {
+        rows.appendChild(createSwipeLedgerRow(ctx, item, savingsNameById, tokens, ledgerNameById));
+      }
+      section.appendChild(header);
+      section.appendChild(rows);
+      list.appendChild(section);
     }
   }
 
@@ -1158,104 +1381,71 @@ function renderLedgerCalendar(
   tokens: string[] = [],
   ledgerNameById: Map<string, string> | null = null
 ): void {
-  const year = ctx.state.selectedYear;
-  const month = ctx.state.selectedMonth;
-  const todayYmd = getTodayYmd();
-
-  if (!ctx.state.selectedCalendarDay || !ctx.state.selectedCalendarDay.startsWith(ym + '-')) {
-    ctx.state.selectedCalendarDay = todayYmd.startsWith(ym + '-')
-      ? todayYmd
-      : logs[0]?.date || `${ym}-01`;
+  const today = getTodayYmd();
+  const cells = computeMonthDailyCalendar(ym, logs, today);
+  const maxExpense = Math.max(0, ...cells.map((day) => day.dayExpenseTwd));
+  if (!ctx.state.selectedCalendarDay?.startsWith(ym + '-')) {
+    ctx.state.selectedCalendarDay = today.startsWith(ym + '-') ? today : logs[0]?.date || `${ym}-01`;
   }
-
-  const byDate = new Map<string, { logs: CashFlowLog[]; expense: number; income: number; inv: number }>();
-  for (const item of logs) {
-    const entry = byDate.get(item.date) || { logs: [], expense: 0, income: 0, inv: 0 };
-    entry.logs.push(item);
-    if (item.type.includes('收入')) entry.income += item.twdAmount;
-    else if (item.type === '投資流出') entry.inv += item.twdAmount;
-    else entry.expense += item.twdAmount;
-    byDate.set(item.date, entry);
-  }
-
   const grid = el('calendarGrid');
-  grid.innerHTML = '';
-  const firstDow = new Date(year, month - 1, 1).getDay();
-  const daysInMonth = new Date(year, month, 0).getDate();
-
-  for (let i = 0; i < firstDow; i++) {
-    grid.appendChild(document.createElement('div'));
-  }
-
-  for (let d = 1; d <= daysInMonth; d++) {
-    const dateStr = `${ym}-${String(d).padStart(2, '0')}`;
-    const info = byDate.get(dateStr);
+  grid.replaceChildren();
+  for (const day of cells) {
+    if (!day.inMonth) {
+      const spacer = document.createElement('div');
+      spacer.setAttribute('aria-hidden', 'true');
+      grid.appendChild(spacer);
+      continue;
+    }
     const cell = document.createElement('button');
     cell.type = 'button';
-    cell.className =
-      'cal-cell' +
-      (dateStr === todayYmd ? ' today' : '') +
-      (dateStr === ctx.state.selectedCalendarDay ? ' selected' : '');
+    cell.className = 'cal-cell';
+    cell.classList.toggle('today', day.date === today);
+    const selected = day.date === ctx.state.selectedCalendarDay;
+    cell.classList.toggle('selected', selected);
+    cell.setAttribute('aria-pressed', String(selected));
+    cell.setAttribute('aria-label', day.date + (day.isNoSpendDay ? '，無消費' : ''));
+    if (!ctx.state.masked && day.dayExpenseTwd > 0 && maxExpense > 0) {
+      cell.dataset.heat = String(Math.ceil(4 * day.dayExpenseTwd / maxExpense));
+    }
 
     const num = document.createElement('span');
     num.className = 'cal-day-num';
-    num.textContent = String(d);
+    num.textContent = String(Number(day.date.slice(8)));
     cell.appendChild(num);
-
-    const dots = document.createElement('div');
-    dots.className = 'cal-dots';
-    if (info) {
-      if (info.expense > 0) {
-        const dt = document.createElement('span');
-        dt.className = 'cal-dot';
-        dt.style.background = 'var(--neg-bar)';
-        dots.appendChild(dt);
-      }
-      if (info.income > 0) {
-        const dt = document.createElement('span');
-        dt.className = 'cal-dot';
-        dt.style.background = 'var(--pos-bar)';
-        dots.appendChild(dt);
-      }
-      if (info.inv > 0) {
-        const dt = document.createElement('span');
-        dt.className = 'cal-dot';
-        dt.style.background = 'var(--primary)';
-        dots.appendChild(dt);
-      }
+    if (day.isNoSpendDay || day.dayIncomeTwd > 0) {
+      const dot = document.createElement('span');
+      dot.className = day.isNoSpendDay ? 'cal-dot cal-no-spend' : 'cal-dot cal-income';
+      cell.appendChild(dot);
     }
-    cell.appendChild(dots);
-
-    if (info && info.expense > 0 && !ctx.state.masked) {
-      const mini = document.createElement('div');
-      mini.className = 'cal-mini-amt';
-      mini.textContent = info.expense >= 10000 ? `${(info.expense / 1000).toFixed(0)}k` : fmtNum(info.expense);
-      cell.appendChild(mini);
+    if (day.dayExpenseTwd > 0 && !ctx.state.masked) {
+      const amount = document.createElement('span');
+      amount.className = 'cal-mini-amt';
+      amount.textContent = day.dayExpenseTwd >= 10000 ? `${(day.dayExpenseTwd / 1000).toFixed(0)}k` : fmtNum(day.dayExpenseTwd);
+      cell.appendChild(amount);
     }
-
     cell.addEventListener('click', () => {
-      ctx.state.selectedCalendarDay = dateStr;
+      ctx.state.selectedCalendarDay = day.date;
       renderLedgerCalendar(ctx, logs, ym, savingsNameById, tokens, ledgerNameById);
+      grid.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
     });
     grid.appendChild(cell);
   }
 
-  const sel = byDate.get(ctx.state.selectedCalendarDay);
+  const day = cells.find((cell) => cell.date === ctx.state.selectedCalendarDay);
   el('calSelectedTitle').textContent = `${ctx.state.selectedCalendarDay} 交易明細`;
-  el('calSelectedSummary').textContent = sel
-    ? `共 ${sel.logs.length} 筆｜支出 ${fmtMoney(sel.expense, ctx.state.masked)}｜收入 ${fmtMoney(sel.income, ctx.state.masked)}`
+  el('calSelectedSummary').textContent = day?.count
+    ? `共 ${day.count} 筆｜支出 ${fmtMoney(day.dayExpenseTwd, ctx.state.masked)}｜收入 ${fmtMoney(day.dayIncomeTwd, ctx.state.masked)}`
     : '當日無交易紀錄';
-
   const dayList = el('calDayList');
-  dayList.innerHTML = '';
-  if (!sel || !sel.logs.length) {
+  dayList.replaceChildren();
+  if (!day?.count) {
     const empty = document.createElement('div');
     empty.className = 'list-empty';
-    empty.textContent = '這天還沒有記帳紀錄，可點右上角「+ 補記這天」';
+    empty.textContent = '這天還沒有記帳紀錄';
     dayList.appendChild(empty);
   } else {
-    for (const item of sel.logs) {
-      dayList.appendChild(createLedgerRow(ctx, item, savingsNameById, tokens, ledgerNameById));
+    for (const item of day.logs) {
+      dayList.appendChild(createSwipeLedgerRow(ctx, item, savingsNameById, tokens, ledgerNameById));
     }
   }
 }

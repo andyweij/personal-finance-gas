@@ -1,8 +1,10 @@
-# 資料庫 Schema 設計架構（v1.15.0 / D1 Schema `0024`）
+# 資料庫 Schema 設計架構（v2.28.0 / D1 Schema `0034`）
 
-> **系統架構**：Cloudflare D1（SQLite）雲端主資料庫（27 張資料表）＋ 瀏覽器 IndexedDB 離線優先快取（`LocalFinanceDB`）  
-> **最新 Migration**：[`0024_credit_cards_and_installments.sql`](../migrations/0024_credit_cards_and_installments.sql)  
-> **對應版本**：`APP_VERSION = 1.15.0` / `DB_SCHEMA_VERSION = 0024` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
+> **系統架構**：Cloudflare D1（SQLite）雲端主資料庫 ＋ 瀏覽器 IndexedDB 離線優先快取（`LocalFinanceDB`）
+>
+> **最新 Migration**：[`0034_push_bill_alerts.sql`](../migrations/0034_push_bill_alerts.sql)
+>
+> **對應版本**：`APP_VERSION = 2.28.0` / `DB_SCHEMA_VERSION = 0034` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
 
 ---
 
@@ -315,6 +317,7 @@ flowchart LR
 | `0031` | `0031_networth_breakdown.sql` | `networth_history` 新增 `breakdown_json TEXT NOT NULL DEFAULT '{}'`（月底快照各細分類金額，供自訂淨資產統計；未遷移時快照照常寫入合計，v2.11.0） |
 | `0032` | `0032_push_subscriptions.sql` | 新增 `push_subscriptions`：每台裝置的 Web Push 訂閱（endpoint、p256dh、auth）與通知設定（每日記帳提醒、提醒時間、預算提醒），以及避免重複發送的狀態（`last_daily_on`、`budget_month`、`budget_level`、`failure_count`）。刪除使用者時一併刪除（v2.13.0） |
 | `0033` | `0033_ai_assistant.sql` | 新增 `ai_keys`（每個帳號自己的 Gemini API 金鑰，以 Worker secret `AI_KEY_ENCRYPTION_KEY` 做 AES-GCM 加密、附加資料綁 user id；`key_hint` 只存末四碼；`model` 模型名稱）與 `ai_usage`（每人每天的呼叫次數與 token 數，用於每日上限 `AI_DAILY_LIMIT`）。刪除使用者時一併刪除（v2.15.0） |
+| `0034` | `0034_push_bill_alerts.sql` | 在 `push_subscriptions` 加入 `bill_alert`（每台裝置的帳單與到期提醒，預設開啟）及 `sent_alerts_json`（去重鍵與送出日期，保留最多 45 天並控制在 2 KB 內）。沿用既有每小時推播排程（v2.28.0） |
 
 ---
 

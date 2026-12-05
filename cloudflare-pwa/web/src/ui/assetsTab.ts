@@ -1,6 +1,8 @@
+import { renderCashflowForecast } from './cashflowForecastUi';
+import { renderAssetSection } from './assetSections';
 import { todayInTimeZone } from '../../../shared/dates';
 import { ASSET_SUB_CATEGORIES, DEFAULT_LEDGER_ID } from '../../../shared/constants';
-import { getCurrencyDecimals, resolveFxRate } from '../../../shared/currency';
+import { computeTransferSourceAmount, getCurrencyDecimals, resolveFxRate } from '../../../shared/currency';
 import { roundTo } from '../../../shared/format';
 import {
   compareBySortOrder,
@@ -31,10 +33,11 @@ import {
   openModal,
   showToast,
   TRASH_SVG, fmtPct, bindSubmit } from './helpers';
-import { buildLedgerSelectField, getActiveLedgers, renderLedgerSwitcherBar } from './ledgerUi';
+import { buildLedgerSelectField, getActiveLedgers, renderLedgerSwitcherBar, resolveActiveLedger } from './ledgerUi';
 import { renderNetWorthChartCard } from './networthChart';
 import { renderReorderList } from './reorderHelper';
 import { renderCreditCardsAndInstallmentsCard } from './creditCardUi';
+export { resetCreditCardUiState } from './creditCardUi';
 import { renderSplitReceivablesCard } from './splitsUi';
 import type { UiContext } from './state';
 
@@ -98,6 +101,10 @@ export function renderAssetsTab(ctx: UiContext): void {
   });
 
   const selectedLedger = ledgers.find((l) => l.id === scope) || null;
+  renderCashflowForecast(
+    ctx, selectedLedger || resolveActiveLedger(ctx), 'assetsForecastWarnings',
+    (accountId, amount) => openAccountTransferModal(ctx, undefined, { accountId, amount }), true
+  );
   const heroTitleEl = el('assetsHeroTitle');
   const bannerEl = el('assetsIsolatedBanner');
   if (scope === 'net_worth') {
@@ -734,14 +741,19 @@ export function renderAssetsTab(ctx: UiContext): void {
 
   const ccCard = document.getElementById('assetsCreditCardsCard');
   if (ccCard) {
-    renderCreditCardsAndInstallmentsCard(ctx, ccCard);
+    const empty = renderCreditCardsAndInstallmentsCard(ctx, ccCard);
+    renderAssetSection('assetCardsSection', empty ? '目前無未繳帳單' : '');
   }
 
   const splitsCard = document.getElementById('assetsSplitsCard');
   if (splitsCard) {
-    renderSplitReceivablesCard(ctx, splitsCard);
+    const empty = renderSplitReceivablesCard(ctx, splitsCard);
+    renderAssetSection('assetSplitsSection', empty ? '目前無待收回代墊' : '');
   }
 
+  renderAssetSection('assetInvestmentsSection');
+  renderAssetSection('assetManualSection');
+  renderAssetSection('assetHistorySection');
   renderNetWorthChartCard(ctx, el('networthChartCard'));
 
   const hList = el('historyList');
@@ -1120,7 +1132,9 @@ export function openSavingsAdjustmentModal(ctx: UiContext, account: AssetItem): 
   body.appendChild(listWrap);
 }
 
-export function openAccountTransferModal(ctx: UiContext, presetFromAccountId?: string): void {
+export function openAccountTransferModal(
+  ctx: UiContext, presetFromAccountId?: string, topUp?: { accountId: string; amount: number }
+): void {
   const snap = ctx.engine.getSnapshot();
   const rate = snap.settings;
   const ledgers = getActiveLedgers(ctx);
@@ -1225,11 +1239,13 @@ export function openAccountTransferModal(ctx: UiContext, presetFromAccountId?: s
     return wrap;
   };
 
-  const defaultFrom =
-    accounts.find((a) => a.id === presetFromAccountId) ||
-    accounts.find((a) => a.isLinkedSavings && a.isDefaultSavings) ||
-    accounts[0];
-  const defaultTo = accounts.find((a) => a.id !== defaultFrom.id) || accounts[1];
+  const topUpAccount = topUp ? accounts.find((a) => a.id === topUp.accountId) : undefined;
+  const sources = accounts.filter((a) => a.id !== topUpAccount?.id);
+  const defaultFrom = sources.find((a) => a.id === presetFromAccountId)
+    || sources.find((a) => topUpAccount && a.currency === topUpAccount.currency && getEffectiveLedgerId(a) === getEffectiveLedgerId(topUpAccount))
+    || sources.find((a) => a.isLinkedSavings && a.isDefaultSavings)
+    || sources[0];
+  const defaultTo = topUpAccount || accounts.find((a) => a.id !== defaultFrom.id) || accounts[1];
 
   const intro = document.createElement('div');
   intro.className = 'stock-live-preview';
@@ -1400,7 +1416,13 @@ export function openAccountTransferModal(ctx: UiContext, presetFromAccountId?: s
     updatePreview(false);
   });
 
-  updatePreview(true);
+  if (topUpAccount && topUp && !ctx.state.masked) {
+    amtInp.value = String(computeTransferSourceAmount(topUp.amount, defaultFrom.currency, defaultTo.currency, rate));
+    targetAmtInp.value = String(topUp.amount);
+    targetAmtTouched = true;
+  }
+  updatePreview(!targetAmtTouched);
+  targetAmtTouched = false;
 
   bindSubmit(form, async (e) => {
     e.preventDefault();

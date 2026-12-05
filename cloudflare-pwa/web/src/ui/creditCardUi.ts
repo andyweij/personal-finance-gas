@@ -907,7 +907,7 @@ function openEarlyPayoffModal(ctx: UiContext, plan: InstallmentPlan): void {
   body.appendChild(form);
 }
 
-export function renderCreditCardsAndInstallmentsCard(ctx: UiContext, container: HTMLElement): void {
+export function renderCreditCardsAndInstallmentsCard(ctx: UiContext, container: HTMLElement): boolean {
   const snap = ctx.engine.getSnapshot();
   const scope = ctx.state.assetsLedgerScope || 'net_worth';
   const ledgers = getActiveLedgers(ctx);
@@ -935,6 +935,7 @@ export function renderCreditCardsAndInstallmentsCard(ctx: UiContext, container: 
     return true;
   });
   const activePlans = allPlans.filter((p) => p.status === 'active');
+  const isEmpty = ccSummary.totalUnpaidTwd === 0 && activePlans.length === 0;
   const cardNameMap = new Map(snap.assetItems.map((a) => [a.id, a.itemName]));
 
   container.innerHTML = '';
@@ -987,7 +988,7 @@ export function renderCreditCardsAndInstallmentsCard(ctx: UiContext, container: 
       '建立信用卡後，記帳可選刷卡（即時算預算但不扣活存），並追蹤結帳日、已出帳／未出帳金額、繳卡費沖銷與每期分期入帳。';
     empty.appendChild(msg);
     container.appendChild(empty);
-    return;
+    return isEmpty;
   }
 
   // Credit Cards List
@@ -1164,7 +1165,7 @@ export function renderCreditCardsAndInstallmentsCard(ctx: UiContext, container: 
       empty.style.padding = '10px 6px';
       empty.textContent = '目前沒有進行中的分期計畫';
       container.appendChild(empty);
-      return;
+      return isEmpty;
     }
 
     const pList = document.createElement('div');
@@ -1274,4 +1275,5 @@ export function renderCreditCardsAndInstallmentsCard(ctx: UiContext, container: 
 
     container.appendChild(pList);
   }
+  return isEmpty;
 }

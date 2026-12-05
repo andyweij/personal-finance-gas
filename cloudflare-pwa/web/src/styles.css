@@ -3879,3 +3879,174 @@ input.ai-filled { box-shadow: 0 0 0 3px var(--primary-soft); transition: box-sha
   display: inline-flex; align-items: center; min-height: 30px; padding: 0 10px; border: none; border-radius: 999px;
   background: var(--primary-soft); color: var(--primary); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
 }
+
+:root { --topbar-height: 55px; }
+.ledger-calendar-hint { margin: -6px 0 0; }
+.ledger-group-list { display: grid; gap: 12px; }
+.ledger-day-header {
+  position: sticky;
+  top: var(--topbar-height);
+  z-index: 2;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px 10px 0 0;
+  background: var(--glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-size: 13px;
+}
+.ledger-day-total { color: var(--text-secondary); text-align: right; }
+.ledger-swipe { position: relative; overflow: hidden; touch-action: pan-y pinch-zoom; }
+.ledger-swipe + .ledger-swipe { border-top: 0.5px solid var(--sep); }
+.ledger-swipe > .list-row { background: var(--surface); transition: transform 0.18s ease; }
+.ledger-swipe-actions { position: absolute; inset: 0 0 0 auto; display: flex; align-items: center; gap: 4px; padding: 0 8px; width: 116px; justify-content: flex-end; }
+.ledger-swipe.swipe-open > .list-row { transform: translateX(-116px); }
+@media (prefers-reduced-motion: reduce) { .ledger-swipe > .list-row { transition: none; } }
+.ledger-undo-toast:not([hidden]) { display: flex; gap: 8px; align-items: center; pointer-events: auto; bottom: calc(124px + env(safe-area-inset-bottom, 0px)); width: max-content; }
+.ledger-undo-toast .btn { color: #fff; background: #ffffff2e; flex-shrink: 0; }
+.cal-cell[data-heat="1"] { background: color-mix(in srgb, var(--neg-bar) 7%, transparent); }
+.cal-cell[data-heat="2"] { background: color-mix(in srgb, var(--neg-bar) 14%, transparent); }
+.cal-cell[data-heat="3"] { background: color-mix(in srgb, var(--neg-bar) 22%, transparent); }
+.cal-cell[data-heat="4"] { background: color-mix(in srgb, var(--neg-bar) 32%, transparent); }
+.cal-heat-key { background: var(--neg-bar); }
+.cal-no-spend { background: var(--pos-bar); border-radius: 65% 0 65% 65%; }
+.cal-income { background: var(--primary); }
+.home-month-nav { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.home-expense-bar { display: flex; height: 14px; overflow: hidden; gap: 2px; border-radius: 999px; background: var(--fill); }
+.home-expense-bar button { min-width: 3px; padding: 0; border: 0; cursor: pointer; }
+.home-expense-legend { display: flex; gap: 2px; flex-wrap: wrap; margin-top: 6px; }
+.home-expense-legend .cal-dot { display: inline-block; margin-inline-end: 4px; }
+.home-expense-color-0 { background: var(--primary); }
+.home-expense-color-1 { background: var(--pos-bar); }
+.home-expense-color-2 { background: var(--neg-bar); }
+
+.asset-section-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 13px;
+  background: var(--surface);
+  border: 0.5px solid var(--border);
+  border-radius: 12px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 650;
+  list-style: none;
+}
+.asset-section-heading::-webkit-details-marker { display: none; }
+.asset-section-heading::after { content: '›'; margin-inline-start: auto; color: var(--text-secondary); }
+.asset-section[open] > .asset-section-heading { margin-bottom: 8px; }
+.asset-section[open] > .asset-section-heading::after { transform: rotate(90deg); }
+.asset-section[open] > .asset-section-heading .asset-section-description { display: none; }
+.asset-section > [id] { scroll-margin-top: calc(var(--topbar-height) + 12px); }
+
+#homeCurrentMonthBtn[hidden] { display: none; }
+
+.forecast-warnings:not([hidden]) { display: grid; gap: 6px; }
+:root[data-ui="simple"] #logForecastWarnings { display: none; }
+.forecast-warning {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  border: 1px solid var(--warning-bar);
+  background: color-mix(in srgb, var(--warning-bar) 12%, var(--surface));
+  border-radius: 12px;
+  padding: 9px 12px;
+  font-size: 13px;
+}
+.forecast-warning .btn { flex-shrink: 0; }
+.forecast-card > summary { cursor: pointer; font-weight: 650; }
+.forecast-card > summary .muted { margin-left: 6px; font-weight: 400; }
+.forecast-timeline-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+  padding: 8px 0;
+  margin-top: 4px;
+  border-top: 1px solid var(--sep);
+  font-size: 13px;
+}
+.forecast-timeline-row time { color: var(--text-secondary); }
+.forecast-timeline-amount { text-align: right; }
+
+.ai-warranty {
+  margin-block: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--sep);
+  border-radius: 10px;
+}
+.ai-warranty-toggle { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; }
+.ai-warranty-toggle input { margin-top: 2px; flex-shrink: 0; }
+.ai-warranty summary { margin-top: 6px; cursor: pointer; color: var(--text-secondary); font-size: 12px; }
+.ai-warranty-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 8px;
+}
+.ai-warranty-field { display: grid; gap: 4px; font-size: 12px; }
+.ai-warranty-field:last-child { grid-column: 1 / -1; }
+.ai-warranty-field input, .ai-warranty-field textarea { width: 100%; min-width: 0; }
+
+#entryAffordabilityBtn { margin-block: 8px; }
+.affordability-field { display: grid; gap: 5px; font-size: 13px; min-width: 0; }
+.affordability-field input, .affordability-field select { min-width: 0; width: 100%; }
+.affordability-inputs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.affordability-plans { display: flex; flex-wrap: wrap; gap: 8px 12px; border: 1px solid var(--sep); border-radius: 10px; }
+.affordability-plans label { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+#affordabilityResult { margin-top: 14px; }
+.affordability-scroll { overflow-x: auto; }
+.affordability-scroll table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.affordability-scroll th, .affordability-scroll td {
+  border-bottom: 1px solid var(--sep); padding: 7px 9px; min-width: 77px; text-align: right; white-space: nowrap;
+}
+.affordability-scroll th:first-child { text-align: left; white-space: normal; min-width: 110px; max-width: 180px; }
+.affordability-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+
+#stockScreenshotBtn[hidden], #stockScreenshotFile[hidden], .brokerage-field[hidden], .brokerage-check[hidden] { display: none; }
+.brokerage-draft { min-width: 0; border: 1px solid var(--sep); border-radius: 12px; padding: 10px; display: grid; gap: 8px; }
+.brokerage-draft.brokerage-skipped { opacity: 0.65; }
+.brokerage-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 7px; }
+.brokerage-field { display: grid; min-width: 0; gap: 4px; font-size: 13px; }
+.brokerage-field input, .brokerage-field select { width: 100%; min-width: 0; }
+.brokerage-check { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.brokerage-draft p { margin: 0; }
+
+.monthly-wrapped { display: grid; justify-items: center; gap: 12px; }
+.monthly-wrapped-controls { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 16px; }
+.monthly-wrapped-controls label { display: inline-flex; align-items: center; gap: 8px; }
+.monthly-wrapped canvas { display: block; width: min(100%, 360px); height: auto; border-radius: 16px; }
+.monthly-wrapped [hidden], #homeMonthlyWrappedBtn[hidden] { display: none; }
+
+[data-deferred-loading] > :not(.deferred-ui-placeholder):not(.simple-subhead) { display: none !important; }
+.deferred-ui-placeholder {
+  display: grid;
+  align-content: center;
+  min-height: 92px;
+  padding: 18px;
+  border-radius: var(--radius-group);
+  background: var(--fill);
+  color: var(--muted);
+}
+#deferredUiStatus {
+  position: fixed;
+  inset: auto 16px calc(96px + env(safe-area-inset-bottom)) auto;
+  z-index: 100;
+  min-height: 0;
+  box-shadow: var(--card-shadow);
+}
+[data-deferred-loading] > .deferred-ui-placeholder::after {
+  content: '';
+  display: block;
+  width: min(210px, 70%);
+  height: 8px;
+  margin-top: 12px;
+  border-radius: 8px;
+  background: var(--border);
+}

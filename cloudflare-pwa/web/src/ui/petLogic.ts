@@ -452,7 +452,7 @@ export function petTurnPath(from: PetSprite, to: PetSprite, maxLead = 3): PetSpr
 
 /* ------------------------------------------------------------------ v2.14.0 快捷選單 */
 
-export type PetMenuAction = 'add' | 'ai' | 'photo' | 'ask' | 'sync' | 'stocks' | 'budget' | 'mask' | 'sleep';
+export type PetMenuAction = 'add' | 'ai' | 'photo' | 'ask' | 'afford' | 'sync' | 'stocks' | 'budget' | 'mask' | 'sleep';
 
 export interface PetMenuItem {
   action: PetMenuAction;
@@ -493,6 +493,7 @@ export function petMenuItems(opts: PetMenuOptions): PetMenuItem[] {
   }
   if (opts.authenticated) items.push(remote('sync', '🔄', '立即同步'));
   if (opts.authenticated && opts.hasStocks) items.push(remote('stocks', '📈', '更新股價'));
+  items.push({ action: 'afford', icon: '🤔', label: '買前問問', disabled: false });
   items.push({ action: 'budget', icon: '📊', label: '本月預算', disabled: false });
   items.push({ action: 'mask', icon: opts.masked ? '👀' : '🙈', label: opts.masked ? '顯示金額' : '隱藏金額', disabled: false });
   items.push({ action: 'sleep', icon: '💤', label: '去睡覺', disabled: false });

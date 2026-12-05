@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { bindAssetSections } from './ui/assetSections';
 import { getDatePartsInTimeZone } from '../../shared/dates';
 import './styles.css';
 import { DEFAULT_LEDGER_ID } from '../../shared/constants';
@@ -17,11 +18,14 @@ import {
   saveRememberedAccount,
   setAuthExpectedUser,
 } from './auth/authClient';
-import { resetCreditCardUiState } from './ui/creditCardUi';
 import { createCrossTabChannel } from './sync/crossTab';
 import { closeModal, el, fmtMoney, isDesktopDevice, openModal, setLoading, showToast, bindSubmit } from './ui/helpers';
 import {
   bindLedgerSearchEvents,
+  bindLedgerUndo,
+  flushLedgerDeletes,
+  readLedgerView,
+  saveLedgerView,
   getTodayYmd,
   renderLogCategories,
   renderLogCurrencyButtons,
@@ -31,32 +35,12 @@ import {
   updateSavingsPreview,
 } from './ui/logTab';
 import { bindQuickTemplatesAndAutocompleteEvents, closeAutocompleteDropdown } from './ui/quickTemplatesUi';
-import { renderOverviewTab, renderTrendChart } from './ui/overviewTab';
+import { assetsModule, openAccountTransferModal, openSavingsAccountModal } from './ui/assetEntries';
+import { bindDeferredUiRecovery, lazyModule, openDeferred, renderDeferred } from './ui/deferredUi';
+import { memoModule } from './ui/memoWidgets';
 import {
-  getActiveSinkingItems,
-  getFilteredRecurringItems,
-  openRecurringModal,
-  openSinkingModal,
-  renderConfigTab,
-} from './ui/configTab';
-import {
-  getAssetSectionIds,
-  openAccountTransferModal,
-  openAssetModal,
-  openSavingsAccountModal,
-  renderAssetsTab,
-} from './ui/assetsTab';
-import {
-  getOrderedStockIds,
-  getOrderedWatchlistIds,
-  openStockBaselineModal,
-  openWatchlistModal,
-  renderStocksTab,
-} from './ui/stocksTab';
-import { bindUtilityTabEvents, renderUtilityTab } from './ui/utilityTab';
-import { renderCashSplitTab } from './ui/cashSplitUi';
-import { closeMemoSheet, renderMemoTab, setOpenCashflowEditor, setOpenMemoList } from './ui/memoUi';
-import { openCashFlowEditModal } from './ui/cashflowEditUi';
+  bindAffordabilityEntries, bindStockScreenshotEntry, initAiAsk, initAiMeterPhoto, openAffordability, openAiAsk,
+} from './ui/aiFeatureEntries';
 import { openCreateSplitModal } from './ui/splitsUi';
 import { openJoinSharedLedgerModal } from './ui/sharedLedgerUi';
 import { cancelReorder, startReorder } from './ui/reorderHelper';
@@ -72,17 +56,16 @@ import {
   updateSecurityButtons,
 } from './ui/securityUi';
 import { initBottomNavScrub } from './ui/tabBarScrub';
-import { openConflictsModal } from './ui/conflictUi';
-import { openHelpGuideModal } from './ui/helpGuideUi';
+import { openHelpGuideModal } from './ui/helpGuideEntry';
 import { initFloatingCalculator, openCalculatorFor } from './ui/calculatorUi';
 import { readLastAutoRefresh, shouldAutoRefreshQuotes, writeLastAutoRefresh } from './ui/quoteRefresh';
 import { renderHomeTab, renderSimpleStocksRow } from './ui/homeTab';
 import { bindBudgetScopeForm, readBudgetScopeForm } from './ui/budgetScopeUi';
 import { bindMoreTabEvents, renderMoreTab } from './ui/moreTab';
 import { initPet, petOnEntrySaved, petOnTabChange, setPetActions } from './ui/petUi';
-import { initAiAsk, openAiAskModal } from './ui/aiAskUi';
-import { initAiMeterPhoto } from './ui/aiMeterUi';
 import { aiPetLine } from './ui/petTalkAi';
+import { clearManualWarranty, readManualWarranty, saveWarrantyMemo, syncManualWarrantyScope } from './ui/warrantyEntry';
+import { bindMonthlyWrappedEntries } from './ui/monthlyWrappedEntry';
 import { initAiHomeEntry, initAiQuickEntry, isAiQuickEntryReady, maybeRefreshAiStatus, openAiQuickEntry } from './ui/aiUi';
 import { THEME_STORAGE_KEY, applyTheme, readTheme } from './ui/themeLogic';
 import { renderLedgerSwitcherBar, resolveActiveLedger } from './ui/ledgerUi';
@@ -105,6 +88,13 @@ import type {
 } from './ui/state';
 import { applyAuthMetaToState, createDefaultLedgerSearchState } from './ui/state';
 
+const conflictsModule = lazyModule(() => import('./ui/conflictUi'));
+const stocksModule = lazyModule(() => import('./ui/stocksTab'));
+const overviewModule = lazyModule(() => import('./ui/overviewTab'));
+const configModule = lazyModule(() => import('./ui/configTab'));
+const utilityModule = lazyModule(() => import('./ui/utilityTab'));
+const cashSplitModule = lazyModule(() => import('./ui/cashSplitUi'));
+
 const RECURRING_ELIGIBLE_LOG = ['其他收入', '投資流出', '固定支出'];
 
 function quickAddOpen(): boolean {
@@ -116,17 +106,21 @@ function quickAddOpen(): boolean {
  * waits; the user is asked ("有新版本") and only on confirmation does the page send SKIP_WAITING, after which the
  * page reloads once when the new worker takes control. Unsynced data is safe: it lives in IndexedDB.
  */
-function showUpdateBanner(worker: ServiceWorker, activatedElsewhere = false): void {
+function showUpdateBanner(worker: ServiceWorker | null, reason: 'update' | 'other-tab' | 'chunk' = 'update'): void {
+  const activatedElsewhere = reason === 'other-tab';
   const existing = document.getElementById('swUpdateBanner');
-  if (existing && !activatedElsewhere) return;
+  if (existing && (reason === 'update' || existing.dataset.reason === reason)) return;
   existing?.remove();
   const bar = document.createElement('div');
   bar.id = 'swUpdateBanner';
+  bar.dataset.reason = reason;
   bar.className = 'update-banner';
   bar.setAttribute('role', 'status');
   bar.setAttribute('aria-live', 'polite');
   const text = document.createElement('span');
-  text.textContent = activatedElsewhere ? '新版本已在其他分頁啟用，請重新整理' : '有新版本可以使用';
+  text.textContent = reason === 'chunk' ? '功能無法載入，可能已有新版本。請重新整理。'
+    : activatedElsewhere ? '新版本已在其他分頁啟用，請重新整理'
+    : '有新版本可以使用';
   const later = document.createElement('button');
   later.type = 'button';
   later.className = 'btn btn-sm';
@@ -135,11 +129,11 @@ function showUpdateBanner(worker: ServiceWorker, activatedElsewhere = false): vo
   const apply = document.createElement('button');
   apply.type = 'button';
   apply.className = 'btn btn-tinted btn-sm';
-  apply.textContent = activatedElsewhere ? '重新整理' : '立即更新';
+  apply.textContent = reason === 'update' ? '立即更新' : '重新整理';
   apply.addEventListener('click', () => {
     apply.disabled = true;
     // Review (M12): another tab may already have activated this worker — then only a reload is needed
-    if (activatedElsewhere || worker.state === 'activated' || worker.state === 'redundant') {
+    if (!worker || activatedElsewhere || worker.state === 'activated' || worker.state === 'redundant') {
       window.location.reload();
       return;
     }
@@ -168,7 +162,7 @@ function registerServiceWorker(): void {
     // First install (clients.claim) — nothing to do. Otherwise another tab activated a new version while this
     // tab still runs the old bundle: ask for a reload instead of silently continuing with old code.
     if (hadControllerAtLoad && navigator.serviceWorker.controller) {
-      showUpdateBanner(navigator.serviceWorker.controller, true);
+      showUpdateBanner(navigator.serviceWorker.controller, 'other-tab');
     }
   });
   window.addEventListener('load', () => {
@@ -301,6 +295,15 @@ function concealAppWhileOverlayOpen(): void {
 }
 
 async function bootstrap(): Promise<void> {
+  bindDeferredUiRecovery(() => {
+    showUpdateBanner(null, 'chunk');
+    void navigator.serviceWorker?.getRegistration().then((registration) => {
+      const banner = document.getElementById('swUpdateBanner');
+      if (!registration?.waiting || banner?.dataset.reason !== 'chunk') return;
+      banner.remove();
+      showUpdateBanner(registration.waiting, 'chunk');
+    }).catch(() => undefined);
+  });
   registerServiceWorker();
 
   // v2.12.0 外觀：theme-init.js 已先套用過；這裡再套一次（含 theme-color），並跟著其他分頁的變更
@@ -348,7 +351,7 @@ async function bootstrap(): Promise<void> {
     overviewLedgerScope: 'net_worth',
     recurringLedgerScope: 'all',
     logSubtab: 'entry',
-    ledgerMode: 'list',
+    ledgerMode: readLedgerView(),
     ledgerPage: 1,
     pageSize: 10,
     selectedCalendarDay: getTodayYmd(),
@@ -507,10 +510,11 @@ async function bootstrap(): Promise<void> {
         el('subtab-utility').style.display = 'none';
         el('subtab-cashsplit').style.display = 'none';
         el('subtab-memo').style.display = 'none';
+        if (ctx.state.activeTab === 'tools') renderToolsSubtab(ctx);
       }
     },
     switchAccountDb: async (user) => {
-      closeMemoSheet();
+      memoModule.current()?.closeMemoSheet();
       const prevUserId = ctx.state.currentUser?.id || remembered?.id || null;
       ctx.state.currentUser = user;
       setAuthExpectedUser(ctx.state.currentUser?.id ?? null);
@@ -519,10 +523,12 @@ async function bootstrap(): Promise<void> {
       const nextDbName = LocalFinanceDB.dbNameForUser(user.id);
       if (activeDb.getDbName() !== nextDbName) {
         // v1.8.15: let queued local operations finish before the database is closed
+        await flushLedgerDeletes(ctx);
         await ctx.engine?.destroy();
         activeDb.close();
         activeDb = new LocalFinanceDB(nextDbName);
         const nextEngine = createSyncEngineForDb(activeDb, user.id);
+        clearManualWarranty();
         ctx.engine = nextEngine;
         await nextEngine.init();
         applyAuthMetaToState(state, nextEngine.getMeta());
@@ -537,7 +543,7 @@ async function bootstrap(): Promise<void> {
         state.ledgerPage = 1;
         state.networthChartSelectedYm = null;
         state.dividendCalendarYear = getDatePartsInTimeZone(new Date()).year;
-        resetCreditCardUiState();
+        assetsModule.current()?.resetCreditCardUiState();
         state.dividendCalendarSelectedMonth = null;
         state.rebalanceContribution = '';
         state.rebalanceExcludeUntargeted = false;
@@ -553,26 +559,27 @@ async function bootstrap(): Promise<void> {
   };
 
   renderTabImpl = (tab) => {
+    const isActive = () => {
+      if (ctx.state.activeTab === tab) return true;
+      dirtyTabs.add(tab);
+      return false;
+    };
     if (tab === 'home') renderHomeTab(ctx);
     else if (tab === 'more') renderMoreTab(ctx);
     else if (tab === 'log') renderLogTab(ctx);
-    else if (tab === 'overview') renderOverviewTab(ctx);
-    else if (tab === 'assets') {
-      renderAssetsTab(ctx);
-      renderSimpleStocksRow(ctx);
-    } else if (tab === 'stocks') renderStocksTab(ctx);
-    else {
-      renderConfigTab(ctx);
-      renderUtilityTab(ctx);
-      if (ctx.state.toolsSubtab === 'cashsplit') renderCashSplitTab(ctx);
-      if (ctx.state.toolsSubtab === 'memo') renderMemoTab(ctx);
+    else if (tab === 'overview') {
+      renderDeferred(el('tab-overview'), overviewModule, isActive, (ui) => ui.renderOverviewTab(ctx));
+    } else if (tab === 'assets') {
+      renderDeferred(el('tab-assets'), assetsModule, isActive, (ui) => {
+        ui.renderAssetsTab(ctx);
+        renderSimpleStocksRow(ctx);
+      });
+    } else if (tab === 'stocks') {
+      renderDeferred(el('tab-stocks'), stocksModule, isActive, (ui) => ui.renderStocksTab(ctx));
+    } else {
+      renderToolsSubtab(ctx);
     }
   };
-  setOpenCashflowEditor((c, item) => openCashFlowEditModal(c, item));
-  setOpenMemoList((c) => {
-    c.navigateToTab('tools');
-    document.querySelector<HTMLButtonElement>('#toolsSubtabBar [data-tools-sub="memo"]')?.click();
-  });
   ctx.engine = createSyncEngineForDb(activeDb, remembered?.id);
 
   if (accountChannel) {
@@ -717,6 +724,32 @@ async function bootstrap(): Promise<void> {
   }
 }
 
+let utilityEventsBound = false;
+function renderToolsSubtab(ctx: UiContext): void {
+  const sub = ctx.state.toolsSubtab;
+  const region = el(`subtab-${sub}`);
+  const isActive = () => {
+    if (ctx.state.activeTab === 'tools') return ctx.state.toolsSubtab === sub;
+    dirtyTabs.add('tools');
+    return false;
+  };
+  if (sub === 'utility') {
+    renderDeferred(region, utilityModule, isActive, (ui) => {
+      if (!utilityEventsBound) {
+        ui.bindUtilityTabEvents(ctx);
+        utilityEventsBound = true;
+      }
+      ui.renderUtilityTab(ctx);
+    });
+  } else if (sub === 'cashsplit') {
+    renderDeferred(region, cashSplitModule, isActive, (ui) => ui.renderCashSplitTab(ctx));
+  } else if (sub === 'memo') {
+    renderDeferred(region, memoModule, isActive, (ui) => ui.renderMemoTab(ctx));
+  } else {
+    renderDeferred(region, configModule, isActive, (ui) => ui.renderConfigTab(ctx));
+  }
+}
+
 function bindEvents(ctx: UiContext): void {
   // Bottom Nav (支援點擊切換 ＋ 按住左右滑動高亮膠囊、放開切換分頁)
   const navButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#bottomNav .nav-btn'));
@@ -727,6 +760,7 @@ function bindEvents(ctx: UiContext): void {
   let simpleReturnTab: AppTab | null = null;
 
   const showTab = (tab: AppTab) => {
+    if (ctx.state.activeTab !== tab) void flushLedgerDeletes(ctx);
     if (ctx.state.activeTab !== tab && ctx.state.reorderSection) {
       cancelReorder(ctx);
     }
@@ -740,7 +774,6 @@ function bindEvents(ctx: UiContext): void {
     document.querySelectorAll('.tab-view').forEach((v) => v.classList.toggle('active', v.id === 'tab-' + tab));
     window.scrollTo({ top: 0, behavior: 'smooth' });
     petOnTabChange(tab);
-    if (tab === 'log') void maybeRefreshAiStatus();
   };
 
   const activateTabByIndex = (idx: number) => {
@@ -840,6 +873,7 @@ function bindEvents(ctx: UiContext): void {
       selectedValue: resolveActiveLedger(ctx).id,
       onSelect: (nextId) => {
         ctx.state.activeLedgerId = nextId;
+        syncManualWarrantyScope(ctx);
         localStorage.setItem('finance_active_ledger_id', nextId);
         ctx.state.logLinkedAccountTouched = false;
         ctx.state.ledgerPage = 1;
@@ -853,8 +887,8 @@ function bindEvents(ctx: UiContext): void {
     quickAddBackdrop.classList.remove('open');
     closeAutocompleteDropdown();
   };
-  ctx.openQuickAdd = () => {
-    void maybeRefreshAiStatus();
+  ctx.openQuickAdd = (refreshAi = true) => {
+    if (refreshAi) void maybeRefreshAiStatus();
     if (getCurrentUiVariant() !== 'simple') {
       ctx.navigateToTab('log');
       document.querySelector<HTMLButtonElement>('#logSubtabBar [data-log-sub="entry"]')?.click();
@@ -932,6 +966,7 @@ function bindEvents(ctx: UiContext): void {
   };
   ctx.setUiVariant = (variant) => {
     if (variant === getCurrentUiVariant()) return;
+    void flushLedgerDeletes(ctx);
     writeUiVariant(localStorage, variant);
     if (variant === 'simple') ctx.state.activeTab = 'home';
     applyUiVariant(variant);
@@ -939,12 +974,25 @@ function bindEvents(ctx: UiContext): void {
   };
   applyUiVariant(readUiVariant(localStorage));
 
+  const topbar = document.querySelector<HTMLElement>('.topbar')!;
+  const updateTopbarHeight = () => {
+    document.documentElement.style.setProperty('--topbar-height', `${topbar.offsetHeight}px`);
+  };
+  updateTopbarHeight();
+  new ResizeObserver(updateTopbarHeight).observe(topbar);
+
   // Topbar actions
+  const openConflicts = () => {
+    const engine = ctx.engine;
+    void openDeferred(conflictsModule, (ui) => {
+      if (ctx.engine === engine) ui.openConflictsModal(ctx);
+    });
+  };
   el('syncStatusPill').addEventListener('click', async () => {
     // Conflicts and frozen (post-restore) changes need a decision first. Rejections alone do not block a
     // manual sync: sync first, then the modal below lists the rejections.
     if (ctx.engine.getConflicts().length > 0 || ctx.engine.getFrozenOutbox().length > 0) {
-      openConflictsModal(ctx);
+      openConflicts();
       return;
     }
     if (ctx.engine.getStatus().state === 'auth_required') {
@@ -961,7 +1009,7 @@ function bindEvents(ctx: UiContext): void {
           : `偵測到 ${cCnt} 筆離線版本衝突，請選擇保留版本`,
         'error'
       );
-      openConflictsModal(ctx);
+      openConflicts();
     } else if (res.ok) {
       showToast('雲端同步完成', 'success');
     } else if (!res.authRequired) {
@@ -1201,6 +1249,7 @@ function bindEvents(ctx: UiContext): void {
 
   // Tab 1 subtabs & ledger modes
   const switchLogSubtab = (sub: 'entry' | 'ledger') => {
+    if (ctx.state.logSubtab !== sub) void flushLedgerDeletes(ctx);
     ctx.state.logSubtab = sub;
     document.querySelectorAll<HTMLButtonElement>('#logSubtabBar .seg-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.logSub === sub);
@@ -1217,11 +1266,14 @@ function bindEvents(ctx: UiContext): void {
     btn.addEventListener('click', () => {
       if (btn.disabled) return;
       ctx.state.ledgerMode = btn.dataset.ledgerMode as 'list' | 'calendar';
+      saveLedgerView(ctx.state.ledgerMode);
       renderLogTab(ctx);
     });
   });
 
   bindLedgerSearchEvents(ctx);
+  bindLedgerUndo(ctx);
+  bindAssetSections();
   bindQuickTemplatesAndAutocompleteEvents(ctx);
 
   document.getElementById('openSplitExpenseBtn')?.addEventListener('click', () => {
@@ -1240,6 +1292,15 @@ function bindEvents(ctx: UiContext): void {
   };
   el('ledgerPrevMonthBtn').addEventListener('click', () => shiftMonth(-1));
   el('ledgerNextMonthBtn').addEventListener('click', () => shiftMonth(1));
+  el('homePrevMonthBtn').addEventListener('click', () => shiftMonth(-1));
+  el('homeNextMonthBtn').addEventListener('click', () => shiftMonth(1));
+  el('homeCurrentMonthBtn').addEventListener('click', () => {
+    const today = getDatePartsInTimeZone(new Date());
+    ctx.state.selectedYear = today.year;
+    ctx.state.selectedMonth = today.month;
+    ctx.state.ledgerPage = 1;
+    ctx.renderAll();
+  });
   el('prevMonthBtn').addEventListener('click', () => shiftMonth(-1));
   el('nextMonthBtn').addEventListener('click', () => shiftMonth(1));
 
@@ -1254,7 +1315,7 @@ function bindEvents(ctx: UiContext): void {
       el<HTMLInputElement>('dateInput').value = ctx.state.selectedCalendarDay;
       updateSavingsPreview(ctx);
     }
-    if (getCurrentUiVariant() === 'simple') ctx.openQuickAdd();
+    if (getCurrentUiVariant() === 'simple') ctx.openQuickAdd(false);
     else switchLogSubtab('entry');
     showToast(`已帶入日期 ${ctx.state.selectedCalendarDay}`);
   });
@@ -1265,6 +1326,10 @@ function bindEvents(ctx: UiContext): void {
       document.querySelectorAll('#logTypeChips .chip-btn').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       ctx.state.logType = btn.dataset.type || '日常花費';
+      delete el('categoryChips').dataset.copiedCategory;
+      document.querySelectorAll<HTMLButtonElement>('[data-copy-only]').forEach((button) => {
+        button.hidden = button.dataset.type !== ctx.state.logType;
+      });
       renderLogCategories(ctx);
       renderSinkingLinkField(ctx);
       updateSavingsPreview(ctx);
@@ -1309,7 +1374,9 @@ function bindEvents(ctx: UiContext): void {
     try {
       const makeRecurring = el<HTMLInputElement>('makeRecurringCheckbox').checked;
       const linkedAccountId = ctx.state.logLinkedAccountId;
-      const created = await ctx.engine.addCashFlow({
+      const warranty = readManualWarranty(ctx);
+      const engine = ctx.engine;
+      const created = await engine.addCashFlow({
         date,
         type: ctx.state.logType,
         category: ctx.state.logCategory,
@@ -1324,6 +1391,8 @@ function bindEvents(ctx: UiContext): void {
         ledgerId: ctx.state.activeLedgerId,
         makeRecurring,
       });
+      clearManualWarranty();
+      const memoWarning = await saveWarrantyMemo(engine, created, warranty);
       el<HTMLInputElement>('amountInput').value = '';
       el<HTMLInputElement>('itemNameInput').value = '';
       el<HTMLInputElement>('noteInput').value = '';
@@ -1363,8 +1432,8 @@ function bindEvents(ctx: UiContext): void {
       }
 
       showToast(
-        `已記帳：${created.itemName} (${fmtMoney(created.twdAmount, ctx.state.masked)})${savingsSuffix}${makeRecurring ? ' + 已加入每月固定' : ''}`,
-        'success'
+        `已記帳：${created.itemName} (${fmtMoney(created.twdAmount, ctx.state.masked)})${savingsSuffix}${makeRecurring ? ' + 已加入每月固定' : ''}${memoWarning ? `。${memoWarning}` : ''}`,
+        memoWarning ? 'error' : 'success'
       );
       el('expenseForm').dispatchEvent(new CustomEvent('finance:entry-saved'));
       petOnEntrySaved(created.type);
@@ -1382,7 +1451,7 @@ function bindEvents(ctx: UiContext): void {
       document.querySelectorAll('[data-period]').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       ctx.state.overviewPeriod = btn.dataset.period as 'monthly' | 'yearly';
-      renderOverviewTab(ctx);
+      overviewModule.current()?.renderOverviewTab(ctx);
     });
   });
 
@@ -1391,7 +1460,7 @@ function bindEvents(ctx: UiContext): void {
       document.querySelectorAll('#chartMetricPills .chip-btn').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       ctx.state.chartMetric = btn.dataset.metric as AppUiState['chartMetric'];
-      renderTrendChart(ctx);
+      overviewModule.current()?.renderTrendChart(ctx);
     });
   });
 
@@ -1423,8 +1492,7 @@ function bindEvents(ctx: UiContext): void {
       el('subtab-utility').style.display = sub === 'utility' ? 'flex' : 'none';
       el('subtab-cashsplit').style.display = sub === 'cashsplit' ? 'flex' : 'none';
       el('subtab-memo').style.display = sub === 'memo' ? 'flex' : 'none';
-      if (sub === 'cashsplit') renderCashSplitTab(ctx);
-      if (sub === 'memo') renderMemoTab(ctx);
+      renderToolsSubtab(ctx);
     });
   });
 
@@ -1434,24 +1502,24 @@ function bindEvents(ctx: UiContext): void {
       document.querySelectorAll('#recurringFilterPills .chip-btn').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       ctx.state.recurringFilter = btn.dataset.filter as AppUiState['recurringFilter'];
-      renderConfigTab(ctx);
+      configModule.current()?.renderConfigTab(ctx);
     });
   });
 
-  el('addRecurringBtn').addEventListener('click', () => openRecurringModal(ctx, null));
-  el('addSinkingBtn').addEventListener('click', () => openSinkingModal(ctx, null));
+  el('addRecurringBtn').addEventListener('click', () => configModule.current()?.openRecurringModal(ctx, null));
+  el('addSinkingBtn').addEventListener('click', () => configModule.current()?.openSinkingModal(ctx, null));
   el('reorderRecurringBtn').addEventListener('click', () => {
     startReorder(
       ctx,
       'recurring',
-      getFilteredRecurringItems(ctx).map((i) => i.id)
+      (configModule.current()?.getFilteredRecurringItems(ctx) || []).map((i) => i.id)
     );
   });
   el('reorderSinkingBtn').addEventListener('click', () => {
     startReorder(
       ctx,
       'sinking',
-      getActiveSinkingItems(ctx).map((i) => i.id)
+      (configModule.current()?.getActiveSinkingItems(ctx) || []).map((i) => i.id)
     );
   });
 
@@ -1554,7 +1622,8 @@ function bindEvents(ctx: UiContext): void {
     add: () => ctx.openQuickAdd(),
     ai: () => openAiQuickEntry(ctx, 'text'),
     photo: () => openAiQuickEntry(ctx, 'photo'),
-    ask: () => openAiAskModal(ctx),
+    ask: () => openAiAsk(ctx),
+    afford: () => openAffordability(ctx),
     aiReady: isAiQuickEntryReady,
     aiLine: (info) => aiPetLine(ctx, info),
     sync: async () => {
@@ -1581,22 +1650,22 @@ function bindEvents(ctx: UiContext): void {
     btn.addEventListener('click', () => {
       ctx.state.allocMode = btn.dataset.allocMode as 'both' | 'pct' | 'amt';
       localStorage.setItem('finance_alloc_mode', ctx.state.allocMode);
-      renderAssetsTab(ctx);
+      assetsModule.current()?.renderAssetsTab(ctx);
     });
   });
 
   el('addSavingsBtn').addEventListener('click', () => openSavingsAccountModal(ctx, null));
-  el('addAssetBtn').addEventListener('click', () => openAssetModal(ctx, null));
+  el('addAssetBtn').addEventListener('click', () => assetsModule.current()?.openAssetModal(ctx, null));
   el('transferAccountBtn').addEventListener('click', () => openAccountTransferModal(ctx));
   el('refreshMarketBtn').addEventListener('click', () => void refreshMarketAction());
   el('reorderSavingsBtn').addEventListener('click', () => {
-    startReorder(ctx, 'assets_savings', getAssetSectionIds(ctx, 'assets_savings'));
+    startReorder(ctx, 'assets_savings', assetsModule.current()?.getAssetSectionIds(ctx, 'assets_savings') || []);
   });
   el('reorderAutoAssetsBtn').addEventListener('click', () => {
-    startReorder(ctx, 'assets_auto', getAssetSectionIds(ctx, 'assets_auto'));
+    startReorder(ctx, 'assets_auto', assetsModule.current()?.getAssetSectionIds(ctx, 'assets_auto') || []);
   });
   el('reorderManualAssetsBtn').addEventListener('click', () => {
-    startReorder(ctx, 'assets_manual', getAssetSectionIds(ctx, 'assets_manual'));
+    startReorder(ctx, 'assets_manual', assetsModule.current()?.getAssetSectionIds(ctx, 'assets_manual') || []);
   });
 
   el('runSnapshotBtn').addEventListener('click', async () => {
@@ -1621,7 +1690,7 @@ function bindEvents(ctx: UiContext): void {
     btn.addEventListener('click', () => {
       ctx.state.stockPriceViewMode = btn.dataset.stockView === 'total' ? 'total' : 'unit';
       localStorage.setItem('finance_stock_view_mode', ctx.state.stockPriceViewMode);
-      renderStocksTab(ctx);
+      stocksModule.current()?.renderStocksTab(ctx);
     });
   });
   document.querySelectorAll<HTMLButtonElement>('#stocksSubtabBar [data-stocks-sub]').forEach((btn) => {
@@ -1631,34 +1700,31 @@ function bindEvents(ctx: UiContext): void {
         cancelReorder(ctx, true);
       }
       ctx.state.stocksSubtab = nextSub;
-      renderStocksTab(ctx);
+      stocksModule.current()?.renderStocksTab(ctx);
     });
   });
   document.querySelectorAll<HTMLButtonElement>('#stockCardModeToggle .mini-seg-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       ctx.state.stockCardDisplayMode = btn.dataset.cardMode === 'flip' ? 'flip' : 'list';
       localStorage.setItem('finance_stock_card_mode', ctx.state.stockCardDisplayMode);
-      renderStocksTab(ctx);
+      stocksModule.current()?.renderStocksTab(ctx);
     });
   });
   el('addStockBtn').addEventListener('click', () => {
     if (ctx.state.stocksSubtab === 'watchlist') {
-      openWatchlistModal(ctx, null);
+      stocksModule.current()?.openWatchlistModal(ctx, null);
     } else {
-      openStockBaselineModal(ctx, null);
+      stocksModule.current()?.openStockBaselineModal(ctx, null);
     }
   });
   el('stocksRefreshMarketBtn').addEventListener('click', () => void refreshMarketAction());
   el('reorderStocksBtn').addEventListener('click', () => {
     if (ctx.state.stocksSubtab === 'watchlist') {
-      startReorder(ctx, 'watchlist', getOrderedWatchlistIds(ctx));
+      startReorder(ctx, 'watchlist', stocksModule.current()?.getOrderedWatchlistIds(ctx) || []);
     } else {
-      startReorder(ctx, 'stocks', getOrderedStockIds(ctx));
+      startReorder(ctx, 'stocks', stocksModule.current()?.getOrderedStockIds(ctx) || []);
     }
   });
-
-  // Tab 5 Utility subtab events
-  bindUtilityTabEvents(ctx);
 
   // Global non-disruptive floating mini calculator
   initFloatingCalculator();
@@ -1667,6 +1733,9 @@ function bindEvents(ctx: UiContext): void {
   initPet(ctx);
   initAiQuickEntry(ctx);
   initAiHomeEntry(ctx);
+  bindStockScreenshotEntry(ctx);
+  bindMonthlyWrappedEntries(ctx);
+  bindAffordabilityEntries(ctx);
   initAiAsk(ctx);
   initAiMeterPhoto(ctx);
 

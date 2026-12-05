@@ -1,3 +1,4 @@
+import { matchStockScreenshotHoldings, type StockScreenshotMarket } from '../../../shared/aiStockTx';
 import { normalizeRecurringPostDay } from '../../../shared/recurring';
 import { getCashFlowEditPolicy, type CashFlowEditableField } from '../../../shared/cashflowEdit';
 import { normalizeBudgetScope } from '../../../shared/budget';
@@ -10,6 +11,7 @@ import {
   applySubsetReorder,
   compareBySortOrder,
   computeStockPositionSummary,
+  isStockAsset,
   ensureActiveLedgers,
   getEffectiveLedgerId,
   isTransferableAccount,
@@ -1328,9 +1330,11 @@ export class SyncEngine {
     return maxOrder > 0 ? maxOrder + 1 : active.length + 1;
   }
 
-  async deleteCashFlow(id: string): Promise<void> {
+  async deleteCashFlow(id: string, expected?: Pick<CashFlowLog, 'version' | 'updatedAt'>): Promise<void> {
     const nowIso = new Date().toISOString();
     const existing = this.snapshot.cashflowLogs.find((l) => l.id === id);
+    if (expected && (!existing || existing.deletedAt || existing.version !== expected.version
+      || existing.updatedAt !== expected.updatedAt || this.isLedgerReadOnly(getEffectiveLedgerId(existing)))) return;
     const nextSnapshot: FinanceSnapshot = {
       ...this.snapshot,
       cashflowLogs: this.snapshot.cashflowLogs.filter((l) => l.id !== id),
@@ -3184,6 +3188,14 @@ export class SyncEngine {
   }
 
   private async saveAssetInner(payload: AssetInputPayload & { id?: string }): Promise<AssetItem> {
+    const prepared = this.prepareAssetSave(payload);
+    await this.commitAndMaybeSync(prepared.nextSnapshot, [prepared.mutation]);
+    return prepared.item;
+  }
+
+  private prepareAssetSave(payload: AssetInputPayload & { id?: string }): {
+    item: AssetItem; nextSnapshot: FinanceSnapshot; mutation: SyncMutation;
+  } {
     const v = validateAssetInput(payload);
     const nowIso = new Date().toISOString();
     const todayYmd = todayInTimeZone(); // review (v1.8.15): APP_TIMEZONE date, not UTC
@@ -3301,8 +3313,9 @@ export class SyncEngine {
       mutationPayload.manualPriceOverride = true;
     }
 
-    await this.commitAndMaybeSync(nextSnapshot, [
-      {
+    return {
+      item, nextSnapshot,
+      mutation: {
         mutationId: crypto.randomUUID(),
         entity: 'asset',
         op: 'upsert',
@@ -3312,8 +3325,7 @@ export class SyncEngine {
         isNewRecord: !existing,
         payload: mutationPayload,
       },
-    ]);
-    return item;
+    };
   }
 
   async updateAssetStockCategory(assetId: string, stockCategory: string): Promise<AssetItem> {
@@ -3728,11 +3740,43 @@ export class SyncEngine {
     payload: StockTransactionInputPayload & {
       syncToCashflow?: boolean;
       linkedAccountId?: string | null;
+      screenshot?: {
+        currency: string;
+        newHolding?: { name: string; ticker: string; market: StockScreenshotMarket };
+      };
     }
   ): Promise<{ tx: StockTransaction; cashflow: CashFlowLog | null }> {
-    const asset = this.snapshot.assetItems.find((a) => a.id === payload.assetId && !a.deletedAt);
+    const incoming = payload.screenshot?.newHolding;
+    let newAsset: ReturnType<SyncEngine['prepareAssetSave']> | undefined;
+    if (incoming) {
+      const owned = this.snapshot.assetItems.filter((item) => !this.getLedgerRole(getEffectiveLedgerId(item)));
+      if (matchStockScreenshotHoldings(incoming.ticker, incoming.market, owned).length) {
+        throw new Error('同代號的持股已建立，請選擇該持股後再試。');
+      }
+      newAsset = this.prepareAssetSave({
+        itemName: incoming.name,
+        ticker: incoming.ticker,
+        updateMode: '自動更新',
+        majorType: '資產',
+        subCategory: incoming.market === 'TW' ? '台股' : incoming.market === 'US' ? '美股/ETF' : '其他資產',
+        liquidity: '高流動',
+        ledgerId: DEFAULT_LEDGER_ID,
+        quantityOrAmount: 0,
+        currency: payload.screenshot?.currency,
+        unitPrice: 0,
+      });
+    }
+    const asset = newAsset?.item ?? this.snapshot.assetItems.find((a) => a.id === payload.assetId && !a.deletedAt);
     if (!asset) throw new Error('找不到對應的持股項目。');
-    const v = validateStockTransactionInput(payload);
+    if (payload.screenshot) {
+      if (!isStockAsset(asset) || this.getLedgerRole(getEffectiveLedgerId(asset))) {
+        throw new Error('請選擇個人帳本的持股。');
+      }
+      if (asset.currency !== payload.screenshot.currency) {
+        throw new Error('交易幣別須與所選持股的幣別一致。');
+      }
+    }
+    const v = validateStockTransactionInput({ ...payload, assetId: asset.id });
     if (v.txType === STOCK_TX_TYPES.SELL) {
       // v1.8.15: refuse to sell more shares than currently held
       const held = computeStockPositionSummary(asset, this.snapshot.stockTransactions || [], 1).currentShares;
@@ -3742,7 +3786,7 @@ export class SyncEngine {
     }
     const nowIso = new Date().toISOString();
     const txId = crypto.randomUUID();
-    const mutations: SyncMutation[] = [];
+    const mutations: SyncMutation[] = newAsset ? [newAsset.mutation] : [];
 
     let createdCashflow: CashFlowLog | null = null;
     if (payload.syncToCashflow && v.totalAmount > 0 && v.txType !== STOCK_TX_TYPES.STOCK_DIVIDEND) {
@@ -3767,6 +3811,10 @@ export class SyncEngine {
       const linkedAcc = payload.linkedAccountId
         ? this.snapshot.assetItems.find((a) => !a.deletedAt && a.id === payload.linkedAccountId)
         : undefined;
+      if (payload.screenshot && payload.linkedAccountId
+        && (!linkedAcc?.isLinkedSavings || this.getLedgerRole(getEffectiveLedgerId(linkedAcc)))) {
+        throw new Error('請選擇個人帳本的活存帳戶。');
+      }
       const cfLedgerId = linkedAcc?.ledgerId || asset.ledgerId || DEFAULT_LEDGER_ID;
 
       const validatedCf = validateCashFlowInput(
@@ -3825,7 +3873,7 @@ export class SyncEngine {
     });
 
     const nextSnapshot: FinanceSnapshot = {
-      ...this.snapshot,
+      ...(newAsset?.nextSnapshot ?? this.snapshot),
       cashflowLogs: createdCashflow
         ? this.sortCashFlows([createdCashflow, ...this.snapshot.cashflowLogs])
         : this.snapshot.cashflowLogs,
@@ -3834,6 +3882,10 @@ export class SyncEngine {
       ),
     };
 
+    if (payload.screenshot && mutations.length > 1) {
+      const atomicGroupId = `brokerage-import:${txId}`;
+      for (const mutation of mutations) mutation.atomicGroupId = atomicGroupId;
+    }
     await this.commitAndMaybeSync(nextSnapshot, mutations);
     return { tx, cashflow: createdCashflow };
   }

@@ -8,7 +8,7 @@ import {
   computeSettlementPreview,
   computeSplitReceivablesSummary,
 } from '../../../shared/splits';
-import type { SplitReceivable, SplitReceivableStatus } from '../../../shared/types';
+import type { CashFlowLog, SplitReceivable, SplitReceivableStatus } from '../../../shared/types';
 import {
   getEffectiveCategoriesForType,
   normalizeEnabledCurrencies,
@@ -54,7 +54,10 @@ export interface SplitPrefill {
   note: string;
 }
 
-export function openCreateSplitModal(ctx: UiContext, prefill?: SplitPrefill, onCreated?: () => void): void {
+export function openCreateSplitModal(
+  ctx: UiContext, prefill?: SplitPrefill,
+  onCreated?: (cashflow: CashFlowLog | null, engine: UiContext['engine']) => Promise<string | undefined>
+): void {
   const snap = ctx.engine.getSnapshot();
   const enabledCurrs = normalizeEnabledCurrencies(snap.settings.enabledCurrencies);
   const wantedCurrency = prefill?.currency || ctx.state.logCurrency;
@@ -427,7 +430,8 @@ export function openCreateSplitModal(ctx: UiContext, prefill?: SplitPrefill, onC
         counterparty: r.nameInp.value.trim(),
         amount: Number(r.amtInp.value || 0),
       }));
-      const res = await ctx.engine.createSplitExpense({
+      const engine = ctx.engine;
+      const res = await engine.createSplitExpense({
         date: dateInp.value,
         itemName: itemInp.value.trim(),
         category: catSel.value,
@@ -438,14 +442,14 @@ export function openCreateSplitModal(ctx: UiContext, prefill?: SplitPrefill, onC
         ledgerId: activeLedgerId,
         note: noteInp.value.trim(),
       });
+      const memoWarning = await onCreated?.(res.cashflow, engine);
       closeModal();
-      onCreated?.();
       ctx.renderAll();
       showToast(
-        `已建立 ${res.receivables.length} 筆代墊紀錄${res.cashflow ? '並寫入個人消費' : ''}`,
-        'success'
+        `已建立 ${res.receivables.length} 筆代墊紀錄${res.cashflow ? '並寫入個人消費' : ''}${memoWarning ? `。${memoWarning}` : ''}`,
+        memoWarning ? 'error' : 'success'
       );
-      void ctx.engine.syncNow();
+      void engine.syncNow();
     } catch (err) {
       showToast(err instanceof Error ? err.message : '建立拆帳失敗', 'error');
     }
@@ -797,7 +801,7 @@ function openDeleteSplitModal(ctx: UiContext, rec: SplitReceivable): void {
   body.appendChild(wrap);
 }
 
-export function renderSplitReceivablesCard(ctx: UiContext, container: HTMLElement): void {
+export function renderSplitReceivablesCard(ctx: UiContext, container: HTMLElement): boolean {
   const snap = ctx.engine.getSnapshot();
   const scope = ctx.state.assetsLedgerScope || 'net_worth';
   const summary = computeSplitReceivablesSummary(
@@ -805,6 +809,8 @@ export function renderSplitReceivablesCard(ctx: UiContext, container: HTMLElemen
     snap.settings,
     scope
   );
+
+  const isEmpty = summary.totalOutstandingTwd === 0;
 
   // Clear counterparty filter if no longer present
   if (
@@ -849,7 +855,7 @@ export function renderSplitReceivablesCard(ctx: UiContext, container: HTMLElemen
     msg.textContent = '尚未有代墊或拆帳紀錄。點「+ 記拆帳」可將聚餐或代購拆帳，活存即時扣款而不扭曲本月預算與儲蓄率。';
     empty.appendChild(msg);
     container.appendChild(empty);
-    return;
+    return isEmpty;
   }
 
   // Counterparty summary chips (outstanding only)
@@ -914,7 +920,7 @@ export function renderSplitReceivablesCard(ctx: UiContext, container: HTMLElemen
     empty.textContent =
       splitsFilterMode === 'open' ? '目前所有代墊款皆已結清！' : '查無符合條件的代墊紀錄';
     container.appendChild(empty);
-    return;
+    return isEmpty;
   }
 
   const list = document.createElement('div');
@@ -1009,4 +1015,5 @@ export function renderSplitReceivablesCard(ctx: UiContext, container: HTMLElemen
   }
 
   container.appendChild(list);
+  return isEmpty;
 }

@@ -123,6 +123,10 @@ export function normalizeMarketTicker(
     GBP: '.L',
     EUR: '.DE',
   };
+  const internationalSuffix = NON_TW_YAHOO_SUFFIX[hintCurrency];
+  if (internationalSuffix && cleaned.endsWith(internationalSuffix)) {
+    return { market: 'US', code: cleaned.slice(0, -internationalSuffix.length), yahooSymbol: cleaned };
+  }
   if (hintCurrency && NON_TW_YAHOO_SUFFIX[hintCurrency] && !cleaned.includes('.') && !cleaned.includes(':')) {
     const suffix = NON_TW_YAHOO_SUFFIX[hintCurrency];
     return {

@@ -7,6 +7,10 @@ import {
   DEFAULT_PUSH_PREFS,
   budgetAlertLevel,
   budgetAlertPayload,
+  collectBillAlerts,
+  isBillAlertHour,
+  readBillAlertHistory,
+  recordBillAlert,
   dailyReminderPayload,
   hourInTimeZone,
   normalizePushPrefs,
@@ -14,10 +18,11 @@ import {
   startOfLocalDayUtc,
 } from '../shared/pushNotifications';
 import { createApp } from '../worker/index';
-import { runPushNotifications } from '../worker/push';
+import { runPushNotifications, upsertPushSubscription } from '../worker/push';
 import { base64UrlEncode } from '../worker/webPush';
 import type { WorkerEnv } from '../worker/types';
-import { createTestD1 } from './helpers/mockD1';
+import type { UpcomingObligation } from '../shared/cashflowForecast';
+import { createCountingD1, createTestD1 } from './helpers/mockD1';
 
 const BASE = 'https://finance.example.com';
 const TZ = 'Asia/Taipei';
@@ -61,7 +66,9 @@ describe('push rules', () => {
       dailyReminder: false,
       reminderHour: 7,
       budgetAlert: false,
+      billAlert: true,
     });
+    expect(normalizePushPrefs({ billAlert: false }).billAlert).toBe(false);
     expect(normalizePushPrefs({ reminderHour: 24 }).reminderHour).toBe(21);
     expect(normalizePushPrefs({ reminderHour: 8.5 }).reminderHour).toBe(21);
     expect(normalizePushPrefs({ dailyReminder: 'yes' }).dailyReminder).toBe(true);
@@ -88,6 +95,45 @@ describe('push rules', () => {
     for (const level of [80, 100] as const) {
       expect(budgetAlertPayload(level, 12).body.replace('12 月', '')).not.toMatch(/\d/);
     }
+  });
+
+  it('only builds due-window alerts and excludes amounts even from user-entered names', () => {
+    const obligation: UpcomingObligation = {
+      sourceId: 'card', sourceKind: 'credit_card_due', title: '玉山卡 $1234 10%', date: '2026-12-07',
+      direction: 'out', currency: 'TWD', amountNative: 1234, twdAmount: 1234, accountId: null, isEstimate: false,
+    };
+    const alerts = collectBillAlerts([
+      obligation,
+      { ...obligation, sourceId: 'estimate', isEstimate: true },
+      { ...obligation, sourceId: 'sink', sourceKind: 'sinking_due', date: '2026-12-04', title: '保費' },
+      { ...obligation, sourceId: 'year', sourceKind: 'recurring', date: '2026-12-11', title: '訂閱' },
+      { ...obligation, sourceId: 'yesterday', date: '2026-12-03' },
+    ], '2026-12-04');
+    expect(alerts.map((a) => a.key)).toEqual(['cc:card:2026-12-07:-3', 'sink:sink:2026-12', 'rec:year:2026-12-11:-7']);
+    expect(alerts[0].payload.body).toContain('3 天後');
+    expect(alerts.map((a) => a.payload.body).join(' ')).not.toMatch(/1234|10%|\$/);
+    expect(collectBillAlerts([obligation], '2026-12-07')[0].key).toBe('cc:card:2026-12-07:0');
+    // A statement that closes 3 days or less before its due date gets the advance reminder once it appears.
+    const short = collectBillAlerts([obligation], '2026-12-05');
+    expect(short.map((a) => a.key)).toEqual(['cc:card:2026-12-07:-3']);
+    expect(short[0].payload.body).toContain('2 天後');
+    expect(collectBillAlerts([obligation], '2026-12-03')).toEqual([]);
+    expect([8, 9, 10, 11, 12].filter(isBillAlertHour)).toEqual([9, 10, 11]);
+  });
+
+  it('prunes old history and caps bytes while retaining current dedup keys', () => {
+    const today = '2026-12-04';
+    const history = readBillAlertHistory(JSON.stringify({
+      'cc:a:2026-10-10:0': '2026-10-10', 'sink:stay:2026-12': '2026-12-01', 'bad-key': today,
+    }), today);
+    expect([...history.keys()]).toEqual(['sink:stay:2026-12']);
+    for (let index = 0; index < 40; index++) {
+      history.set(`cc:${'卡'.repeat(25)}${index}:2026-11-20:0`, '2026-11-20');
+    }
+    const next = recordBillAlert(history, 'cc:new:2026-12-04:0', today)!;
+    expect(new TextEncoder().encode(JSON.stringify(Object.fromEntries(next))).length).toBeLessThan(2048);
+    expect(next.get('sink:stay:2026-12')).toBe('2026-12-01');
+    expect(next.get('cc:new:2026-12-04:0')).toBe(today);
   });
 
   it('works out the local hour and the start of the local day', () => {
@@ -172,14 +218,23 @@ describe('push API and hourly run', () => {
 
     const saved = await call('POST', '/api/push/subscription', { subscription: sub, prefs: { reminderHour: 20 } });
     expect(saved.status).toBe(200);
-    expect(((await saved.json()) as { prefs: unknown }).prefs).toEqual({ dailyReminder: true, reminderHour: 20, budgetAlert: true });
+    expect(((await saved.json()) as { prefs: unknown }).prefs).toEqual({ dailyReminder: true, reminderHour: 20, budgetAlert: true, billAlert: true });
 
     const status = await (await call('POST', '/api/push/subscription/status', { endpoint: sub.endpoint })).json();
-    expect(status).toEqual({ subscribed: true, prefs: { dailyReminder: true, reminderHour: 20, budgetAlert: true } });
+    expect(status).toEqual({ subscribed: true, prefs: { dailyReminder: true, reminderHour: 20, budgetAlert: true, billAlert: true } });
 
-    const upd = await call('PUT', '/api/push/subscription/prefs', { endpoint: sub.endpoint, prefs: { dailyReminder: false, reminderHour: 9, budgetAlert: true } });
+    const upd = await call('PUT', '/api/push/subscription/prefs', { endpoint: sub.endpoint, prefs: { dailyReminder: false, reminderHour: 9, budgetAlert: true, billAlert: false } });
     expect(upd.status).toBe(200);
     expect((await call('PUT', '/api/push/subscription/prefs', { endpoint: 'https://push.example.test/other', prefs: {} })).status).toBe(404);
+
+    const expected = { dailyReminder: false, reminderHour: 9, budgetAlert: true, billAlert: false };
+    expect(await upd.json()).toEqual({ ok: true, prefs: expected });
+    expect(await (await call('POST', '/api/push/subscription', { subscription: sub })).json())
+      .toEqual({ ok: true, prefs: expected });
+    // An old client does not send billAlert and should keep the device's existing preference.
+    expect(await (await call('PUT', '/api/push/subscription/prefs', {
+      endpoint: sub.endpoint, prefs: { dailyReminder: false, reminderHour: 10, budgetAlert: true },
+    })).json()).toEqual({ ok: true, prefs: { ...expected, reminderHour: 10 } });
 
     const service = fakePushService(201);
     vi.stubGlobal('fetch', service.impl);
@@ -263,6 +318,151 @@ describe('push API and hourly run', () => {
     res = await runPushNotifications(db, keys, new Date('2026-12-05T13:00:00Z'), { fetchImpl: service.impl, timeZone: TZ });
     expect(res.subscriptions).toBe(0);
     expect(service.calls).toHaveLength(0);
+  });
+
+  const stamp = '2026-11-01T00:00:00Z';
+  const morning = (day: number, hour = 9) =>
+    new Date(`2026-12-${String(day).padStart(2, '0')}T${String(hour - 8).padStart(2, '0')}:00:00Z`);
+  const pushKeys = () => ({ publicKey: env.VAPID_PUBLIC_KEY!, privateKey: env.VAPID_PRIVATE_KEY!, subject: env.VAPID_SUBJECT! });
+
+  async function addUser(id: string) {
+    await db.prepare("INSERT INTO users (id, username, password_hash, password_salt, created_at, updated_at) VALUES (?, ?, '', '', ?, ?)")
+      .bind(id, id, stamp, stamp).run();
+  }
+
+  async function addCard(id: string, owner: string, amount: number, ledgerId = 'default') {
+    await db.prepare(`INSERT INTO asset_items (user_id, id, major_type, sub_category, item_name, quantity_or_amount,
+      is_credit_card, credit_billing_day, credit_due_day, ledger_id, created_at, updated_at)
+      VALUES (?, ?, '負債', '信用卡', '玉山卡', ?, 1, 20, 7, ?, ?, ?)`)
+      .bind(owner, id, amount, ledgerId, stamp, stamp).run();
+  }
+
+  it('alerts only the data owner for unpaid shared-ledger cards at three days and on the due date', async () => {
+    const owner = await userId();
+    await addUser('other');
+    await addCard('shared-card', owner, 25000, 'shared');
+    await addCard('paid-card', owner, 25000, 'shared');
+    await db.prepare(`INSERT INTO savings_adjustments (user_id, id, account_id, date, amount, twd_amount, created_at, updated_at)
+      VALUES (?, 'payment', 'paid-card', '2026-12-03', -25000, -25000, ?, ?)`).bind(owner, stamp, stamp).run();
+    await db.prepare(`INSERT INTO ledger_members (ledger_id, owner_user_id, member_user_id, role, joined_at, updated_at)
+      VALUES ('shared', ?, 'other', 'editor', ?, ?)`).bind(owner, stamp, stamp).run();
+    const ownerDevice = await makeSubscription('https://push.example.test/owner-device');
+    const memberDevice = await makeSubscription('https://push.example.test/member-device');
+    const offDevice = await makeSubscription('https://push.example.test/off-device');
+    const prefs = { ...DEFAULT_PUSH_PREFS, dailyReminder: false, budgetAlert: false };
+    await upsertPushSubscription(db, owner, { ...ownerDevice.keys, endpoint: ownerDevice.endpoint }, prefs, '');
+    await upsertPushSubscription(db, 'other', { ...memberDevice.keys, endpoint: memberDevice.endpoint }, prefs, '');
+    await upsertPushSubscription(db, owner, { ...offDevice.keys, endpoint: offDevice.endpoint }, { ...prefs, billAlert: false }, '');
+    const service = fakePushService();
+    const options = { fetchImpl: service.impl, timeZone: TZ };
+    expect((await runPushNotifications(db, pushKeys(), morning(4, 8), options)).billSent).toBe(0);
+    expect((await runPushNotifications(db, pushKeys(), morning(4, 12), options)).billSent).toBe(0);
+    expect((await runPushNotifications(db, pushKeys(), morning(4), options)).billSent).toBe(1);
+    expect((await runPushNotifications(db, pushKeys(), morning(4, 10), options)).billSent).toBe(0);
+    expect((await runPushNotifications(db, pushKeys(), morning(5), options)).billSent).toBe(0);
+    expect((await runPushNotifications(db, pushKeys(), morning(7), options)).billSent).toBe(1);
+    expect(service.calls).toEqual([ownerDevice.endpoint, ownerDevice.endpoint]);
+    const row = await db.prepare('SELECT sent_alerts_json FROM push_subscriptions WHERE endpoint = ?')
+      .bind(ownerDevice.endpoint).first<{ sent_alerts_json: string }>();
+    expect(JSON.parse(row!.sent_alerts_json)).toEqual({
+      'cc:shared-card:2026-12-07:-3': '2026-12-04', 'cc:shared-card:2026-12-07:0': '2026-12-07',
+    });
+  });
+
+  it('alerts for unpaid current-month sinking funds and yearly renewals already posted to a card', async () => {
+    const owner = await userId();
+    await addCard('card', owner, 0);
+    for (const [id, ym] of [['due', '2026-11'], ['paid', '2026-11'], ['old', '2026-10']]) {
+      await db.prepare(`INSERT INTO sinking_fund_items (user_id, id, item_name, category, total_amount, months, start_ym, created_at, updated_at)
+        VALUES (?, ?, ?, '保費', 5000, 2, ?, ?, ?)`).bind(owner, id, id, ym, stamp, stamp).run();
+    }
+    await db.prepare(`INSERT INTO recurring_items (user_id, id, item_name, category, type, amount, cycle, billing_spec, post_day, linked_account_id, created_at, updated_at)
+      VALUES (?, 'yearly', '續訂', '影音', '訂閱扣款', 900, '年繳', '12', 11, 'card', ?, ?)`).bind(owner, stamp, stamp).run();
+    await db.prepare(`INSERT INTO cashflow_logs (user_id, id, date, year_month, type, category, item_name, amount, twd_amount,
+      source, linked_account_id, recurring_dedup_key, sinking_item_id, created_at, updated_at) VALUES
+      (?, 'posted', '2026-12-11', '2026-12', '訂閱扣款', '影音', '續訂', 900, 900, '自動入帳', 'card', 'rec:yearly:2026-12', NULL, ?, ?),
+      (?, 'paid', '2026-12-02', '2026-12', '稅金與大額', '保費', 'paid', 5000, 5000, '手機記帳', NULL, NULL, 'paid', ?, ?)`)
+      .bind(owner, stamp, stamp, owner, stamp, stamp).run();
+    const sub = await makeSubscription('https://push.example.test/due-items');
+    await call('POST', '/api/push/subscription', { subscription: sub, prefs: { dailyReminder: false, budgetAlert: false } });
+    const service = fakePushService();
+    const options = { fetchImpl: service.impl, timeZone: TZ };
+    expect((await runPushNotifications(db, pushKeys(), morning(4), options)).billSent).toBe(2);
+    expect((await runPushNotifications(db, pushKeys(), morning(4, 10), options)).billSent).toBe(0);
+    expect((await runPushNotifications(db, pushKeys(), morning(5), options)).billSent).toBe(0);
+    const row = await db.prepare('SELECT sent_alerts_json FROM push_subscriptions').first<{ sent_alerts_json: string }>();
+    expect(JSON.parse(row!.sent_alerts_json)).toEqual({
+      'sink:due:2026-12': '2026-12-04', 'rec:yearly:2026-12-11:-7': '2026-12-04',
+    });
+  });
+
+  it('retries a failed bill alert in Taipei hours and remembers only the successful send', async () => {
+    const owner = await userId();
+    await addCard('bill', owner, 12000);
+    const sub = await makeSubscription('https://push.example.test/retry');
+    await call('POST', '/api/push/subscription', { subscription: sub, prefs: { dailyReminder: false, budgetAlert: false } });
+    const failure = fakePushService(503);
+    const success = fakePushService(201);
+    expect((await runPushNotifications(db, pushKeys(), morning(4, 9),
+      { fetchImpl: failure.impl, timeZone: 'UTC' }))).toMatchObject({ billSent: 0, failed: 1 });
+    expect(await db.prepare('SELECT failure_count, sent_alerts_json FROM push_subscriptions').first())
+      .toEqual({ failure_count: 1, sent_alerts_json: '{}' });
+    expect((await runPushNotifications(db, pushKeys(), morning(4, 10),
+      { fetchImpl: success.impl, timeZone: 'UTC' }))).toMatchObject({ billSent: 1, failed: 0 });
+    expect(await db.prepare('SELECT failure_count FROM push_subscriptions').first()).toEqual({ failure_count: 0 });
+    expect((await runPushNotifications(db, pushKeys(), morning(4, 11),
+      { fetchImpl: success.impl, timeZone: 'UTC' })).billSent).toBe(0);
+    expect(success.calls).toEqual([sub.endpoint]);
+  });
+
+  it('shares the D1 and subrequest budgets across 20 users with 2 devices and catches up next hour', async () => {
+    const subscription = await makeSubscription('https://push.example.test/seed');
+    for (let index = 0; index < 20; index++) {
+      const id = `user-${String(index).padStart(2, '0')}`;
+      await addUser(id);
+      await addCard('bill', id, 1000);
+      await db.prepare(`INSERT INTO cashflow_logs (user_id, id, date, year_month, type, category, item_name,
+        amount, twd_amount, source, created_at, updated_at)
+        VALUES (?, 'budget', '2026-12-02', '2026-12', '日常花費', '餐飲', 'test', 39000, 39000, '手機記帳', ?, ?)`)
+        .bind(id, stamp, stamp).run();
+      for (let device = 0; device < 2; device++) {
+        await upsertPushSubscription(db, id, { ...subscription.keys, endpoint: `https://push.example.test/${id}-${device}` },
+          { ...DEFAULT_PUSH_PREFS, dailyReminder: false }, '');
+      }
+    }
+    const service = fakePushService();
+    const counter = createCountingD1(db);
+    const options = { fetchImpl: service.impl, timeZone: TZ, d1QueryBudget: 999, subrequestBudget: 999 };
+    const first = await runPushNotifications(counter.db, pushKeys(), morning(4), options);
+    expect(first.stoppedEarly).toBe(true);
+    expect(first.d1Queries).toBe(counter.count());
+    expect(first.d1Queries).toBeLessThanOrEqual(50);
+    expect(service.calls.length).toBeLessThanOrEqual(50);
+    counter.reset();
+    const second = await runPushNotifications(counter.db, pushKeys(), morning(4, 10), options);
+    expect(second.stoppedEarly).toBe(false);
+    expect(second.d1Queries).toBe(counter.count());
+    expect(second.d1Queries).toBeLessThanOrEqual(50);
+    expect(first.billSent + second.billSent).toBe(40);
+    expect(first.budgetSent + second.budgetSent).toBe(40);
+    expect(service.calls).toHaveLength(80);
+    expect(new Set(service.calls).size).toBe(40);
+    expect((await runPushNotifications(db, pushKeys(), morning(4, 11), options)).billSent).toBe(0);
+    expect(service.calls).toHaveLength(80);
+  });
+
+  it('continues existing reminders during rollout before migration 0034', async () => {
+    db = createTestD1({ stopBefore: '0034' });
+    await addUser('previous');
+    const sub = await makeSubscription('https://push.example.test/previous');
+    await db.prepare(`INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, reminder_hour, created_at, updated_at)
+      VALUES (?, 'previous', ?, ?, 9, ?, ?)`).bind(sub.endpoint, sub.keys.p256dh, sub.keys.auth, stamp, stamp).run();
+    const service = fakePushService();
+    const summary = await runPushNotifications(db, pushKeys(), morning(4), { fetchImpl: service.impl, timeZone: TZ });
+    expect(summary.dailySent).toBe(1);
+    expect(summary.billSent).toBe(0);
+    await expect(upsertPushSubscription(db, 'previous', { ...sub.keys, endpoint: sub.endpoint }, DEFAULT_PUSH_PREFS, ''))
+      .rejects.toThrow(/bill_alert/);
   });
 
   it('answers 503 with a clear message before migration 0032', async () => {

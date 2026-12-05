@@ -95,7 +95,12 @@
       <div class="ledger-bar" id="homeLedgerBar"></div>
       <div class="card home-hero">
         <div class="home-hero-head">
-          <span id="homeHeroTitle">本月還可以花</span>
+          <div class="home-month-nav" id="homeMonthNav">
+            <button type="button" class="icon-btn sm" id="homePrevMonthBtn" aria-label="上個月">‹</button>
+            <span id="homeHeroTitle">本月還可以花</span>
+            <button type="button" class="icon-btn sm" id="homeNextMonthBtn" aria-label="下個月">›</button>
+            <button type="button" class="btn btn-tinted btn-sm" id="homeCurrentMonthBtn" hidden>回本月</button>
+          </div>
           <span class="muted tnum" id="homeHeroMeta"></span>
         </div>
         <div class="big-num" id="homeHeroValue">NT$ --</div>
@@ -106,7 +111,11 @@
         </div>
         <div class="muted tnum budget-breakdown" id="homeHeroBreakdown" style="display:none"></div>
       </div>
+      <button type="button" class="btn btn-tinted" id="homeMonthlyWrappedBtn" hidden>🖼️ 月度回顧卡</button>
+      <div class="forecast-warnings" id="homeForecastWarnings" hidden></div>
       <div class="home-stats" id="homeStats"></div>
+      <button type="button" class="btn btn-outline" id="homeAffordabilityBtn">🤔 買前問問</button>
+      <div class="card compact" id="homeExpenseCategories" hidden></div>
       <div class="home-memos" id="homeMemoBlock"></div>
       <div class="section-heading">
         <span>最近交易</span>
@@ -168,6 +177,8 @@
         </div>
       </div>
 
+      <div class="forecast-warnings" id="logForecastWarnings" hidden></div>
+
       <div class="card compact savings-strip" id="savingsLiveCard">
         <button type="button" class="savings-strip-head" id="savingsStripToggle" aria-expanded="false">
           <div class="savings-strip-left">
@@ -195,6 +206,7 @@
       </div>
 
       <form class="card" id="expenseForm" autocomplete="off">
+        <button type="button" class="btn btn-outline btn-sm" id="entryAffordabilityBtn">🤔 買前問問</button>
         <div class="seg-bar cols-3 qa-type-seg" id="qaTypeSeg" role="radiogroup" aria-label="交易類型">
           <button type="button" class="seg-btn" role="radio" data-qa-type="日常花費">支出</button>
           <button type="button" class="seg-btn" role="radio" data-qa-type="其他收入">收入</button>
@@ -210,6 +222,8 @@
           <button type="button" class="chip-btn" data-type="其他收入">其他收入</button>
           <button type="button" class="chip-btn" data-type="投資流出">臨時加碼投資</button>
           <button type="button" class="chip-btn" data-type="固定支出">固定支出補登</button>
+          <button type="button" class="chip-btn" data-type="固定收入" data-copy-only hidden>固定收入</button>
+          <button type="button" class="chip-btn" data-type="訂閱扣款" data-copy-only hidden>訂閱扣款</button>
         </div>
 
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px">
@@ -395,16 +409,18 @@
           <span class="ledger-range-badge tnum" id="ledgerCrossMonthRangeBadge" style="display:none"></span>
           <div class="mini-seg" id="ledgerModeToggle">
             <button type="button" class="mini-seg-btn active" data-ledger-mode="list">列表</button>
-            <button type="button" class="mini-seg-btn" data-ledger-mode="calendar">日曆</button>
+            <button type="button" class="mini-seg-btn" data-ledger-mode="calendar">月曆</button>
           </div>
         </div>
+
+        <p class="muted ledger-calendar-hint" id="ledgerCalendarHint" hidden>跨月搜尋僅支援列表檢視。</p>
 
         <div id="ledgerListMode" style="display:flex;flex-direction:column;gap:10px">
           <div class="section-heading">
             <span id="listRangeInfo" class="tnum">尚無紀錄</span>
             <span>每頁 10 筆</span>
           </div>
-          <div class="list-group" id="recentList"></div>
+          <div class="ledger-group-list" id="recentList"></div>
           <div class="pagination-bar" id="paginationBar" style="display:none">
             <button type="button" class="btn btn-outline btn-sm" id="prevPageBtn">上一頁</button>
             <div class="page-pills" id="pagePills"></div>
@@ -419,9 +435,9 @@
             </div>
             <div class="cal-grid" id="calendarGrid"></div>
             <div class="cal-legend">
-              <span><i class="cal-dot" style="background:var(--neg-bar)"></i>支出</span>
-              <span><i class="cal-dot" style="background:var(--pos-bar)"></i>收入</span>
-              <span><i class="cal-dot" style="background:var(--primary)"></i>投資</span>
+              <span><i class="cal-dot cal-heat-key"></i>消費強度</span>
+              <span><i class="cal-dot cal-no-spend"></i>無消費</span>
+              <span><i class="cal-dot cal-income"></i>收入</span>
             </div>
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 4px">
@@ -450,6 +466,7 @@
         <button type="button" class="btn btn-outline btn-sm" id="prevMonthBtn">上月</button>
         <span class="month-label" id="overviewMonthLabel">--</span>
         <button type="button" class="btn btn-outline btn-sm" id="nextMonthBtn">下月</button>
+        <button type="button" class="btn btn-outline btn-sm" id="overviewMonthlyWrappedBtn">🖼️ 月度回顧卡</button>
       </div>
 
       <div class="seg-bar">
@@ -577,6 +594,8 @@
         </div>
       </div>
 
+      <div class="card nw-chart-card" id="networthChartCard" style="display:none"></div>
+
       <div class="simple-assets-head">
         <div class="simple-page-title">資產</div>
         <div class="simple-assets-actions">
@@ -591,7 +610,7 @@
 
       <button type="button" class="card compact simple-stocks-row" id="simpleStocksRow" data-goto-tab="stocks">
         <span class="home-link-text">
-          <span class="home-link-title">台股持股 <span class="muted" id="simpleStocksCount"></span></span>
+          <span class="home-link-title">投資持股 <span class="muted" id="simpleStocksCount"></span></span>
           <span class="muted tnum" id="simpleStocksSub">市值、損益、配息與再平衡</span>
         </span>
         <span class="simple-stocks-value tnum" id="simpleStocksValue">NT$ --</span>
@@ -606,6 +625,16 @@
         <button type="button" class="btn btn-outline btn-sm" id="runSnapshotBtn">記錄快照</button>
       </div>
 
+      <div class="forecast-warnings" id="assetsForecastWarnings" hidden></div>
+
+      <details class="card compact forecast-card" id="assetsForecast">
+        <summary>
+          <span>未來 30 天預計現金流</span>
+          <span class="muted" id="assetsForecastSummary"></span>
+        </summary>
+        <div id="assetsForecastTimeline"></div>
+      </details>
+
       <div>
         <div class="section-heading">
           <span><span class="label-classic">活存帳戶區（與流水帳即時連動）</span><span class="label-simple">現金與活存</span></span>
@@ -617,11 +646,18 @@
         <div class="list-group" id="savingsAccountsList"></div>
       </div>
 
-      <div class="card" id="assetsCreditCardsCard"></div>
+      <details class="asset-section" id="assetCardsSection" open>
+        <summary class="asset-section-heading"><span>信用卡與分期</span><span class="asset-section-description muted"></span></summary>
+        <div class="card" id="assetsCreditCardsCard"></div>
+      </details>
 
-      <div class="card" id="assetsSplitsCard"></div>
+      <details class="asset-section" id="assetSplitsSection" open>
+        <summary class="asset-section-heading"><span>代墊與拆帳</span><span class="asset-section-description muted"></span></summary>
+        <div class="card" id="assetsSplitsCard"></div>
+      </details>
 
-      <div>
+      <details class="asset-section" id="assetInvestmentsSection" open>
+        <summary class="asset-section-heading"><span>自動更新投資</span><span class="asset-section-description muted"></span></summary>
         <div class="section-heading">
           <span><span class="label-classic">自動更新區（股票 / 美金）</span><span class="label-simple">投資（自動更新報價）</span></span>
           <span class="section-heading-right">
@@ -630,9 +666,10 @@
           </span>
         </div>
         <div class="list-group" id="autoAssetsList"></div>
-      </div>
+      </details>
 
-      <div>
+      <details class="asset-section" id="assetManualSection" open>
+        <summary class="asset-section-heading"><span>其他資產與負債</span><span class="asset-section-description muted"></span></summary>
         <div class="section-heading">
           <span><span class="label-classic">每月手動快照區（資產與負債）</span><span class="label-simple">其他資產與負債</span></span>
           <span class="section-heading-right">
@@ -641,7 +678,7 @@
           </span>
         </div>
         <div class="list-group" id="manualAssetsList"></div>
-      </div>
+      </details>
 
       <div id="independentLedgersSection" style="display:none">
         <div class="section-heading">
@@ -651,15 +688,14 @@
         <div class="list-group" id="independentLedgersList"></div>
       </div>
 
-      <div class="card nw-chart-card" id="networthChartCard" style="display:none"></div>
-
-      <div>
+      <details class="asset-section" id="assetHistorySection" open>
+        <summary class="asset-section-heading"><span>最近 12 個月快照</span><span class="asset-section-description muted"></span></summary>
         <div class="section-heading">
           <span>淨資產歷史快照</span>
           <span>最近 12 個月</span>
         </div>
         <div class="list-group" id="historyList"></div>
-      </div>
+      </details>
     </section>
 
     <!-- ==================== TAB 4: 持股與損益 ==================== -->
@@ -728,6 +764,8 @@
       <div class="stock-toolbar">
         <div class="stock-top-actions">
           <button type="button" class="btn btn-primary btn-sm" id="addStockBtn">+ 新增持股</button>
+          <button type="button" class="btn btn-outline btn-sm" id="stockScreenshotBtn" hidden>📷 拍成交／配息截圖</button>
+          <input type="file" id="stockScreenshotFile" accept="image/*" hidden>
           <button type="button" class="btn btn-outline btn-sm" id="stocksRefreshMarketBtn">更新股價匯率</button>
           <button type="button" class="btn btn-outline btn-sm" id="reorderStocksBtn" style="display:none">⇅ 編輯排序</button>
         </div>
@@ -1290,6 +1328,10 @@
     </div>
   </div>
 
+  <div class="toast show ledger-undo-toast" id="ledgerUndoToast" hidden>
+    <span id="ledgerUndoText" role="status"></span>
+    <button type="button" class="btn btn-sm" id="ledgerUndoBtn">復原</button>
+  </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="/src/main.ts"></script>
 </body>
