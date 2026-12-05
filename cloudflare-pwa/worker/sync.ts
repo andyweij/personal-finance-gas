@@ -124,7 +124,7 @@ export async function ensureUserSyncState(
   };
 }
 
-function mapAppSettingsRow(row: Record<string, unknown>): AppSettings {
+export function mapAppSettingsRow(row: Record<string, unknown>): AppSettings {
   const usdTwdRate = Number(row.usd_twd_rate);
   return {
     monthlyDailyBudget: Number(row.monthly_daily_budget),
@@ -403,7 +403,7 @@ export function mapCashFlowRow(r: Record<string, unknown>): CashFlowLog {
   };
 }
 
-function mapRecurringRow(r: Record<string, unknown>): RecurringItem {
+export function mapRecurringRow(r: Record<string, unknown>): RecurringItem {
   return {
     id: String(r.id),
     itemName: String(r.item_name),
@@ -522,7 +522,7 @@ function mapSplitReceivableRow(r: Record<string, unknown>): SplitReceivable {
   };
 }
 
-function mapInstallmentPlanRow(r: Record<string, unknown>): InstallmentPlan {
+export function mapInstallmentPlanRow(r: Record<string, unknown>): InstallmentPlan {
   return {
     id: String(r.id),
     ledgerId: normalizeLedgerId(r.ledger_id),
@@ -545,7 +545,7 @@ function mapInstallmentPlanRow(r: Record<string, unknown>): InstallmentPlan {
   };
 }
 
-function mapAssetRow(r: Record<string, unknown>): AssetItem {
+export function mapAssetRow(r: Record<string, unknown>): AssetItem {
   return {
     id: String(r.id),
     updateMode: String(r.update_mode),
@@ -597,7 +597,7 @@ function mapAssetRow(r: Record<string, unknown>): AssetItem {
   };
 }
 
-function mapSavingsAdjustmentRow(r: Record<string, unknown>): SavingsAdjustment {
+export function mapSavingsAdjustmentRow(r: Record<string, unknown>): SavingsAdjustment {
   return {
     id: String(r.id),
     accountId: String(r.account_id),

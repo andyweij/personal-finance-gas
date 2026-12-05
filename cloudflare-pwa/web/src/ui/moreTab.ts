@@ -3,15 +3,18 @@
  * 每一列只是帶到既有的分頁／區塊或開啟既有的設定視窗，不另外實作功能。
  * v2.2.1: 列的內容由 featureEntries.ts 產生；每個入口的動作寫在 MORE_ACTIONS（缺一個 TypeScript 就會報錯）。
  */
+import { whenRegionReady } from './deferredUi';
 import { computeSinkingReserveForMonth } from '../../../shared/calculations';
 import { todayInTimeZone } from '../../../shared/dates';
 import { normalizeEnabledCurrencies } from '../../../shared/validation';
+import { openAssetSection } from './assetSections';
 import { openCalculatorFor } from './calculatorUi';
 import { MORE_GROUP_TITLES, getMoreEntries, type MoreEntryId, type MoreGroup } from './featureEntries';
 import { el, fmtMoney, fmtNum } from './helpers';
-import { openHelpGuideModal } from './helpGuideUi';
+import { openHelpGuideModal } from './helpGuideEntry';
 import { getActiveLedgers, openLedgerManagerModal } from './ledgerUi';
 import { openSecurityModal } from './securityUi';
+import { openMonthlyWrapped } from './monthlyWrappedEntry';
 import type { AppUiState, UiContext } from './state';
 import { getCurrentUiVariant } from './uiVariant';
 
@@ -25,9 +28,12 @@ function openToolsSubtab(ctx: UiContext, sub: AppUiState['toolsSubtab']): void {
 
 function scrollToSection(ctx: UiContext, tab: AppUiState['activeTab'], id: string): void {
   ctx.navigateToTab(tab);
-  window.setTimeout(() => {
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, 60);
+  whenRegionReady(el(`tab-${tab}`), () => {
+    const target = document.getElementById(id);
+    if (!target || ctx.state.activeTab !== tab) return;
+    openAssetSection(target);
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
 }
 
 /** 每一個「更多」入口的動作。新增入口到 featureEntries.ts 後，這裡沒補上會編譯失敗。 */
@@ -37,6 +43,7 @@ const MORE_ACTIONS: Record<MoreEntryId, (ctx: UiContext) => void> = {
   utility: (ctx) => openToolsSubtab(ctx, 'utility'),
   cash_split: (ctx) => openToolsSubtab(ctx, 'cashsplit'),
   memo: (ctx) => openToolsSubtab(ctx, 'memo'),
+  monthly_wrapped: (ctx) => openMonthlyWrapped(ctx),
   budget_settings: (ctx) => scrollToSection(ctx, 'overview', 'budgetForm'),
   goals: (ctx) => scrollToSection(ctx, 'overview', 'overviewGoalsCard'),
   splits: (ctx) => scrollToSection(ctx, 'assets', 'assetsSplitsCard'),

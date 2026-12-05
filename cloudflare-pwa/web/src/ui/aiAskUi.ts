@@ -13,7 +13,7 @@ import {
   type LedgerQueryResult,
 } from '../../../shared/aiLedgerQuery';
 import { buildAiFormContext, requestLedgerQuery } from './aiClient';
-import { isAiQuickEntryReady, noteAiUsage, onAiStatusChange } from './aiUi';
+import { isAiQuickEntryReady, noteAiUsage } from './aiUi';
 import { fmtMoney, openModal, showToast } from './helpers';
 import { resolveActiveLedger } from './ledgerUi';
 import type { UiContext } from './state';
@@ -209,25 +209,4 @@ export function openAiAskModal(ctx: UiContext, initial = ''): void {
   });
   if (initial) void ask();
   else window.setTimeout(() => input.focus(), 60);
-}
-
-/** 明細頁搜尋列旁的「✨ 問 AI」（設定好金鑰才出現） */
-export function initAiAsk(ctx: UiContext): void {
-  const row = document.querySelector('#ledgerSearchCard .ledger-search-row');
-  if (!row || document.getElementById('ledgerAiAskBtn')) return;
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.id = 'ledgerAiAskBtn';
-  btn.className = 'btn btn-tinted btn-sm ledger-ai-ask';
-  btn.textContent = '✨ 問 AI';
-  btn.title = '用一句話問帳本，例如「去年車子花了多少？」';
-  btn.addEventListener('click', () => {
-    const q = (document.getElementById('ledgerSearchInput') as HTMLInputElement | null)?.value.trim() || '';
-    // a plain keyword is better served by the normal search; only carry over something that reads like a question
-    openAiAskModal(ctx, q.length >= 6 ? q : '');
-  });
-  row.appendChild(btn);
-  const sync = () => (btn.hidden = !isAiQuickEntryReady());
-  onAiStatusChange(sync);
-  sync();
 }

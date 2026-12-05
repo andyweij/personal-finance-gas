@@ -2,7 +2,7 @@
  * v2.3.0: 編輯流水帳紀錄（明細、首頁最近交易、日曆的每一筆點下去都會開這個視窗，兩個介面版本共用）。
  * 哪些欄位能改由 shared/cashflowEdit.ts 決定；引擎的 updateCashFlow 也會再套用一次同樣的規則。
  */
-import { createRelatedMemosSection } from './memoUi';
+import { createRelatedMemosSection } from './memoWidgets';
 import { getCashFlowEditPolicy, type CashFlowEditableField } from '../../../shared/cashflowEdit';
 import { getEffectiveLedgerId, resolveSinkingItemForLog, SINKING_LINK_NONE } from '../../../shared/calculations';
 import { ALL_CASHFLOW_TYPES, CASHFLOW_TYPES, DEFAULT_LEDGER_ID } from '../../../shared/constants';

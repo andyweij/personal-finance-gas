@@ -79,7 +79,7 @@ export function buildPushSettingsCard(): HTMLDivElement {
   const sub = document.createElement('div');
   sub.className = 'muted';
   sub.style.cssText = 'font-size:11px;margin-bottom:10px';
-  sub.textContent = '每日記帳提醒：當天還沒記帳時，在你選的時間提醒。預算提醒：本月預算用到八成、超支時各提醒一次。通知不會顯示金額。';
+  sub.textContent = '每日記帳提醒：當天還沒記帳時，在你選的時間提醒。預算提醒：本月預算用到八成、超支時各提醒一次。帳單與到期提醒會在台灣時間上午 9 點至中午前送出。';
   const body = document.createElement('div');
   body.className = 'push-body';
   card.appendChild(title);
@@ -142,6 +142,7 @@ export function buildPushSettingsCard(): HTMLDivElement {
     body.appendChild(row('每日記帳提醒', segmented('每日記帳提醒', prefs.dailyReminder, (v) => void update({ ...prefs, dailyReminder: v }))));
     body.appendChild(row('提醒時間', hourSelect));
     body.appendChild(row('預算提醒', segmented('預算提醒', prefs.budgetAlert, (v) => void update({ ...prefs, budgetAlert: v }))));
+    body.appendChild(row('帳單與到期提醒', segmented('帳單與到期提醒', prefs.billAlert, (v) => void update({ ...prefs, billAlert: v }))));
 
     const actions = document.createElement('div');
     actions.className = 'push-actions';

@@ -1,5 +1,6 @@
 import { defineConfig, type Plugin } from 'vite';
 import { execSync } from 'node:child_process';
+import { gzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
@@ -47,6 +48,48 @@ function swPrecachePlugin(): Plugin {
   };
 }
 
+function bundleAnalysisPlugin(): Plugin {
+  return {
+    name: 'bundle-analysis',
+    apply: 'build',
+    generateBundle: {
+      order: 'post',
+      handler(_options, bundle) {
+        const chunks = Object.values(bundle).filter((output) => output.type === 'chunk');
+        const startup = new Set<string>();
+        const visit = (name: string) => {
+          const output = bundle[name];
+          if (startup.has(name) || !output || output.type !== 'chunk') return;
+          startup.add(name);
+          output.imports.forEach(visit);
+        };
+        chunks.filter((chunk) => chunk.isEntry).forEach((chunk) => visit(chunk.fileName));
+        let startupBytes = 0;
+        let startupGzip = 0;
+        for (const chunk of chunks) {
+          const bytes = Buffer.byteLength(chunk.code);
+          const gzip = gzipSync(chunk.code).length;
+          if (startup.has(chunk.fileName)) {
+            startupBytes += bytes;
+            startupGzip += gzip;
+          }
+          console.log(`\n${chunk.fileName}  ${bytes} B  gzip ${gzip} B${startup.has(chunk.fileName) ? '  startup' : ''}`);
+          for (const [module, info] of Object.entries(chunk.modules).sort((a, b) => b[1].renderedLength - a[1].renderedLength)) {
+            if (info.renderedLength) console.log(`  ${info.renderedLength} B  ${relative(__dirname, module.replace(/^\0/, 'virtual:'))}`);
+          }
+        }
+        console.log(`\nStartup JavaScript: ${startupBytes} B (gzip ${startupGzip} B) across ${startup.size} chunks\n`);
+      },
+    },
+  };
+}
+
+const LAZY_CHUNKS: Record<string, string[]> = {
+  'chunk-stocks': ['stocksTab', 'stockCharts', 'dividendCalendarUi', 'rebalanceUi'],
+  'chunk-tools-extra': ['utilityTab', 'utilitySheetImage', 'cashSplitUi', 'memoUi', 'monthlyWrappedImage', 'imageExport'],
+  'chunk-ai-modals': ['aiAskUi', 'aiHealthUi', 'aiMeterUi', 'aiAffordabilityUi', 'aiStockTxUi', 'aiWarrantyUi'],
+};
+
 function readAppVersion(): string {
   try {
     const pkg = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf8')) as { version?: string };
@@ -72,7 +115,7 @@ function formatBuildTime(): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
 }
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   root: resolve(__dirname, 'web'),
   publicDir: resolve(__dirname, 'web/public'),
   define: {
@@ -80,12 +123,21 @@ export default defineConfig({
     __BUILD_COMMIT__: JSON.stringify(readGitShortHash()),
     __BUILD_TIME__: JSON.stringify(formatBuildTime()),
   },
-  plugins: [swPrecachePlugin()],
+  plugins: [swPrecachePlugin(), ...(mode === 'analyze' ? [bundleAnalysisPlugin()] : [])],
   build: {
     outDir: resolve(__dirname, 'dist/web'),
     emptyOutDir: true,
     sourcemap: false,
     target: 'es2022',
+    rollupOptions: {
+      output: {
+        onlyExplicitManualChunks: true,
+        manualChunks(id) {
+          const name = /\/web\/src\/ui\/([^/]+)\.ts$/.exec(id)?.[1];
+          return Object.keys(LAZY_CHUNKS).find((chunk) => name && LAZY_CHUNKS[chunk].includes(name));
+        },
+      },
+    },
   },
   server: {
     port: 5173,
@@ -96,4 +148,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

@@ -261,7 +261,7 @@ export function evaluateFinancialGoal(
       ctx.cashflowLogs,
       ctx.savingsAdjustments,
       ctx.stockTransactions,
-      undefined,
+      refYmd,
       ctx.ledgers,
       'net_worth'
     );
@@ -281,7 +281,7 @@ export function evaluateFinancialGoal(
         ctx.cashflowLogs,
         ctx.savingsAdjustments,
         ctx.stockTransactions,
-        undefined,
+        refYmd,
         ctx.ledgers,
         lid
       );
@@ -306,7 +306,8 @@ export function evaluateFinancialGoal(
         ctx.fxSource,
         ctx.cashflowLogs,
         ctx.savingsAdjustments,
-        ctx.stockTransactions
+        ctx.stockTransactions,
+        refYmd
       );
       sum += asset.majorType === '負債' ? -val : val;
     }

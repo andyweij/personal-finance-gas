@@ -59,6 +59,12 @@ export interface FeatureEntry {
 
 export const FEATURE_ENTRIES = [
   {
+    id: 'affordability',
+    label: '買前問問',
+    classic: { tab: 'log', elementId: 'entryAffordabilityBtn' },
+    simple: { kind: 'element', tab: 'home', elementId: 'homeAffordabilityBtn' },
+  },
+  {
     id: 'budget_summary',
     label: '本月預算與收支',
     classic: { tab: 'log', elementId: 'logBudgetCard' },
@@ -69,6 +75,24 @@ export const FEATURE_ENTRIES = [
     label: '流水帳明細',
     classic: { tab: 'log', elementId: 'ledgerPanel' },
     simple: { kind: 'nav', tab: 'log' },
+  },
+  {
+    id: 'ledger_calendar',
+    label: '流水帳月曆',
+    classic: { tab: 'log', elementId: 'ledgerModeToggle' },
+    simple: { kind: 'element', tab: 'log', elementId: 'ledgerModeToggle' },
+  },
+  {
+    id: 'ledger_month',
+    label: '切換月份',
+    classic: { tab: 'log', elementId: 'ledgerMonthNavControls' },
+    simple: { kind: 'element', tab: 'home', elementId: 'homeMonthNav' },
+  },
+  {
+    id: 'expense_categories',
+    label: '消費分類篩選',
+    classic: { tab: 'log', elementId: 'ledgerCategoryFilterSelect' },
+    simple: { kind: 'element', tab: 'home', elementId: 'homeExpenseCategories' },
   },
   {
     id: 'entry',
@@ -83,14 +107,44 @@ export const FEATURE_ENTRIES = [
     simple: { kind: 'element', tab: 'home', elementId: 'homeOverviewLink' },
   },
   {
+    id: 'monthly_wrapped',
+    label: '月度回顧卡',
+    classic: { tab: 'overview', elementId: 'overviewMonthlyWrappedBtn' },
+    simple: {
+      kind: 'more',
+      group: 'planning',
+      color: '#26765e',
+      icon: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m4 17 5-4 3 3 4-5 4 5"/>',
+      outcome: { kind: 'modal' },
+    },
+  },
+  {
     id: 'assets',
     label: '資產負債',
     classic: { tab: 'assets', elementId: 'assetsHeroCard' },
     simple: { kind: 'nav', tab: 'assets' },
   },
   {
+    id: 'cashflow_forecast',
+    label: '未來 30 天預計現金流',
+    classic: { tab: 'assets', elementId: 'assetsForecast' },
+    simple: { kind: 'element', tab: 'assets', elementId: 'assetsForecast' },
+  },
+  {
+    id: 'asset_sections',
+    label: '資產區塊收合',
+    classic: { tab: 'assets', elementId: 'assetCardsSection' },
+    simple: { kind: 'element', tab: 'assets', elementId: 'assetCardsSection' },
+  },
+  {
+    id: 'stock_screenshot',
+    label: '券商成交／配息截圖',
+    classic: { tab: 'stocks', elementId: 'stockScreenshotBtn' },
+    simple: { kind: 'element', tab: 'stocks', elementId: 'stockScreenshotBtn' },
+  },
+  {
     id: 'stocks',
-    label: '台股持股',
+    label: '投資持股',
     classic: { tab: 'stocks', elementId: 'stocksPortfolioList' },
     simple: { kind: 'nav', tab: 'stocks' },
   },

@@ -14,6 +14,10 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 let swSuffix = '';
 const server = createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
+  if (url.pathname === '/api/ai/status') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    return res.end(JSON.stringify({ available: true, configured: true, usedToday: 0, dailyLimit: 20 }));
+  }
   if (url.pathname.startsWith('/api/')) {
     res.writeHead(503, { 'content-type': 'application/json' });
     return res.end('{"error":"offline test"}');
@@ -29,6 +33,9 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const base = `http://localhost:${server.address().port}`;
 const browser = await chromium.launch();
 const results = {};
+const suppressAuthOverlay = (page) => page.addStyleTag({
+  content: '#authScreen,#lockScreen,.loading-bar{display:none!important}',
+});
 try {
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -47,13 +54,31 @@ try {
     return out;
   });
   results.queryCached = results.cachedUrls.some((u) => u.includes('?'));
+  const lazyChunkNames = ['chunk-stocks', 'chunk-tools-extra', 'chunk-ai-modals'];
+  results.featureChunksPrecached = lazyChunkNames.every((name) => results.cachedUrls.some((url) => url.includes(`/assets/${name}-`)));
+  results.featureChunksAbsentAtStartup = await page.evaluate((names) =>
+    !performance.getEntriesByType('resource').some((entry) => names.some((name) => entry.name.includes(`/assets/${name}-`))),
+  lazyChunkNames);
+
+  // Leave the invitation sign-in screen and retain the online key status before going offline.
+  await page.goto(base + '/');
+  await suppressAuthOverlay(page);
+  await page.click('#logSubtabBar [data-log-sub="ledger"]');
+  const ask = page.locator('#ledgerAiAskBtn');
+  await ask.waitFor();
+  await context.setOffline(true);
+  await ask.click();
+  await page.locator('#aiAskInput').waitFor();
+  results.offlineAiDialog = true;
+  await page.click('#closeModalBtn');
 
   // first offline launch after install
   await context.setOffline(true);
   await page.goto(base + '/');
   results.offlineTitle = await page.title();
   // evidence that the hashed bundle executed offline: the app fills today's date into the entry form
-  results.offlineScriptRan = await page.evaluate(() => Boolean(document.getElementById('dateInput')?.value));
+  await page.waitForFunction(() => Boolean(document.getElementById('dateInput')?.value));
+  results.offlineScriptRan = true;
   const missing = await page.evaluate(async () => {
     try {
       const r = await fetch('/assets/does-not-exist.js');
@@ -63,6 +88,65 @@ try {
     }
   });
   results.missingAssetOffline = missing;
+  await suppressAuthOverlay(page);
+  await page.click('#entryAffordabilityBtn');
+  await page.locator('#affordabilityForm').waitFor();
+  results.offlineAffordability = true;
+  await page.click('#closeModalBtn');
+
+  await page.click('#bottomNav [data-tab="assets"]');
+  await page.waitForFunction(() => document.querySelector('#netWorthHero')?.textContent !== 'NT$ --');
+  results.offlineAssets = await page.locator('#netWorthHero').isVisible();
+
+  await page.click('#bottomNav [data-tab="stocks"]');
+  await page.waitForFunction(() => document.querySelector('#stocksMarketValueHero')?.textContent !== 'NT$ --');
+  results.offlineStocks = await page.locator('#stocksMarketValueHero').isVisible();
+
+  await page.click('#bottomNav [data-tab="tools"]');
+  await page.click('#toolsSubtabBar [data-tools-sub="memo"]');
+  await page.click('#memoAddBtn');
+  await page.locator('#memoSheet').waitFor();
+  results.offlineMemo = true;
+  await page.click('#memoBackBtn');
+
+  // The utility area is account-gated, so expose the test fixture's button locally.
+  await page.evaluate(() => {
+    document.querySelector('#toolsSubtabBar [data-tools-sub="utility"]').style.display = '';
+  });
+  await page.click('#toolsSubtabBar [data-tools-sub="utility"]');
+  await page.waitForFunction(() => document.querySelector('#utSyncStatus')?.textContent.includes('尚無水電紀錄'));
+  await page.evaluate(() => {
+    const values = {
+      utPeriod: '11509', utPrevTotal: '59341', utCurTotal: '61261', utPrev6F: '6607', utCur6F: '7762',
+      utTotalElec: '8214', utTotalWater: '494', utF6People: '2', utF5People: '3',
+      utPrevA: '9826', utCurA: '105', utPrevB: '5732', utCurB: '5852', utPrevC: '6295', utCurC: '6374',
+    };
+    for (const [id, value] of Object.entries(values)) {
+      const input = document.getElementById(id);
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  });
+  await page.click('#utImg6FBtn');
+  await page.waitForFunction(() => document.querySelector('.ut-sheet-img')?.naturalWidth === 1440);
+  results.offlineUtilityImage = true;
+  await page.click('#closeModalBtn');
+  await page.evaluate(() => {
+    localStorage.setItem('finance_pet_skin', 'shiba');
+    const drawImage = CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage = function (image, ...args) {
+      if (this.canvas.closest('.monthly-wrapped')) this.canvas.dataset.drawnCompanion = new URL(image.src).pathname;
+      return drawImage.call(this, image, ...args);
+    };
+  });
+  await page.click('#bottomNav [data-tab="overview"]');
+  await page.click('#overviewMonthlyWrappedBtn');
+  const review = page.locator('.monthly-wrapped canvas');
+  await review.waitFor();
+  const companion = await review.getAttribute('data-drawn-companion');
+  results.offlineReviewUsesDefaultCompanion = /^\/pet\/[^/]+\.webp$/.test(companion || '')
+    && await page.getByRole('button', { name: '下載 PNG' }).isEnabled();
+
   await context.setOffline(false);
 
   // update flow: a new sw.js → banner → confirm → reload into the new worker
@@ -96,6 +180,34 @@ try {
   );
   results.otherTabAskedToReload = true;
   await context.close();
+
+  // An old tab that asks for a missing hashed chunk gets a skeleton and a reload control.
+  const staleContext = await browser.newContext({ serviceWorkers: 'block' });
+  const stale = await staleContext.newPage();
+  let navigations = 0;
+  stale.on('framenavigated', (frame) => { if (frame === stale.mainFrame()) navigations++; });
+  let failRequest;
+  const chunkFailure = new Promise((resolve) => { failRequest = resolve; });
+  await stale.route('**/assets/chunk-stocks-*.js', async (route) => {
+    await chunkFailure;
+    await route.abort('failed');
+  });
+  await stale.goto(base + '/');
+  await suppressAuthOverlay(stale);
+  await stale.click('#bottomNav [data-tab="stocks"]');
+  await stale.locator('#tab-stocks .deferred-ui-placeholder').waitFor();
+  results.featureSkeletonVisible = await stale.locator('#tab-stocks .deferred-ui-placeholder').textContent() === '載入中…';
+  failRequest();
+  const reload = stale.locator('#swUpdateBanner[data-reason="chunk"] .btn-tinted');
+  await reload.waitFor();
+  results.failedChunkAsksToReload = navigations === 1;
+  await stale.unroute('**/assets/chunk-stocks-*.js');
+  await Promise.all([stale.waitForNavigation(), reload.click()]);
+  await suppressAuthOverlay(stale);
+  await stale.click('#bottomNav [data-tab="stocks"]');
+  await stale.waitForFunction(() => document.querySelector('#stocksMarketValueHero')?.textContent !== 'NT$ --');
+  results.failedChunkRecovered = navigations === 2 && await stale.locator('#stocksMarketValueHero').isVisible();
+  await staleContext.close();
 } finally {
   await browser.close();
   server.close();
@@ -104,6 +216,18 @@ console.log(JSON.stringify(results, null, 2));
 const ok =
   !results.queryCached &&
   results.offlineScriptRan &&
+  results.featureChunksPrecached &&
+  results.featureChunksAbsentAtStartup &&
+  results.offlineAiDialog &&
+  results.offlineAffordability &&
+  results.offlineAssets &&
+  results.offlineStocks &&
+  results.offlineMemo &&
+  results.offlineUtilityImage &&
+  results.offlineReviewUsesDefaultCompanion &&
+  results.featureSkeletonVisible &&
+  results.failedChunkAsksToReload &&
+  results.failedChunkRecovered &&
   results.missingAssetOffline !== 'text/html' &&
   results.updateBannerShown &&
   results.reloadedAfterConfirm &&

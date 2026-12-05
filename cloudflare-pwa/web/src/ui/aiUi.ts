@@ -14,6 +14,10 @@
  */
 import { normalizeAiDrafts, AI_TEXT_MAX, type AiDraft } from '../../../shared/aiQuickEntry';
 import { formatCurrencyRaw } from '../../../shared/currency';
+import { attachManualWarranty, saveWarrantyMemo } from './warrantyEntry';
+import type { Editor } from './aiWarrantyUi';
+import { lazyModule } from './deferredUi';
+import { openAiAsk } from './aiFeatureEntries';
 import { prepareReceiptImage, type PreparedImage } from './aiImage';
 import { buildAiFormContext, deleteAiKey, fetchAiStatus, requestQuickEntry, saveAiKey, type AiStatus } from './aiClient';
 import { el, showToast } from './helpers';
@@ -26,11 +30,12 @@ import {
 } from './logTab';
 import { petOnEntrySaved } from './petUi';
 import { openCreateSplitModal } from './splitsUi';
-import { openAiAskModal } from './aiAskUi';
-import { defaultHealthMonth, openAiHealthCheck } from './aiHealthUi';
+import { defaultHealthMonth, openAiHealthCheck } from './aiHealthCard';
 import { todayInTimeZone } from '../../../shared/dates';
 import { closeAutocompleteDropdown, syncLogFormTypeAndCurrencyDom } from './quickTemplatesUi';
 import type { UiContext } from './state';
+
+const warrantyEditorModule = lazyModule(() => import('./aiWarrantyUi'));
 
 const AI_STUDIO_KEY_URL = 'https://aistudio.google.com/app/apikey';
 const STATUS_TTL_MS = 5 * 60 * 1000;
@@ -168,7 +173,7 @@ export function initAiHomeEntry(ctx: UiContext): void {
       photoBtn.setAttribute('aria-label', '拍收據記帳');
       wrap.appendChild(textBtn);
       wrap.appendChild(photoBtn);
-      const askBtn = button('', 'home-ai-ask', () => openAiAskModal(ctx));
+      const askBtn = button('', 'home-ai-ask', () => openAiAsk(ctx));
       askBtn.id = 'homeAiAskBtn';
       askBtn.appendChild(div('home-ai-ask-icon', '🔎'));
       askBtn.appendChild(div('home-ai-ask-label', '問問帳本'));
@@ -366,7 +371,7 @@ interface QuickEntryUi {
 }
 
 /** 把一筆草稿帶進下面的記帳表單（跟套用範本一樣），讓使用者改完自己按「記帳」 */
-function fillEntryForm(ctx: UiContext, d: AiDraft): void {
+export function fillEntryForm(ctx: UiContext, d: AiDraft): void {
   const chip = document.querySelector<HTMLButtonElement>(`#logTypeChips [data-type="${CSS.escape(d.type)}"]`);
   if (chip) chip.click();
   else ctx.state.logType = d.type;
@@ -439,6 +444,15 @@ export function initAiQuickEntry(ctx: UiContext): void {
   form.insertBefore(tipSlot, box);
 
   let drafts: AiDraft[] = [];
+  const warrantyEditors = new WeakMap<AiDraft, Editor>();
+  let draftScope: { engine: UiContext['engine']; ledgerId: string } | undefined;
+  const currentScope = () => ({ engine: ctx.engine, ledgerId: ctx.state.activeLedgerId });
+  const sameScope = (scope: typeof draftScope) =>
+    scope?.engine === ctx.engine && scope.ledgerId === ctx.state.activeLedgerId;
+  const removeDraft = (draft: AiDraft) => {
+    const index = drafts.indexOf(draft);
+    if (index >= 0) drafts.splice(index, 1);
+  };
   let busy = false;
   /** photo waiting to be read (kept after a failed try so 解析 can retry) */
   let image: PreparedImage | null = null;
@@ -496,7 +510,8 @@ export function initAiQuickEntry(ctx: UiContext): void {
     input.disabled = on;
     go.disabled = on;
     photo.disabled = on;
-    go.textContent = on ? '解析中…' : '解析';
+    go.textContent = on ? '處理中…' : '解析';
+    list.inert = on;
     hint.textContent = text;
   };
 
@@ -508,6 +523,7 @@ export function initAiQuickEntry(ctx: UiContext): void {
       return;
     }
     const sentImage = image;
+    const scope = currentScope();
     setBusy(true, sentImage ? 'AI 正在看照片，大約 5～15 秒…' : 'AI 解析中，通常幾秒鐘…');
     try {
       const fc = buildAiFormContext(ctx);
@@ -517,12 +533,32 @@ export function initAiQuickEntry(ctx: UiContext): void {
         sentImage ? { mimeType: sentImage.mimeType, data: sentImage.data } : undefined
       );
       if (status) status = { ...status, usedToday: res.usedToday, dailyLimit: res.dailyLimit };
+      if (!sameScope(scope)) {
+        setBusy(false, '帳本已切換，請在目前帳本重新解析。');
+        drafts = [];
+        image = null;
+        refImage = null;
+        renderList();
+        return;
+      }
+      draftScope = scope;
       drafts = normalizeAiDrafts(res.entries, {
         today: fc.request.today,
         categoriesByType: fc.request.categoriesByType,
         accounts: fc.accounts,
         defaultAccountId: fc.defaultAccountId,
       });
+      if (drafts.some((draft) => draft.suggestedMemo)) {
+        await warrantyEditorModule.load().catch(() => undefined);
+        if (!sameScope(scope)) {
+          drafts = [];
+          image = null;
+          refImage = null;
+          setBusy(false, '帳本已切換，請在目前帳本重新解析。');
+          renderList();
+          return;
+        }
+      }
       if (!drafts.length) {
         setBusy(
           false,
@@ -578,10 +614,24 @@ export function initAiQuickEntry(ctx: UiContext): void {
         card.appendChild(line);
       }
       for (const w of d.warnings) card.appendChild(div('ai-draft-warn', `⚠ ${w}`));
+      let warranty = warrantyEditors.get(d);
+      if (!warranty && d.suggestedMemo) {
+        warranty = warrantyEditorModule.current()?.createWarrantyEditor(d.suggestedMemo, d.itemName);
+        if (warranty) warrantyEditors.set(d, warranty);
+      }
+      if (warranty) card.appendChild(warranty.element);
       const actions = div('ai-draft-actions');
       actions.appendChild(
         button('編輯', 'btn btn-outline btn-sm', () => {
+          if (busy || form!.dataset.submitting === '1' || !ensureDraftScope()) return;
           if (d.split) {
+            let selectedWarranty;
+            try {
+              selectedWarranty = warranty?.read();
+            } catch (error) {
+              showToast(error instanceof Error ? error.message : '請確認保固資料', 'error');
+              return;
+            }
             // the entry form has no split fields: open the 拆帳 form with this draft instead
             openCreateSplitModal(ctx, {
               date: d.date,
@@ -593,16 +643,17 @@ export function initAiQuickEntry(ctx: UiContext): void {
               participants: d.split.participants,
               sourceAccountId: d.linkedAccountId,
               note: d.note,
-            }, () => {
-              const at = drafts.indexOf(d);
-              if (at >= 0) drafts.splice(at, 1);
+            }, async (cashflow, engine) => {
+              removeDraft(d);
               renderList();
               if (!drafts.length) hint.textContent = '';
+              return saveWarrantyMemo(engine, cashflow, selectedWarranty);
             });
             return;
           }
           fillEntryForm(ctx, d);
-          drafts.splice(i, 1);
+          attachManualWarranty(ctx, warranty);
+          removeDraft(d);
           renderList();
           hint.textContent = '已帶入下方表單，改好後按「記帳」。';
           el<HTMLInputElement>('amountInput').focus();
@@ -610,7 +661,8 @@ export function initAiQuickEntry(ctx: UiContext): void {
       );
       actions.appendChild(
         button('移除', 'btn btn-outline btn-sm', () => {
-          drafts.splice(i, 1);
+          if (busy) return;
+          removeDraft(d);
           renderList();
           if (!drafts.length) hint.textContent = '';
         })
@@ -624,6 +676,7 @@ export function initAiQuickEntry(ctx: UiContext): void {
     footer.appendChild(saveAll);
     footer.appendChild(
       button('清除', 'btn btn-outline btn-sm', () => {
+        if (busy) return;
         drafts = [];
         hint.textContent = '';
         renderList();
@@ -632,20 +685,38 @@ export function initAiQuickEntry(ctx: UiContext): void {
     list.appendChild(footer);
   }
 
+  function ensureDraftScope(): boolean {
+    if (sameScope(draftScope)) return true;
+    showToast('帳本已切換，請在目前帳本重新解析。', 'error');
+    return false;
+  }
+
   async function saveAllDrafts(): Promise<void> {
-    if (busy || !drafts.length) return;
-    busy = true;
-    const todo = [...drafts];
+    if (busy || form!.dataset.submitting === '1' || !drafts.length || !ensureDraftScope()) return;
+    let todo;
+    try {
+      todo = drafts.map((draft) => ({ draft, warranty: warrantyEditors.get(draft)?.read() }));
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '請確認保固資料', 'error');
+      return;
+    }
+
+    setBusy(true, '儲存草稿中…');
+    const { engine, ledgerId } = currentScope();
     let saved = 0;
     let splits = 0;
     let lastType = '';
-    const snap = ctx.engine.getSnapshot();
+    const memoFailures = new Set<string>();
+    let entryError = '';
+    const snap = engine.getSnapshot();
     const isSavings = (id: string | null) =>
       Boolean(id && snap.assetItems.some((a) => a.id === id && !a.deletedAt && a.isLinkedSavings));
     try {
-      for (const d of todo) {
+      for (const { draft: d, warranty } of todo) {
+        if (!sameScope({ engine, ledgerId })) throw new Error('帳本已切換，請在目前帳本重新解析。');
+        let cashflow;
         if (d.split) {
-          await ctx.engine.createSplitExpense({
+          const result = await engine.createSplitExpense({
             date: d.date,
             itemName: d.itemName,
             category: d.category,
@@ -653,46 +724,46 @@ export function initAiQuickEntry(ctx: UiContext): void {
             myShareAmount: d.split.myShare,
             participants: d.split.participants.map((p) => ({ counterparty: p.name, amount: p.amount })),
             sourceAccountId: isSavings(d.linkedAccountId) ? d.linkedAccountId : null,
-            ledgerId: ctx.state.activeLedgerId,
+            ledgerId,
             note: d.note,
           });
-          saved++;
+          cashflow = result.cashflow;
           splits++;
-          lastType = d.type;
-          drafts.shift();
-          continue;
+        } else {
+          cashflow = await engine.addCashFlow({
+            date: d.date,
+            type: d.type,
+            category: d.category,
+            itemName: d.itemName,
+            amount: d.amount,
+            currency: d.currency,
+            note: d.note,
+            linkedAccountId: d.linkedAccountId,
+            ledgerId,
+            source: '手機記帳',
+          });
         }
-        await ctx.engine.addCashFlow({
-          date: d.date,
-          type: d.type,
-          category: d.category,
-          itemName: d.itemName,
-          amount: d.amount,
-          currency: d.currency,
-          note: d.note,
-          linkedAccountId: d.linkedAccountId,
-          ledgerId: ctx.state.activeLedgerId,
-          source: '手機記帳',
-        });
         saved++;
         lastType = d.type;
-        drafts.shift();
+        removeDraft(d);
+        const memoWarning = await saveWarrantyMemo(engine, cashflow, warranty);
+        if (memoWarning) memoFailures.add(memoWarning);
       }
     } catch (err) {
-      showToast(`${saved ? `已記 ${saved} 筆，` : ''}${err instanceof Error ? err.message : '寫入失敗'}`, 'error');
+      entryError = err instanceof Error ? err.message : '寫入失敗';
     } finally {
-      busy = false;
+      setBusy(false);
     }
     renderList();
-    if (saved) {
-      hint.textContent = drafts.length ? `已記 ${saved} 筆，剩下的請修正後再試。` : '';
-      if (!drafts.length) {
-        showToast(`已記帳 ${saved} 筆${splits ? `（含 ${splits} 筆拆帳，代墊款在「代墊與拆帳」查看）` : ''}`, 'success');
-        form!.dispatchEvent(new CustomEvent('finance:entry-saved'));
-      }
+    if (saved && sameScope({ engine, ledgerId })) {
+      if (!drafts.length) form!.dispatchEvent(new CustomEvent('finance:entry-saved'));
       petOnEntrySaved(lastType);
       ctx.scheduleSync();
     }
+    const savedMessage = saved ? `已記帳 ${saved} 筆${splits ? `（含 ${splits} 筆拆帳）` : ''}` : '';
+    const warning = [entryError, ...memoFailures].filter(Boolean).join('。');
+    if (saved && drafts.length) hint.textContent = `${savedMessage}，剩下的請修正後再試。`;
+    showToast([savedMessage, warning].filter(Boolean).join('。'), warning ? 'error' : 'success');
   }
 
   qe = {

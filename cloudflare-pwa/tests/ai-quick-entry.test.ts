@@ -317,6 +317,69 @@ describe('AI API', () => {
     expect(await db.prepare('SELECT requests, tokens FROM ai_usage').first()).toEqual({ requests: 1, tokens: 321 });
   });
 
+  it('returns brokerage screenshot drafts in one AI call without writing any stock transactions', async () => {
+    await call('PUT', '/api/ai/key', { apiKey: KEY });
+    geminiReply = () => Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+      transactions: [{ ticker: '2330.TW', market: 'TW', txType: 'buy', date: '113/12/04', shares: 20,
+        grossAmount: 20000, fee: 20, tax: 0, currency: 'TWD', accountNumber: 'hidden' }],
+    }) }] } }] });
+    const response = await call('POST', '/api/ai/stock-tx', { image: { mimeType: 'image/jpeg', data: JPEG_B64 } });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ transactions: [{ ticker: '2330.TW', date: '113/12/04', grossAmount: 20000 }], usedToday: 1 });
+    const requests = geminiCalls.filter(({ url }) => url.endsWith(':generateContent'));
+    expect(requests).toHaveLength(1);
+    expect((requests[0].body as { contents: Array<{ parts: Array<{ inlineData?: unknown }> }> }).contents[0].parts[0].inlineData)
+      .toEqual({ mimeType: 'image/jpeg', data: JPEG_B64 });
+    expect(await db.prepare('SELECT COUNT(*) AS n FROM stock_transactions').first()).toEqual({ n: 0 });
+    expect((await call('POST', '/api/ai/stock-tx', {})).status).toBe(400);
+    expect(await db.prepare('SELECT requests FROM ai_usage').first()).toEqual({ requests: 1 });
+  });
+
+  it('spends one Gemini request for an affordability opinion and shares only anonymous statistics', async () => {
+    await call('PUT', '/api/ai/key', { apiKey: KEY });
+    geminiReply = () => Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+      recommendation: 'next_month', comment: '餘額少了 500 元。可以等預算寬鬆再買。',
+    }) }] } }] });
+    const res = await call('POST', '/api/ai/affordability', {
+      category: '日用品', pet: 'shiba', style: 'strict', itemName: '私密品項', amount: 3000,
+      scenarios: [{ term: 1, budgetPctChange: -15, maxGoalDelayMonths: 2, account: '私密帳戶', amount: 3000 }],
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ recommendation: 'next_month', comment: '可以等預算寬鬆再買。', usedToday: 1 });
+    const requests = geminiCalls.filter(({ url }) => url.endsWith(':generateContent'));
+    expect(requests).toHaveLength(1);
+    const submitted = JSON.stringify(requests[0].body);
+    expect(submitted).toContain('柴犬栗栗');
+    expect(submitted).toContain('嚴格守財');
+    expect(submitted).toContain('budgetPctChange');
+    expect(submitted).not.toMatch(/私密|3000/);
+    expect(await db.prepare('SELECT requests FROM ai_usage').first()).toEqual({ requests: 1 });
+  });
+
+  it('returns receipt warranties for user confirmation without writing memos', async () => {
+    await call('PUT', '/api/ai/key', { apiKey: KEY });
+    const suggestedMemo = {
+      title: '冷氣保固', modelOrSpec: 'DX', warrantyMonths: 24, serialOrOrderNo: 'SN1', checklistItems: ['註冊保固'],
+    };
+    geminiReply = () => Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+      entries: [
+        { date: '2026-12-04', itemName: '冷氣', amount: 20000, currency: 'TWD', suggestedMemo },
+        { date: '2026-12-04', itemName: '咖啡', amount: 60, currency: 'TWD' },
+      ],
+    }) }] } }] });
+    const result = await call('POST', '/api/ai/quick-entry', {
+      ...quickBody, text: '', image: { mimeType: 'image/jpeg', data: JPEG_B64 },
+    });
+    expect(result.status).toBe(200);
+    const data = await result.json() as { entries: Array<{ suggestedMemo?: unknown }> };
+    expect(data.entries[0].suggestedMemo).toEqual(suggestedMemo);
+    expect(data.entries[1].suggestedMemo).toBeUndefined();
+    expect(JSON.stringify(geminiCalls.at(-1)?.body)).toContain('warrantyMonths');
+    expect(await db.prepare('SELECT COUNT(*) AS n FROM memos').first()).toEqual({ n: 0 });
+    expect(await db.prepare('SELECT COUNT(*) AS n FROM cashflow_logs').first()).toEqual({ n: 0 });
+    expect(await db.prepare('SELECT requests FROM ai_usage').first()).toEqual({ requests: 1 });
+  });
+
   it('sends a receipt photo to Gemini before the hint text, and caps the body size', async () => {
     await call('PUT', '/api/ai/key', { apiKey: KEY });
     const res = await call('POST', '/api/ai/quick-entry', {

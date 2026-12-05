@@ -1,3 +1,6 @@
+import { addDaysYmd } from './dates';
+import type { UpcomingObligation } from './cashflowForecast';
+
 /**
  * v2.13.0: 推播通知的規則（前後端共用、不碰 DOM 或資料庫）。
  *
@@ -11,12 +14,14 @@ export interface PushPrefs {
   /** 0–23，在 APP_TIMEZONE 的這個整點提醒 */
   reminderHour: number;
   budgetAlert: boolean;
+  billAlert: boolean;
 }
 
-export const DEFAULT_PUSH_PREFS: PushPrefs = { dailyReminder: true, reminderHour: 21, budgetAlert: true };
+export const DEFAULT_PUSH_PREFS: PushPrefs = { dailyReminder: true, reminderHour: 21, budgetAlert: true, billAlert: true };
 
 /** 預算提醒只在這段時間（APP_TIMEZONE）送，避免半夜吵人 */
 export const BUDGET_ALERT_HOURS = { from: 8, to: 22 } as const;
+export const BILL_ALERT_HOURS = { from: 9, to: 12 } as const;
 
 /** 每小時一次的推播排程（wrangler.toml 的 crons 也要加上這一行） */
 export const PUSH_CRON = '0 * * * *';
@@ -28,6 +33,7 @@ export function normalizePushPrefs(raw: unknown): PushPrefs {
     dailyReminder: typeof r.dailyReminder === 'boolean' ? r.dailyReminder : DEFAULT_PUSH_PREFS.dailyReminder,
     reminderHour: Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : DEFAULT_PUSH_PREFS.reminderHour,
     budgetAlert: typeof r.budgetAlert === 'boolean' ? r.budgetAlert : DEFAULT_PUSH_PREFS.budgetAlert,
+    billAlert: typeof r.billAlert === 'boolean' ? r.billAlert : DEFAULT_PUSH_PREFS.billAlert,
   };
 }
 
@@ -81,6 +87,84 @@ export function budgetAlertPayload(level: Exclude<BudgetAlertLevel, 0>, month: n
   return level === 100
     ? { title: '預算提醒', body: `${month} 月的預算已經超支了，接下來省一點吧`, tag: 'budget-alert', url: '/' }
     : { title: '預算提醒', body: `${month} 月的預算已經用了八成，要留意接下來的花費喔`, tag: 'budget-alert', url: '/' };
+}
+
+export function isBillAlertHour(hour: number): boolean {
+  return hour >= BILL_ALERT_HOURS.from && hour < BILL_ALERT_HOURS.to;
+}
+
+export interface BillAlert {
+  key: string;
+  payload: PushPayload;
+}
+
+function lockScreenName(title: string, fallback: string): string {
+  const name = title.trim();
+  // Names are user-entered and may themselves contain amounts, percentages or card numbers.
+  if (!name || /[\p{N}\p{Sc}%％]|[〇零一二兩三四五六七八九十百千萬万億亿壹貳參肆伍陸柒捌玖拾佰仟]{2,}|[〇零一二兩三四五六七八九十百千萬万億亿壹貳參肆伍陸柒捌玖拾佰仟]+\s*(?:元|圓|塊|成|趴)|百分之/u.test(name)) {
+    return fallback;
+  }
+  return `「${name.slice(0, 40)}」`;
+}
+
+/** Obligations come from the forecast in bill-alert mode. Amounts never enter the payload. */
+export function collectBillAlerts(obligations: UpcomingObligation[], today: string): BillAlert[] {
+  const alerts = new Map<string, BillAlert>();
+  const inThreeDays = addDaysYmd(today, 3);
+  const inSevenDays = addDaysYmd(today, 7);
+  for (const item of obligations) {
+    let key: string;
+    let title: string;
+    let body: string;
+    if (item.direction !== 'out' || item.isEstimate) continue;
+    if (item.sourceKind === 'credit_card_due' && (item.date === today || item.date === inThreeDays)) {
+      const name = lockScreenName(item.title, '信用卡');
+      key = `cc:${item.sourceId}:${item.date}:${item.date === today ? '0' : '-3'}`;
+      title = '信用卡繳款提醒';
+      body = `${name}本期帳單${item.date === today ? '今天截止繳款' : '將在 3 天後截止繳款'}，記得確認扣款帳戶喔`;
+    } else if (item.sourceKind === 'sinking_due' && item.date === today) {
+      key = `sink:${item.sourceId}:${today.slice(0, 7)}`;
+      title = '攤提到期提醒';
+      body = `${lockScreenName(item.title, '先存後付項目')}本月到期，記得確認繳費狀況`;
+    } else if (item.sourceKind === 'recurring' && item.date === inSevenDays) {
+      key = `rec:${item.sourceId}:${item.date}:-7`;
+      title = '年繳續訂提醒';
+      body = `年繳項目${lockScreenName(item.title, '')}將在 7 天後扣款，可先確認是否繼續使用`;
+    } else {
+      continue;
+    }
+    alerts.set(key, { key, payload: { title, body, tag: key, url: '/' } });
+  }
+  return [...alerts.values()];
+}
+
+/** Discard stale or malformed entries before reading or persisting a device's delivery history. */
+export function readBillAlertHistory(raw: string | undefined, today: string): Map<string, string> {
+  const earliest = addDaysYmd(today, -45);
+  try {
+    const value: unknown = JSON.parse(raw || '{}');
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return new Map();
+    return new Map(Object.entries(value).filter(([key, date]) =>
+      /^(cc|sink|rec):/.test(key) && typeof date === 'string'
+      && /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= earliest && date <= today
+    ));
+  } catch {
+    return new Map();
+  }
+}
+
+/** Keep keys that can still prevent duplicate alerts. Discard expired reminders first when space is tight. */
+export function recordBillAlert(history: Map<string, string>, key: string, today: string): Map<string, string> | null {
+  const next = new Map(history).set(key, today);
+  const fits = () => new TextEncoder().encode(JSON.stringify(Object.fromEntries(next))).byteLength < 2048;
+  if (fits()) return next;
+  const oldest = [...next].sort((a, b) => a[1].localeCompare(b[1]));
+  for (const [previous, sent] of oldest) {
+    if (sent === today || (previous.startsWith('sink:') && previous.endsWith(today.slice(0, 7)))) continue;
+    next.delete(previous);
+    if (fits()) return next;
+  }
+  return null;
 }
 
 export function testPushPayload(): PushPayload {

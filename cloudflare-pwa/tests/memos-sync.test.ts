@@ -13,6 +13,7 @@ import {
 } from '../shared/memo';
 import type { Memo } from '../shared/types';
 import { exportFullSnapshot, importFullSnapshot, processSyncRequest } from '../worker/sync';
+import { saveWarrantyMemo } from '../web/src/ui/warrantyEntry';
 import { LocalFinanceDB } from '../web/src/db/localDb';
 import { SyncEngine } from '../web/src/sync/syncEngine';
 import { createTestD1 } from './helpers/mockD1';
@@ -39,6 +40,30 @@ function makeEngine(db: D1Database) {
     }) as typeof fetch,
   });
 }
+
+it('syncs a warranty Memo and its new cashflow together in a non-default ledger', async () => {
+  const db = createTestD1();
+  await seedUser(db);
+  const engine = makeEngine(db);
+  await engine.init();
+  const ledger = await engine.saveLedger({ name: '採購', includeInNetWorth: false });
+  const cashflow = await engine.addCashFlow({
+    date: '2026-11-30', type: '日常花費', category: '其他', itemName: '螢幕',
+    amount: 10000, currency: 'TWD', ledgerId: ledger.id,
+  });
+  expect(await saveWarrantyMemo(engine, cashflow, {
+    title: '螢幕保固', modelOrSpec: 'Panel X', warrantyMonths: 3, serialOrOrderNo: 'MS1', checklistItems: [],
+  })).toBeUndefined();
+  await engine.syncNow();
+  const row = await db.prepare('SELECT ledger_id, linked_cashflow_ids_json, body FROM memos WHERE user_id = ?')
+    .bind(UID).first<{ ledger_id: string; linked_cashflow_ids_json: string; body: string }>();
+  expect(row).toMatchObject({
+    ledger_id: ledger.id,
+    linked_cashflow_ids_json: JSON.stringify([cashflow.id]),
+    body: expect.stringContaining('保固到期日：2027-02-28'),
+  });
+  await engine.destroy();
+});
 
 function upsertMemo(db: D1Database, id: string, payload: Record<string, unknown>, extra: Record<string, unknown> = {}) {
   return processSyncRequest(db, UID, {

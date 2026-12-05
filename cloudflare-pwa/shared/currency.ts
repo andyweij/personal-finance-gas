@@ -163,3 +163,12 @@ export function formatCurrencyRaw(amount: number, currency: unknown, masked: boo
     abs.toLocaleString('zh-TW', { maximumFractionDigits: meta.decimals })
   );
 }
+
+/** Provide enough source-currency units to cover the requested transfer target at the current rate. */
+export function computeTransferSourceAmount(
+  targetAmount: number, fromCurrency: string, toCurrency: string, fxSource: FxRateSource
+): number {
+  const units = 10 ** getCurrencyDecimals(fromCurrency);
+  const exact = targetAmount * resolveFxRate(toCurrency, fxSource) / resolveFxRate(fromCurrency, fxSource);
+  return Math.ceil(roundTo(exact * units, 8)) / units;
+}

@@ -186,6 +186,7 @@ export async function sendWebPush(
   try {
     const res = await fetchImpl(sub.endpoint, {
       method: 'POST',
+      redirect: 'error',
       headers,
       body,
       signal: AbortSignal.timeout(10_000),

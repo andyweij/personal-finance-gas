@@ -113,6 +113,11 @@ async function checkPetMenu(page, variant) {
   if (variant === 'simple') check('simple: pet 記一筆 opens the sheet', await isOpen(page, 'quickAddBackdrop'));
   else check('classic: pet 記一筆 goes to the entry form', (await activeTab(page)) === 'tab-log', await activeTab(page));
   await closeOverlays(page);
+  await openMenu();
+  await page.click('#petMenu [data-pet-action="afford"]');
+  await page.locator('#affordabilityForm').waitFor({ state: 'visible' });
+  check(`${variant}: pet shortcut opens 買前問問`, await isVisible(page, 'affordabilityForm'));
+  await closeOverlays(page);
   await page.waitForTimeout(400); // let the toast from the mask toggle clear
 }
 
@@ -161,6 +166,16 @@ async function mockAi(page) {
     // v2.16.0: a photo arrives as a shrunk JPEG
     if (req.image) {
       const ok = req.image.mimeType === 'image/jpeg' && String(req.image.data || '').startsWith('/9j/');
+      if (ok && String(req.text || '').includes('保固')) {
+        const entry = { date: '2026-01-31', type: '日常花費', category: '其他', amount: 500, currency: 'TWD' };
+        const suggestedMemo = { title: '原始保固', modelOrSpec: 'Model X', warrantyMonths: 12, serialOrOrderNo: 'SN-123', checklistItems: ['註冊'] };
+        return route.fulfill({ json: { usedToday: 2, dailyLimit: 60, entries: [
+          { ...entry, itemName: '保固測試相機', suggestedMemo },
+          { ...entry, itemName: '保固測試鏡頭', suggestedMemo: { ...suggestedMemo, title: '鏡頭保固' } },
+          { ...entry, itemName: '保固測試螢幕', suggestedMemo: { ...suggestedMemo, title: '螢幕保固' } },
+          { ...entry, itemName: '保固測試提袋' },
+        ] } });
+      }
       return route.fulfill({
         json: {
           usedToday: 2,
@@ -412,6 +427,425 @@ async function checkAiQuickEntry(page, variant) {
   await closeOverlays(page);
 }
 
+async function checkWarrantyMemo(page, variant) {
+  await closeOverlays(page);
+  if (variant === 'simple') await page.click('#simpleAddBtn');
+  else {
+    await page.click('#bottomNav [data-tab="log"]');
+    await page.click('#logSubtabBar [data-log-sub="entry"]');
+  }
+  await page.fill('#aiQuickEntryInput', '整理保固');
+  await page.locator('#aiQuickEntryFile').setInputFiles({ name: 'warranty.png', mimeType: 'image/png', buffer: TINY_PNG });
+  const cards = page.locator('#aiQuickEntryList [data-ai-draft]');
+  const camera = cards.filter({ hasText: '保固測試相機' });
+  await camera.waitFor({ state: 'visible' });
+  check(`${variant}: warranty defaults to checked only on eligible drafts`,
+    await camera.getByRole('checkbox').isChecked()
+    && await cards.filter({ hasText: '保固測試提袋' }).getByRole('checkbox').count() === 0);
+  await camera.getByText('編輯保固資料', { exact: true }).click();
+  await camera.getByLabel('Memo 標題').fill('相機保固已確認');
+  await camera.getByLabel('保固月數').fill('1');
+  await cards.filter({ hasText: '保固測試螢幕' }).getByRole('checkbox').uncheck();
+  if (variant === 'classic') {
+    await camera.getByRole('button', { name: '編輯', exact: true }).click();
+    check('classic: draft edit carries the warranty editor into the entry form',
+      await page.locator('#expenseForm > .ai-warranty').getByLabel('Memo 標題').inputValue() === '相機保固已確認');
+    await page.click('#submitBtn');
+    await page.waitForFunction(() => document.querySelector('#toast')?.textContent?.includes('保固測試相機'));
+  }
+  await page.click('#aiQuickEntrySaveAll');
+  await page.waitForFunction(() => document.querySelectorAll('#aiQuickEntryList [data-ai-draft]').length === 0);
+  const saved = await page.evaluate(async () => {
+    const snapshot = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('personal-finance-pwa-db');
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const get = db.transaction('kv', 'readonly').objectStore('kv').get('snapshot');
+        get.onerror = () => { db.close(); reject(get.error); };
+        get.onsuccess = () => { db.close(); resolve(get.result); };
+      };
+    });
+    return snapshot.cashflowLogs.filter((entry) => entry.itemName.startsWith('保固測試')).map((entry) => ({
+      name: entry.itemName,
+      memos: (snapshot.memos || []).filter((memo) => memo.ledgerId === entry.ledgerId
+        && memo.linkedCashflowIds.length === 1 && memo.linkedCashflowIds[0] === entry.id),
+    }));
+  });
+  const cameraMemo = saved.find(({ name }) => name === '保固測試相機')?.memos?.[0];
+  const lensMemos = saved.find(({ name }) => name === '保固測試鏡頭')?.memos;
+  check(`${variant}: receipt memos link only the selected cashflows`, saved.length === 4
+    && saved.filter(({ memos }) => memos.length === 0).length === 2 && lensMemos?.length === 1
+    && cameraMemo?.title === '相機保固已確認' && cameraMemo.body.includes('2026-02-28') && cameraMemo.tags.includes('保固'));
+}
+
+async function checkLedgerViews(page, variant) {
+  const classic = variant === 'classic';
+  const ledgerMode = (mode) => `#ledgerModeToggle [data-ledger-mode="${mode}"]`;
+  await page.click(classic ? '#bottomNav [data-tab="log"]' : '#simpleNav [data-simple-tab="log"]');
+  if (classic) await page.click('#logSubtabBar [data-log-sub="ledger"]');
+  await page.click(ledgerMode('calendar'));
+  check(`${variant}: calendar shows full weeks`, await page.locator('#calendarGrid > *').count() % 7 === 0);
+  check(`${variant}: calendar choice saved`, await page.evaluate(() => localStorage.getItem('finance_ledger_view_v1')) === 'calendar');
+
+  const firstDay = page.locator('#calendarGrid button').first();
+  const date = (await firstDay.getAttribute('aria-label')).slice(0, 10);
+  await firstDay.click();
+  await page.click('#calQuickAddBtn');
+  check(`${variant}: add from calendar prefills the date`, await page.inputValue('#dateInput') === date);
+  await page.click(classic ? '#logTypeChips [data-type="日常花費"]' : '#qaTypeSeg [data-qa-type="日常花費"]');
+  await page.fill('#itemNameInput', '月曆測試午餐');
+  await page.fill('#amountInput', '95');
+  await page.click('#submitBtn');
+  await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('月曆測試午餐'));
+  await closeOverlays(page);
+  if (classic) await page.click('#logSubtabBar [data-log-sub="ledger"]');
+
+  check(`${variant}: calendar shows spending heat`, await page.locator('#calendarGrid button.selected[data-heat]').count() === 1);
+  await page.click('#ledgerDatePresetRow [data-date-preset="all"]');
+  check(`${variant}: cross-month calendar unavailable`, await page.locator(ledgerMode('calendar')).isDisabled() && await isVisible(page, 'ledgerCalendarHint'));
+  await page.click('#ledgerDatePresetRow [data-date-preset="month"]');
+  await page.click(ledgerMode('list'));
+
+  const row = page.locator('#recentList .ledger-swipe').filter({ hasText: '月曆測試午餐' });
+  const swipe = async () => {
+    const init = { pointerId: 1, pointerType: 'touch', isPrimary: true, bubbles: true, clientY: 80 };
+    await row.dispatchEvent('pointerdown', { ...init, clientX: 180 });
+    await row.dispatchEvent('pointerup', { ...init, clientX: 80 });
+    await row.locator('.ledger-swipe-actions').waitFor({ state: 'visible' });
+    check(`${variant}: swiping opens row actions`, await row.evaluate((el) => el.classList.contains('swipe-open')));
+  };
+  check(`${variant}: list displays a daily subtotal`, (await row.locator('xpath=../..').locator('.ledger-day-total').textContent()).includes('95'));
+  await swipe();
+  await row.getByRole('button', { name: '複製', exact: true }).click();
+  check(`${variant}: copy fills name and amount`, await page.inputValue('#itemNameInput') === '月曆測試午餐' && await page.inputValue('#amountInput') === '95');
+  await closeOverlays(page);
+  if (classic) await page.click('#logSubtabBar [data-log-sub="ledger"]');
+
+  await swipe();
+  await row.getByRole('button', { name: '刪除', exact: true }).click();
+  check(`${variant}: pending deletion hides the row`, await row.count() === 0);
+  await page.click('#ledgerUndoBtn');
+  check(`${variant}: undo restores the row`, await row.count() === 1);
+
+  await swipe();
+  await row.getByRole('button', { name: '刪除', exact: true }).click();
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.visibilityState;
+  });
+  check(`${variant}: backgrounding immediately commits the pending deletion`, !(await isVisible(page, 'ledgerUndoToast')));
+}
+
+async function checkAssetSections(page) {
+  await page.click('#simpleNav [data-simple-tab="assets"]');
+  check('assets: chart follows the hero', await page.evaluate(() =>
+    document.getElementById('assetsHeroCard')?.nextElementSibling?.id === 'networthChartCard'
+  ));
+  const card = page.locator('#assetCardsSection');
+  check('assets: empty credit card section starts collapsed', await card.getAttribute('open') === null);
+  await card.locator('summary').click();
+  check('assets: opening a section is remembered', await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('finance_assets_collapsed_v1')).assetCardsSection === false
+  ));
+}
+
+async function checkCashflowForecast(context, page, variant) {
+  await page.evaluate(async () => {
+    const date = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(new Date());
+    const stamp = new Date().toISOString();
+    const request = indexedDB.open('personal-finance-pwa-db');
+    await new Promise((resolve, reject) => {
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const transaction = db.transaction('kv', 'readwrite');
+        const store = transaction.objectStore('kv');
+        const snapshot = store.get('snapshot');
+        snapshot.onsuccess = () => {
+          const bank = {
+            itemName: '預警測試活存', id: 'forecast-bank', ledgerId: 'default', majorType: '資產',
+            subCategory: '活存', liquidity: '高', isLinkedSavings: true, isDefaultSavings: true,
+            currency: 'TWD', quantityOrAmount: 100, unitPrice: 1, ticker: '', updateMode: '手動快照',
+            note: '', createdAt: stamp, updatedAt: stamp,
+          };
+          store.put({
+            ...snapshot.result,
+            assetItems: [bank, { ...bank, id: 'forecast-source', itemName: '備用活存', isDefaultSavings: false, quantityOrAmount: 5000 }],
+            cashflowLogs: [], savingsAdjustments: [], installmentPlans: [], sinkingItems: [],
+            recurringItems: [{
+              id: 'forecast-bill', ledgerId: 'default', linkedAccountId: bank.id, itemName: '預警測試房租',
+              amount: 800, type: '固定支出', currency: 'TWD', category: '房租',
+              cycle: '一次性', billingSpec: date.slice(0, 7), postDay: Number(date.slice(-2)), status: '啟用',
+              note: '', createdAt: stamp, updatedAt: stamp,
+            }],
+          }, 'snapshot');
+        };
+        transaction.oncomplete = () => { db.close(); resolve(); };
+        transaction.onabort = () => { db.close(); reject(transaction.error); };
+      };
+    });
+    localStorage.setItem('finance_masked', '0');
+  });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.addStyleTag({ content: '#authScreen,#lockScreen,.loading-bar{display:none!important}' });
+
+  const classic = variant === 'classic';
+  const warning = classic ? '#logForecastWarnings' : '#homeForecastWarnings';
+  // This suite blocks Service Workers to mock API routes. Load the transfer UI before disabling network.
+  await page.click(classic ? '#bottomNav [data-tab="assets"]' : '#simpleNav [data-simple-tab="assets"]');
+  await page.locator('#assetsForecast summary').waitFor({ state: 'visible' });
+  await context.setOffline(true);
+  try {
+    await page.click(classic ? '#bottomNav [data-tab="log"]' : '#simpleNav [data-simple-tab="home"]');
+    await page.locator(warning).waitFor({ state: 'visible' });
+    check(`${variant}: forecast warning works offline`, (await page.textContent(warning)).includes('700'));
+    await page.locator(warning).getByRole('button', { name: /轉帳補款/ }).click();
+    check(`${variant}: transfer presets destination and shortfall`,
+      await page.inputValue('#trToAcc') === 'forecast-bank' && await page.inputValue('#trAmt') === '700');
+    await closeOverlays(page);
+    await page.click(classic ? '#bottomNav [data-tab="assets"]' : '#simpleNav [data-simple-tab="assets"]');
+    await page.click('#assetsForecast summary');
+    check(`${variant}: assets show forecast source and amount`,
+      (await page.textContent('#assetsForecastTimeline')).includes('預警測試房租')
+      && (await page.textContent('#assetsForecastTimeline')).includes('800'));
+    await page.click('#maskBtn');
+    const masked = await page.textContent('#assetsForecastTimeline');
+    check(`${variant}: forecast masks amounts and retains account`,
+      masked.includes('預警測試活存') && !masked.includes('800') && !(await page.textContent('#assetsForecastWarnings')).includes('700'));
+    await page.click('#maskBtn');
+  } finally {
+    await context.setOffline(false);
+  }
+}
+
+async function checkBillAlertSetting(page, variant) {
+  let prefs = { dailyReminder: true, reminderHour: 21, budgetAlert: true, billAlert: true };
+  await page.evaluate(() => {
+    Object.defineProperty(Notification, 'permission', { configurable: true, value: 'granted' });
+    Object.defineProperty(navigator.serviceWorker, 'ready', {
+      configurable: true,
+      value: Promise.resolve({
+        pushManager: { getSubscription: async () => ({ endpoint: 'https://push.example.test/device' }) },
+      }),
+    });
+  });
+  await page.route('**/api/push/config', (route) => route.fulfill({ json: { available: true, publicKey: 'test-public-key' } }));
+  await page.route('**/api/push/subscription/status', (route) => route.fulfill({ json: { subscribed: true, prefs } }));
+  await page.route('**/api/push/subscription/prefs', (route) => {
+    prefs = route.request().postDataJSON().prefs;
+    return route.fulfill({ json: { prefs } });
+  });
+  if (variant === 'classic') await page.click('#securityBtn');
+  else {
+    await page.click('#simpleMoreBtn');
+    await page.click('#moreEntries [data-more-action="settings"]');
+  }
+  const toggle = page.getByRole('radiogroup', { name: '帳單與到期提醒' });
+  await toggle.getByRole('radio', { name: '關', exact: true }).click();
+  await toggle.locator('[aria-checked="true"]').filter({ hasText: '關' }).waitFor({ state: 'visible' });
+  check(`${variant}: bill alert switch saves the device preference`, prefs.billAlert === false && prefs.budgetAlert === true);
+  await closeOverlays(page);
+}
+
+async function checkAffordability(context, page, variant) {
+  const calls = [];
+  await page.route('**/api/ai/affordability', (route) => {
+    calls.push(route.request().postDataJSON());
+    return route.fulfill({ json: {
+      recommendation: 'next_month', comment: '可先等預算寬鬆再買。還差 500 元。', usedToday: 1, dailyLimit: 60,
+    } });
+  });
+  if (variant === 'classic') {
+    await page.click('#bottomNav [data-tab="log"]');
+    await page.click('#logSubtabBar [data-log-sub="entry"]');
+  } else {
+    await page.click('#simpleNav [data-simple-tab="home"]');
+  }
+  // Cold offline imports are exercised with a real Service Worker in pwa-offline.e2e.mjs.
+  await page.click(variant === 'classic' ? '#entryAffordabilityBtn' : '#homeAffordabilityBtn');
+  const form = page.locator('#affordabilityForm');
+  await form.waitFor({ state: 'visible' });
+  await context.setOffline(true);
+  try {
+    await form.getByLabel('品項').fill('私密測試用品');
+    await form.getByLabel('金額').fill('1200');
+    await form.getByRole('button', { name: '試算影響' }).click();
+    try {
+      await page.locator('#affordabilityResult table').waitFor({ state: 'visible', timeout: 3000 });
+    } catch (error) {
+      throw new Error(`試算未顯示：${await page.locator('#toast').textContent()}`, { cause: error });
+    }
+    check(`${variant}: affordability compares payment plans offline without an AI call`, calls.length === 0);
+  } finally {
+    await context.setOffline(false);
+  }
+
+  const result = page.locator('#affordabilityResult');
+  await result.getByRole('button', { name: '請小狗給建議' }).click();
+  await result.getByRole('status').filter({ hasText: '下個月再買' }).waitFor();
+  check(`${variant}: advice sends one anonymized request and suppresses generated amounts`,
+    calls.length === 1 && !JSON.stringify(calls[0]).includes('私密測試用品')
+    && !(await result.getByRole('status').textContent()).includes('500'));
+  if (variant === 'classic') {
+    await result.getByLabel('要帶入的方案').selectOption('3');
+    await result.getByRole('button', { name: /決定買了/ }).click();
+    check('classic: buy handoff prefills the first payment in the real entry form',
+      await page.inputValue('#itemNameInput') === '私密測試用品' && await page.inputValue('#amountInput') === '400');
+  } else {
+    await result.getByRole('button', { name: /忍住了/ }).click();
+    await page.locator('#memoSheet.editing').waitFor({ state: 'visible' });
+    check('simple: skip handoff opens a savings memo draft',
+      (await page.inputValue('#memoTitleInput')).includes('私密測試用品')
+      && (await page.inputValue('#memoBodyInput')).includes('1,200'));
+    await page.click('#memoBackBtn');
+  }
+}
+
+async function checkStockScreenshot(page, variant) {
+  let calls = 0;
+  await page.route('**/api/ai/stock-tx', (route) => {
+    calls += 1;
+    return route.fulfill({ json: {
+      transactions: [
+        { ticker: '2330', market: 'TW', txType: 'sell', date: '113/12/06',
+          shares: 2, grossAmount: 600, fee: 10, tax: 5, currency: 'TWD' },
+        { ticker: '2330.TW', market: 'TW', txType: 'buy', date: '113/12/04',
+          shares: 5, grossAmount: 1000, fee: 20, tax: 0, currency: 'TWD' },
+        { ticker: '2330', market: 'TW', txType: 'cash_dividend', date: '113/12/05',
+          shares: null, grossAmount: 90, fee: 0, tax: 10, currency: 'TWD' },
+      ],
+      usedToday: 1, dailyLimit: 60,
+    } });
+  });
+  await page.click(variant === 'classic'
+    ? '#bottomNav [data-tab="stocks"]' : '#simpleNav [data-simple-tab="stocks"]');
+  const button = page.locator('#stockScreenshotBtn');
+  await button.waitFor();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button.click()]);
+  await chooser.setFiles({ name: 'brokerage.png', mimeType: 'image/png', buffer: TINY_PNG });
+  const drafts = page.locator('.brokerage-draft');
+  const buy = drafts.nth(1);
+  const dividend = drafts.nth(2);
+  await dividend.waitFor();
+  check(`${variant}: one screenshot produces separate buy, sell and dividend previews`,
+    calls === 1 && await drafts.count() === 3 && await buy.getByLabel('日期').inputValue() === '2024-12-04'
+    && (await buy.textContent()).includes('1,020') && (await dividend.textContent()).includes('80')
+    && (await drafts.first().textContent()).includes('585'));
+  await buy.getByRole('checkbox', { name: '新增持股並入帳' }).check();
+  await buy.getByLabel('新持股名稱').fill('券商台積電');
+  await buy.getByLabel('流水帳／活存連動').selectOption(':cashflow');
+  await dividend.getByRole('checkbox', { name: '新增持股並入帳' }).check();
+  await page.getByRole('button', { name: '確認寫入所選交易' }).click();
+  try {
+    await page.locator('#toast').filter({ hasText: '已寫入 3 筆券商交易。' }).waitFor({ timeout: 8000 });
+  } catch (error) {
+    throw new Error(`券商草稿入帳失敗：${await page.locator('#toast').textContent()}`, { cause: error });
+  }
+  const saved = await page.evaluate(async () => {
+    const snapshot = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('personal-finance-pwa-db');
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const get = db.transaction('kv', 'readonly').objectStore('kv').get('snapshot');
+        get.onerror = () => { db.close(); reject(get.error); };
+        get.onsuccess = () => { db.close(); resolve(get.result); };
+      };
+    });
+    const holdings = snapshot.assetItems.filter((entry) => entry.ticker === '2330.TW');
+    const transactions = snapshot.stockTransactions.filter((entry) => entry.assetId === holdings[0]?.id);
+    const purchase = transactions.find((entry) => entry.txType === 'buy');
+    return {
+      holdings, purchase, dividend: transactions.find((entry) => entry.txType === 'cash_dividend'),
+      sale: transactions.find((entry) => entry.txType === 'sell'),
+      cashflow: snapshot.cashflowLogs.find((entry) => entry.id === purchase?.linkedCashflowId),
+    };
+  });
+  check(`${variant}: confirmation reuses one holding and creates only the chosen cashflow`,
+    saved.holdings.length === 1 && saved.holdings[0].itemName === '券商台積電'
+    && saved.purchase?.totalAmount === 1020 && saved.purchase?.fee === 20 && saved.cashflow?.amount === 1020
+    && saved.sale?.totalAmount === 585 && saved.sale?.fee === 15 && !saved.sale?.linkedCashflowId
+    && saved.dividend?.totalAmount === 80 && saved.dividend?.fee === 10 && !saved.dividend?.linkedCashflowId);
+}
+
+async function checkMonthlyWrapped(page, variant) {
+  const classic = variant === 'classic';
+  await page.evaluate((useShare) => {
+    const fillText = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (value, ...args) {
+      if (this.canvas.closest('.monthly-wrapped')) {
+        this.canvas.dataset.drawnText = (this.canvas.dataset.drawnText || '') + '|' + value;
+      }
+      return fillText.call(this, value, ...args);
+    };
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => useShare });
+    Object.defineProperty(navigator, 'share', { configurable: true, value: async ({ files }) => {
+      window.sharedWrapped = { name: files[0].name, type: files[0].type };
+    } });
+  }, !classic);
+  let selectedMonth = '';
+  if (classic) {
+    await page.click('#bottomNav [data-tab="overview"]');
+    await page.click('#prevMonthBtn');
+    selectedMonth = await page.locator('#overviewMonthLabel').textContent();
+    await page.click('#overviewMonthlyWrappedBtn');
+  } else {
+    await page.click('#simpleMoreBtn');
+    await page.click('#moreEntries [data-more-action="monthly_wrapped"]');
+  }
+  const dialog = page.locator('.monthly-wrapped');
+  const canvas = dialog.locator('canvas');
+  const privacy = dialog.getByRole('checkbox', { name: '隱藏絕對金額' });
+  const share = dialog.getByRole('button', { name: '分享圖片' });
+  await canvas.waitFor();
+  const renderState = () => canvas.evaluate((node) => ({
+    text: node.dataset.drawnText, pixel: [...node.getContext('2d').getImageData(0, 0, 1, 1).data],
+  }));
+  const first = await renderState();
+  check(`${variant}: review has the selected month and omits amounts by default`,
+    await privacy.isChecked() && first.text.includes('真實儲蓄率') && !first.text.includes('NT$')
+    && (!classic || (await page.locator('#modalTitle').textContent()).startsWith(selectedMonth)));
+  await dialog.getByLabel('底圖').selectOption('dark');
+  await canvas.waitFor();
+  check(`${variant}: dark theme changes the PNG background`, String((await renderState()).pixel) !== String(first.pixel));
+  await privacy.uncheck();
+  await canvas.waitFor();
+  check(`${variant}: opting in draws private amounts`, (await renderState()).text.includes('收入 NT$'));
+  await canvas.evaluate((node) => { node.dataset.drawnText = ''; });
+  await privacy.check();
+  await canvas.waitFor();
+  check(`${variant}: re-enabling privacy replaces the PNG`, !(await renderState()).text.includes('NT$'));
+  if (classic) {
+    const [download] = await Promise.all([
+      page.waitForEvent('download'), dialog.getByRole('button', { name: '下載 PNG' }).click(),
+    ]);
+    const png = readFileSync(await download.path());
+    check('classic: download produces a 1080 × 1440 PNG when sharing is unavailable',
+      !(await share.isVisible()) && download.suggestedFilename().includes(selectedMonth)
+      && png.subarray(1, 4).toString() === 'PNG' && png.readUInt32BE(16) === 1080 && png.readUInt32BE(20) === 1440);
+  } else {
+    await share.click();
+    const sent = await page.evaluate(() => window.sharedWrapped);
+    check('simple: Web Share receives the rendered PNG file', sent?.type === 'image/png' && sent.name.endsWith('.png'));
+  }
+  await closeOverlays(page);
+  if (!classic) {
+    const [year, month] = new Intl.DateTimeFormat('sv-SE', {
+      timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit',
+    }).format(new Date()).split('-').map(Number);
+    await page.clock.setFixedTime(new Date(Date.UTC(year, month, 0, 6)));
+    await page.click('#simpleNav [data-simple-tab="home"]');
+    if (await isVisible(page, 'homeCurrentMonthBtn')) await page.click('#homeCurrentMonthBtn');
+    await page.click('#homeMonthlyWrappedBtn');
+    check('simple: last-day home entry opens the review', await isOpen(page, 'modalBackdrop'));
+    await closeOverlays(page);
+  }
+}
+
 const browser = await chromium.launch();
 try {
   // ---------- 經典版 ----------
@@ -447,7 +881,14 @@ try {
     await closeOverlays(page);
     await checkPetMenu(page, 'classic');
     await checkAiQuickEntry(page, 'classic');
+    await checkWarrantyMemo(page, 'classic');
     await checkPetTalk(page, 'classic');
+    await checkLedgerViews(page, 'classic');
+    await checkCashflowForecast(context, page, 'classic');
+    await checkBillAlertSetting(page, 'classic');
+    await checkAffordability(context, page, 'classic');
+    await checkStockScreenshot(page, 'classic');
+    await checkMonthlyWrapped(page, 'classic');
     check('classic: no page errors', errors.length === 0, errors.join(' | '));
     await context.close();
   }
@@ -545,6 +986,7 @@ try {
         check(`simple: 更多/${row.id} → ${exp.tab}`, (await activeTab(page)) === `tab-${exp.tab}`, await activeTab(page));
         if (exp.elementId) check(`simple: 更多/${row.id} shows #${exp.elementId}`, await isVisible(page, exp.elementId));
       } else if (exp.kind === 'modal') {
+        await page.locator('#modalBackdrop').waitFor({ state: 'visible' });
         check(`simple: 更多/${row.id} opens a dialog`, await isOpen(page, 'modalBackdrop'));
       } else if (exp.kind === 'calculator') {
         check(`simple: 更多/${row.id} opens the calculator`, await isOpen(page, 'calcBackdrop'));
@@ -580,7 +1022,22 @@ try {
 
     await checkPetMenu(page, 'simple');
     await checkAiQuickEntry(page, 'simple');
+    await checkWarrantyMemo(page, 'simple');
     await checkPetTalk(page, 'simple');
+
+    await checkAssetSections(page);
+    await page.click('#simpleNav [data-simple-tab="home"]');
+    const currentTitle = await page.textContent('#homeHeroTitle');
+    await page.click('#homePrevMonthBtn');
+    check('simple: home previous month', await isVisible(page, 'homeCurrentMonthBtn') && await page.textContent('#homeHeroTitle') !== currentTitle);
+    await page.click('#homeCurrentMonthBtn');
+    check('simple: home back to current month', !(await isVisible(page, 'homeCurrentMonthBtn')) && await page.textContent('#homeHeroTitle') === currentTitle);
+    await checkLedgerViews(page, 'simple');
+    await checkCashflowForecast(context, page, 'simple');
+    await checkBillAlertSetting(page, 'simple');
+    await checkAffordability(context, page, 'simple');
+    await checkStockScreenshot(page, 'simple');
+    await checkMonthlyWrapped(page, 'simple');
 
     // switch back to 經典版 from 更多
     await page.click('#simpleMoreBtn');

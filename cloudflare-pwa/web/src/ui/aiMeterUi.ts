@@ -7,9 +7,8 @@ import { METER_FIELDS, parseMeterRead, suggestMeterField, type MeterField, type 
 import { meterDiffUtility } from '../../../shared/rentUtility';
 import { prepareReceiptImage, type PreparedImage } from './aiImage';
 import { requestMeterRead } from './aiClient';
-import { isAiQuickEntryReady, noteAiUsage, onAiStatusChange } from './aiUi';
+import { noteAiUsage } from './aiUi';
 import { closeModal, openModal, showToast } from './helpers';
-import type { UiContext } from './state';
 
 const PREV_ID: Record<MeterField, string> = {
   utCurTotal: 'utPrevTotal',
@@ -159,51 +158,10 @@ function showResult(img: PreparedImage, r: MeterReadResult): void {
   body.appendChild(wrap);
 }
 
-export function initAiMeterPhoto(_ctx: UiContext): void {
-  const header = document.getElementById('utCurTotal')?.closest('.card')?.querySelector('.card-header');
-  if (!header || document.getElementById('utAiPhotoBtn')) return;
-  const file = document.createElement('input');
-  file.type = 'file';
-  file.accept = 'image/*';
-  file.id = 'utAiPhotoFile';
-  file.hidden = true;
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.id = 'utAiPhotoBtn';
-  btn.className = 'btn btn-tinted btn-sm';
-  btn.textContent = '📷 拍照帶入';
-  btn.title = '拍電錶或台電／自來水帳單，自動讀出度數或金額';
-  btn.addEventListener('click', () => file.click());
-  let busy = false;
-  file.addEventListener('change', () => {
-    const f = file.files?.[0];
-    file.value = '';
-    if (!f || busy) return;
-    if (navigator.onLine === false) {
-      showToast('需要網路連線才能用 AI 讀取', 'error');
-      return;
-    }
-    busy = true;
-    btn.disabled = true;
-    btn.textContent = 'AI 讀取中…';
-    void (async () => {
-      try {
-        const img = await prepareReceiptImage(f);
-        const res = await requestMeterRead({ mimeType: img.mimeType, data: img.data }, '');
-        noteAiUsage(res.usedToday, res.dailyLimit);
-        showResult(img, parseMeterRead(res.reading));
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : 'AI 讀取失敗', 'error');
-      } finally {
-        busy = false;
-        btn.disabled = false;
-        btn.textContent = '📷 拍照帶入';
-      }
-    })();
-  });
-  header.appendChild(btn);
-  header.appendChild(file);
-  const sync = () => (btn.hidden = !isAiQuickEntryReady());
-  onAiStatusChange(sync);
-  sync();
+export async function readMeterPhoto(file: File, isCurrent: () => boolean): Promise<void> {
+  const image = await prepareReceiptImage(file);
+  if (!isCurrent()) return;
+  const res = await requestMeterRead({ mimeType: image.mimeType, data: image.data }, '');
+  noteAiUsage(res.usedToday, res.dailyLimit);
+  if (isCurrent()) showResult(image, parseMeterRead(res.reading));
 }

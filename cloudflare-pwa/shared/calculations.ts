@@ -420,6 +420,11 @@ export function isCashFlowIncome(type: string): boolean {
   return type === CASHFLOW_TYPES.FIXED_INCOME || type === CASHFLOW_TYPES.OTHER_INCOME;
 }
 
+export function isCashFlowConsumption(type: string): boolean {
+  return type === CASHFLOW_TYPES.FIXED_EXPENSE || type === CASHFLOW_TYPES.SUBSCRIPTION
+    || type === CASHFLOW_TYPES.DAILY_EXPENSE || type === CASHFLOW_TYPES.TAX_LARGE;
+}
+
 function isAfterSavingsAnchor(
   recordDate: string,
   recordCreatedAt: string,
@@ -1060,13 +1065,12 @@ export function aggregatePeriodMetrics(
   for (const l of logs) {
     if (l.deletedAt) continue;
     const amt = l.twdAmount;
+    if (isCashFlowIncome(l.type)) totalIncome += amt;
     if (l.type === CASHFLOW_TYPES.FIXED_INCOME) {
-      totalIncome += amt;
       if (l.category === '薪資') salary += amt;
       else if (l.category === '房租收入') rentIncome += amt;
       else otherIncome += amt;
     } else if (l.type === CASHFLOW_TYPES.OTHER_INCOME) {
-      totalIncome += amt;
       otherIncome += amt;
     } else if (l.type === CASHFLOW_TYPES.FIXED_EXPENSE) {
       fixedExpense += amt;
@@ -1314,6 +1318,10 @@ export function computeMonthlyTrend(logs: CashFlowLog[], year: number): MonthlyT
   return trend;
 }
 
+export function computeEmergencyMonths(highLiquidityAssets: number, monthlyTotalConsumption: number): number {
+  return monthlyTotalConsumption > 0 ? Math.round((highLiquidityAssets / monthlyTotalConsumption) * 10) / 10 : 0;
+}
+
 export function computeNetWorthSummary(
   assets: AssetItem[],
   fxSource: FxRateSource,
@@ -1371,8 +1379,7 @@ export function computeNetWorthSummary(
   );
   const netWorth = Math.round(totalAssets - totalLiabilities);
   const debtRatio = totalAssets > 0 ? Math.round((totalLiabilities / totalAssets) * 1000) / 10 : 0;
-  const emergencyMonths =
-    monthlyTotalConsumption > 0 ? Math.round((highLiquidityAssets / monthlyTotalConsumption) * 10) / 10 : 0;
+  const emergencyMonths = computeEmergencyMonths(highLiquidityAssets, monthlyTotalConsumption);
 
   return {
     totalAssets: Math.round(totalAssets),

@@ -593,6 +593,8 @@ export interface CreditCardSummary {
   currentBalanceNative: number;
   currentBalanceTwd: number;
   unbilledChargesTwd: number;
+  unbilledChargesNative: number;
+  billedUnpaidNative: number;
   billedCycleChargesTwd: number;
   billedUnpaidTwd: number;
   activeInstallmentCount: number;

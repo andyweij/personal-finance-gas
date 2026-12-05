@@ -7,19 +7,20 @@ const actionsOf = (items: ReturnType<typeof petMenuItems>) => items.map((i) => i
 
 describe('petMenuItems', () => {
   it('lists every action when signed in, online, with holdings', () => {
-    expect(actionsOf(petMenuItems(base))).toEqual(['add', 'sync', 'stocks', 'budget', 'mask', 'sleep']);
+    expect(actionsOf(petMenuItems(base))).toEqual(['add', 'sync', 'stocks', 'afford', 'budget', 'mask', 'sleep']);
     expect(petMenuItems(base).every((i) => !i.disabled)).toBe(true);
   });
 
   it('hides sync/stocks when signed out, and stocks without holdings', () => {
-    expect(actionsOf(petMenuItems({ ...base, authenticated: false }))).toEqual(['add', 'budget', 'mask', 'sleep']);
-    expect(actionsOf(petMenuItems({ ...base, hasStocks: false }))).toEqual(['add', 'sync', 'budget', 'mask', 'sleep']);
+    expect(actionsOf(petMenuItems({ ...base, authenticated: false }))).toEqual(['add', 'afford', 'budget', 'mask', 'sleep']);
+    expect(actionsOf(petMenuItems({ ...base, hasStocks: false }))).toEqual(['add', 'sync', 'afford', 'budget', 'mask', 'sleep']);
   });
 
   it('disables the server actions offline, and while a task runs', () => {
     const offline = petMenuItems({ ...base, online: false });
     expect(offline.find((i) => i.action === 'sync')).toMatchObject({ disabled: true, hint: '離線' });
     expect(offline.find((i) => i.action === 'add')?.disabled).toBe(false);
+    expect(offline.find((i) => i.action === 'afford')?.disabled).toBe(false);
     const busy = petMenuItems({ ...base, busy: 'sync' });
     expect(busy.find((i) => i.action === 'sync')).toMatchObject({ disabled: true, hint: '進行中…' });
     expect(busy.find((i) => i.action === 'stocks')).toMatchObject({ disabled: true, hint: '請稍候' });

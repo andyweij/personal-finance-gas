@@ -10,7 +10,7 @@ import {
   filterCashFlowsByLedgerScope,
 } from '../../../shared/calculations';
 import { el, fmtMoney, fmtPct } from './helpers';
-import { renderAiHealthCard } from './aiHealthUi';
+import { renderAiHealthCard } from './aiHealthCard';
 import { renderFinancialGoalsCard } from './goalsUi';
 import { getActiveLedgers, renderLedgerSwitcherBar } from './ledgerUi';
 import { getSelectedYearMonth } from './logTab';

@@ -1,21 +1,26 @@
+import { renderCashflowForecast } from './cashflowForecastUi';
+import { openAccountTransferModal } from './assetEntries';
 /**
  * v2.2.0 簡潔版「首頁」：本月還可以花（或非預算帳本的本月淨結餘）、收入／總支出／儲蓄率三個數字、最近 5 筆交易。
  * 數字的算法與記帳分頁的預算卡相同（aggregatePeriodMetrics + 當月在期間內的攤提）。
  */
-import { renderHomeMemos } from './memoUi';
+import { renderHomeMemos } from './memoWidgets';
 import { computeBudgetUsage, describeBudgetUsage } from '../../../shared/budget';
-import { DEFAULT_LEDGER_ID } from '../../../shared/constants';
+import { ALL_CASHFLOW_TYPES, DEFAULT_LEDGER_ID } from '../../../shared/constants';
 import { remainingDaysInMonth, todayInTimeZone } from '../../../shared/dates';
 import {
   aggregatePeriodMetrics,
   computeSinkingReserveForMonth,
   computeStockPortfolioSummary,
   getEffectiveLedgerId,
+  isCashFlowConsumption,
 } from '../../../shared/calculations';
+import { computeTopExpenseCategories } from '../../../shared/ledgerGrouping';
+import type { CashFlowLog } from '../../../shared/types';
 import { el, fmtMoney, fmtPct } from './helpers';
 import { renderLedgerSwitcherBar, getActiveLedgers, resolveActiveLedger } from './ledgerUi';
 import { createLedgerRow, getSelectedYearMonth, linkableAccountNames } from './logTab';
-import type { UiContext } from './state';
+import { createDefaultLedgerSearchState, type UiContext } from './state';
 
 const RECENT_COUNT = 5;
 
@@ -24,6 +29,9 @@ export function renderHomeTab(ctx: UiContext): void {
   const ledgers = getActiveLedgers(ctx);
   const activeLedger = resolveActiveLedger(ctx);
   const masked = ctx.state.masked;
+  renderCashflowForecast(ctx, activeLedger, 'homeForecastWarnings', (accountId, amount) =>
+    openAccountTransferModal(ctx, undefined, { accountId, amount })
+  );
   const ym = getSelectedYearMonth(ctx.state.selectedYear, ctx.state.selectedMonth);
   const today = todayInTimeZone();
 
@@ -48,6 +56,8 @@ export function renderHomeTab(ctx: UiContext): void {
   const hasBudget = isDefaultLedger || budget > 0;
   const monthNum = Number(ym.slice(5, 7));
   const daysLeft = remainingDaysInMonth(ym, today);
+  el('homeCurrentMonthBtn').hidden = daysLeft !== null;
+  el('homeMonthlyWrappedBtn').hidden = daysLeft === null || daysLeft > 3;
 
   const track = el('homeHeroTrack');
   const valueEl = el('homeHeroValue');
@@ -110,9 +120,10 @@ export function renderHomeTab(ctx: UiContext): void {
     stats.appendChild(box);
   }
 
+  renderHomeExpenseCategories(ctx, monthLogs);
   renderHomeMemos(ctx);
 
-  const recent = ledgerLogs
+  const recent = monthLogs
     .slice()
     .sort((a, b) => b.date.localeCompare(a.date) || String(b.createdAt).localeCompare(String(a.createdAt)))
     .slice(0, RECENT_COUNT);
@@ -121,7 +132,7 @@ export function renderHomeTab(ctx: UiContext): void {
   if (!recent.length) {
     const e = document.createElement('div');
     e.className = 'list-empty';
-    e.textContent = '還沒有紀錄，點下方「＋」記第一筆';
+    e.textContent = '這個月還沒有流水帳紀錄';
     list.appendChild(e);
   } else {
     const names = linkableAccountNames(snap);
@@ -130,7 +141,51 @@ export function renderHomeTab(ctx: UiContext): void {
   }
 }
 
-/** v2.2.0 簡潔版資產頁的「台股持股」入口列 */
+function renderHomeExpenseCategories(ctx: UiContext, logs: CashFlowLog[]): void {
+  const card = el('homeExpenseCategories');
+  const shares = computeTopExpenseCategories(logs);
+  card.replaceChildren();
+  card.hidden = shares.length === 0;
+  if (!shares.length) return;
+
+  const bar = document.createElement('div');
+  bar.className = 'home-expense-bar';
+  const legend = document.createElement('div');
+  legend.className = 'home-expense-legend';
+  for (const [index, item] of shares.entries()) {
+    const goToCategory = () => {
+      ctx.state.ledgerSearch = {
+        ...createDefaultLedgerSearchState(),
+        category: item.category,
+        types: ALL_CASHFLOW_TYPES.filter(isCashFlowConsumption),
+      };
+      ctx.state.ledgerPage = 1;
+      ctx.navigateToTab('log');
+      ctx.renderAll();
+    };
+    const segment = document.createElement('button');
+    segment.type = 'button';
+    segment.className = `home-expense-color-${index}`;
+    segment.style.flexBasis = ctx.state.masked ? `${100 / shares.length}%` : `${item.percent}%`;
+    segment.setAttribute('aria-label', `篩選「${item.category}」`);
+    segment.addEventListener('click', goToCategory);
+    bar.appendChild(segment);
+
+    const label = document.createElement('button');
+    label.type = 'button';
+    label.className = 'mini-seg-btn';
+    const swatch = document.createElement('span');
+    swatch.className = `cal-dot home-expense-color-${index}`;
+    label.appendChild(swatch);
+    label.appendChild(document.createTextNode(item.category + (ctx.state.masked ? '' : ` ${fmtPct(item.percent, 0)}`)));
+    label.addEventListener('click', goToCategory);
+    legend.appendChild(label);
+  }
+  card.appendChild(bar);
+  card.appendChild(legend);
+}
+
+/** v2.2.0 簡潔版資產頁的「投資持股」入口列 */
 export function renderSimpleStocksRow(ctx: UiContext): void {
   const valueEl = document.getElementById('simpleStocksValue');
   if (!valueEl) return;

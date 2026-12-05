@@ -64,3 +64,10 @@ export function remainingDaysInMonth(ym: string, todayYmd: string): number | nul
   const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
   return lastDay - Number(todayYmd.slice(8, 10)) + 1;
 }
+
+/** Shift a calendar date in UTC to avoid device timezone and DST transitions. */
+export function addDaysYmd(ymd: string, days: number): string {
+  const date = new Date(ymd + 'T00:00:00Z');
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}

@@ -18,7 +18,7 @@ import {
 } from '../auth/authClient';
 import { triggerOfflineFaceIdUnlock } from '../auth/offlineWebAuthn';
 import { openFamilyAdminModal } from './adminUi';
-import { openHelpGuideModal } from './helpGuideUi';
+import { openHelpGuideModal } from './helpGuideEntry';
 import {
   closeModal,
   downloadTextFile,
