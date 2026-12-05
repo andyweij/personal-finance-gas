@@ -3886,7 +3886,8 @@ input.ai-filled { box-shadow: 0 0 0 3px var(--primary-soft); transition: box-sha
 
 :root { --topbar-height: 55px; }
 .ledger-calendar-hint { margin: -6px 0 0; }
-.ledger-group-list { display: grid; gap: 12px; }
+/* minmax(0, 1fr): an auto track grows to the longest nowrap row (a long note) and widens the whole page */
+.ledger-group-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .ledger-day-header {
   position: sticky;
   top: var(--topbar-height);
