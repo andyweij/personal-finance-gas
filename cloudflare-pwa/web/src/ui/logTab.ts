@@ -15,6 +15,7 @@ import {
   compareBySortOrder,
   computeAllSavingsSummary,
   computeSinkingReserveForMonth,
+  filterCashFlowsByLedgerScope,
   getEffectiveLedgerId,
   isCashFlowIncome,
   SINKING_LINK_NONE,
@@ -1007,6 +1008,13 @@ function renderLedgerSearchControls(
   el('ledgerCalendarMode').style.display = showCalendar ? 'flex' : 'none';
 }
 
+export function resetLedgerSearch(ctx: UiContext, keepScope = false): void {
+  const scopeMode = keepScope ? ctx.state.ledgerSearch.scopeMode : 'active';
+  ctx.state.ledgerSearch = { ...createDefaultLedgerSearchState(), scopeMode };
+  ctx.state.ledgerPage = 1;
+  el<HTMLInputElement>('ledgerSearchInput').value = '';
+}
+
 export function bindLedgerSearchEvents(ctx: UiContext): void {
   let searchTimer: number | undefined;
   let amountTimer: number | undefined;
@@ -1103,14 +1111,24 @@ export function bindLedgerSearchEvents(ctx: UiContext): void {
     scheduleRerender('amount');
   });
 
-  const resetAllFilters = () => {
-    ctx.state.ledgerSearch = createDefaultLedgerSearchState();
-    ctx.state.ledgerPage = 1;
-    el<HTMLInputElement>('ledgerSearchInput').value = '';
+  const resetButton = el<HTMLButtonElement>('ledgerResetFiltersBtn');
+  const resetAllFilters = (event: MouseEvent) => {
+    window.clearTimeout(searchTimer);
+    window.clearTimeout(amountTimer);
+    const fromDrawer = event.currentTarget === resetButton;
+    const anchor = fromDrawer ? resetButton : el('ledgerMonthNav');
+    const anchorTop = anchor.getBoundingClientRect().top;
+    const { filtersExpanded } = ctx.state.ledgerSearch;
+    resetLedgerSearch(ctx);
+    ctx.state.ledgerSearch.filtersExpanded = filtersExpanded;
     renderLogTab(ctx);
+    const focusTarget = fromDrawer ? resetButton : el<HTMLButtonElement>('ledgerPrevMonthBtn');
+    focusTarget.focus({ preventScroll: true });
+    const shift = anchor.getBoundingClientRect().top - anchorTop;
+    if (shift !== 0) window.scrollBy({ top: shift, behavior: 'instant' });
   };
-  el('ledgerResetFiltersBtn').addEventListener('click', resetAllFilters);
-  el('ledgerClearAllBtn').addEventListener('click', resetAllFilters);
+  resetButton.addEventListener('click', resetAllFilters);
+  el<HTMLButtonElement>('ledgerClearAllBtn').addEventListener('click', resetAllFilters);
 
   el('ledgerExportCsvBtn').addEventListener('click', () => {
     const snap = ctx.engine.getBackupSnapshot();
@@ -1203,8 +1221,9 @@ export function renderLogTab(ctx: UiContext): void {
   const searchFilter = buildLedgerSearchFilter(ctx, activeLedger.id, ym);
   renderLedgerUndo(ctx);
   const queue = deleteQueues.get(ctx.engine);
+  const visibleLogs = queue ? snap.cashflowLogs.filter((log) => !queue.isHidden(log.id)) : snap.cashflowLogs;
   const searchResult = searchCashFlowLogs(
-    queue ? snap.cashflowLogs.filter((log) => !queue.isHidden(log.id)) : snap.cashflowLogs, searchFilter, ledgers, activeLedger.id, {
+    visibleLogs, searchFilter, ledgers, activeLedger.id, {
     accountNameById: savingsNameById,
   });
 
@@ -1276,7 +1295,10 @@ export function renderLogTab(ctx: UiContext): void {
     searchResult.summary.hasActiveFilter
   );
   if (el('ledgerCalendarMode').style.display !== 'none') {
-    renderLedgerCalendar(ctx, searchResult.items, ym, savingsNameById, searchResult.tokens, ledgerNameById);
+    const scopedMonth = searchResult.summary.hasActiveFilter
+      ? filterCashFlowsByLedgerScope(visibleLogs.filter((log) => log.yearMonth === ym), searchFilter.ledgerScope, ledgers)
+      : undefined;
+    renderLedgerCalendar(ctx, searchResult.items, ym, savingsNameById, searchResult.tokens, ledgerNameById, scopedMonth);
     el<HTMLButtonElement>('calQuickAddBtn').disabled = isViewerLedger;
   }
 }
@@ -1379,10 +1401,14 @@ function renderLedgerCalendar(
   ym: string,
   savingsNameById: Map<string, string>,
   tokens: string[] = [],
-  ledgerNameById: Map<string, string> | null = null
+  ledgerNameById: Map<string, string> | null = null,
+  scopedMonth?: CashFlowLog[],
 ): void {
   const today = getTodayYmd();
   const cells = computeMonthDailyCalendar(ym, logs, today);
+  const scopedDays = scopedMonth
+    ? new Map(computeMonthDailyCalendar(ym, scopedMonth, today).map((day) => [day.date, day]))
+    : undefined;
   const maxExpense = Math.max(0, ...cells.map((day) => day.dayExpenseTwd));
   if (!ctx.state.selectedCalendarDay?.startsWith(ym + '-')) {
     ctx.state.selectedCalendarDay = today.startsWith(ym + '-') ? today : logs[0]?.date || `${ym}-01`;
@@ -1401,9 +1427,10 @@ function renderLedgerCalendar(
     cell.className = 'cal-cell';
     cell.classList.toggle('today', day.date === today);
     const selected = day.date === ctx.state.selectedCalendarDay;
+    const noSpend = scopedDays?.get(day.date)?.isNoSpendDay ?? day.isNoSpendDay;
     cell.classList.toggle('selected', selected);
     cell.setAttribute('aria-pressed', String(selected));
-    cell.setAttribute('aria-label', day.date + (day.isNoSpendDay ? '，無消費' : ''));
+    cell.setAttribute('aria-label', day.date + (noSpend ? '，無消費' : ''));
     if (!ctx.state.masked && day.dayExpenseTwd > 0 && maxExpense > 0) {
       cell.dataset.heat = String(Math.ceil(4 * day.dayExpenseTwd / maxExpense));
     }
@@ -1412,9 +1439,9 @@ function renderLedgerCalendar(
     num.className = 'cal-day-num';
     num.textContent = String(Number(day.date.slice(8)));
     cell.appendChild(num);
-    if (day.isNoSpendDay || day.dayIncomeTwd > 0) {
+    if (noSpend || day.dayIncomeTwd > 0) {
       const dot = document.createElement('span');
-      dot.className = day.isNoSpendDay ? 'cal-dot cal-no-spend' : 'cal-dot cal-income';
+      dot.className = noSpend ? 'cal-dot cal-no-spend' : 'cal-dot cal-income';
       cell.appendChild(dot);
     }
     if (day.dayExpenseTwd > 0 && !ctx.state.masked) {
@@ -1425,23 +1452,37 @@ function renderLedgerCalendar(
     }
     cell.addEventListener('click', () => {
       ctx.state.selectedCalendarDay = day.date;
-      renderLedgerCalendar(ctx, logs, ym, savingsNameById, tokens, ledgerNameById);
+      renderLedgerCalendar(ctx, logs, ym, savingsNameById, tokens, ledgerNameById, scopedMonth);
       grid.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
     });
     grid.appendChild(cell);
   }
 
   const day = cells.find((cell) => cell.date === ctx.state.selectedCalendarDay);
+  const hiddenEntries = (scopedDays?.get(ctx.state.selectedCalendarDay)?.count ?? 0) > (day?.count ?? 0);
   el('calSelectedTitle').textContent = `${ctx.state.selectedCalendarDay} 交易明細`;
   el('calSelectedSummary').textContent = day?.count
-    ? `共 ${day.count} 筆｜支出 ${fmtMoney(day.dayExpenseTwd, ctx.state.masked)}｜收入 ${fmtMoney(day.dayIncomeTwd, ctx.state.masked)}`
-    : '當日無交易紀錄';
+    ? `${hiddenEntries ? '篩選後共' : '共'} ${day.count} 筆｜支出 ${fmtMoney(day.dayExpenseTwd, ctx.state.masked)}｜收入 ${fmtMoney(day.dayIncomeTwd, ctx.state.masked)}`
+    : hiddenEntries ? '當日有交易，未符合目前篩選' : '當日無交易紀錄';
   const dayList = el('calDayList');
   dayList.replaceChildren();
   if (!day?.count) {
     const empty = document.createElement('div');
     empty.className = 'list-empty';
-    empty.textContent = '這天還沒有記帳紀錄';
+    if (hiddenEntries) {
+      const clear = document.createElement('button');
+      clear.type = 'button';
+      clear.className = 'btn btn-tinted btn-sm';
+      clear.textContent = '清除篩選，查看當日交易';
+      clear.addEventListener('click', () => {
+        resetLedgerSearch(ctx, true);
+        renderLogTab(ctx);
+        el('calendarGrid').querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
+      });
+      empty.appendChild(clear);
+    } else {
+      empty.textContent = '這天還沒有記帳紀錄';
+    }
     dayList.appendChild(empty);
   } else {
     for (const item of day.logs) {
