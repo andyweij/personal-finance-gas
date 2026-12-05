@@ -535,6 +535,10 @@ async function checkLedgerViews(page, variant) {
     check(`${variant}: swiping opens row actions`, await row.evaluate((el) => el.classList.contains('swipe-open')));
   };
   check(`${variant}: list displays a daily subtotal`, (await row.locator('xpath=../..').locator('.ledger-day-total').textContent()).includes('95'));
+  // a long note in a no-wrap row must be truncated, not widen the grid track (and the whole page) on phones
+  await row.locator('.item-sub').evaluate((sub) => { sub.textContent += ' · ' + '很長的備註文字'.repeat(30); });
+  check(`${variant}: a long note does not widen the page`,
+    await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
   await swipe();
   await row.getByRole('button', { name: '複製', exact: true }).click();
   check(`${variant}: copy fills name and amount`, await page.inputValue('#itemNameInput') === '月曆測試午餐' && await page.inputValue('#amountInput') === '95');
