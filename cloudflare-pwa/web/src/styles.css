@@ -4071,6 +4071,7 @@ input.ai-filled { box-shadow: 0 0 0 3px var(--primary-soft); transition: box-sha
 
 /* v2.35.0: 現金與活存頁 */
 .accounts-subhead { display: flex; align-items: center; gap: 6px; min-height: 44px; }
+#accountsContent { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .accounts-total .big-num { margin: 4px 0 8px; }
 .accounts-currency-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; font-size: 13px; color: var(--text-secondary); }
 .accounts-currency-row { display: flex; justify-content: space-between; gap: 8px; }

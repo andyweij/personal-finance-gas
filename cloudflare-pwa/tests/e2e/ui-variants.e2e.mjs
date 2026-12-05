@@ -659,6 +659,12 @@ async function checkCashAccounts(page, variant) {
   check(`${variant}: assets nav stays highlighted on the accounts page`, await page.evaluate((c) =>
     document.querySelector(c ? '#bottomNav [data-tab="assets"]' : '#simpleNav [data-simple-tab="assets"]')?.classList.contains('active') === true, classic));
   check(`${variant}: accounts list does not widen the page`, await noHScroll());
+  const totalGap = await page.evaluate(() => {
+    const total = document.getElementById('accountsTotalCard').getBoundingClientRect();
+    const first = document.querySelector('#accountsList .account-card').getBoundingClientRect();
+    return Math.round(first.top - total.bottom);
+  });
+  check(`${variant}: summary card is spaced like the other cards`, totalGap >= 10, `${totalGap}px`);
   await page.click('#accountsList [data-account-id="forecast-bank"]');
   await page.locator('#accountDetailCard').waitFor({ state: 'visible' });
   check(`${variant}: tapping a card opens the account detail`,
