@@ -88,6 +88,11 @@ describe('買前問問試算', () => {
     expect(JSON.stringify(sanitized)).not.toMatch(/某品牌|測試銀行|私密目標|3600/);
     expect(parseAffordabilityAdvice({ recommendation: 'next_month', comment: '省下三千元。還差五萬。先等等再買。' }))
       .toEqual({ recommendation: 'next_month', comment: '先等等再買。' });
+    // Ordinary words built from numeral characters are kept; quantities with units are still removed.
+    expect(parseAffordabilityAdvice({ recommendation: 'next_month', comment: '先忍一下，千萬別衝動。分三期也不輕鬆。下個月再買一定更安心。萬一有急用呢？' }))
+      .toEqual({ recommendation: 'next_month', comment: '先忍一下，千萬別衝動。下個月再買一定更安心。萬一有急用呢？' });
+    expect(parseAffordabilityAdvice({ recommendation: 'buy_now', comment: '只用掉兩成預算。百分之十而已。十分划算！' }))
+      .toEqual({ recommendation: 'buy_now', comment: '十分划算！' });
     expect(() => parseAffordabilityAdvice({ recommendation: 'buy_stocks' })).toThrow();
   });
 });

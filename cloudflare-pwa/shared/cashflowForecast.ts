@@ -32,6 +32,8 @@ export interface UpcomingObligation {
   isEstimate: boolean;
   installment?: boolean;
   mergedLoanTitle?: string;
+  /** The billed statement's due date has passed while it is still unpaid; dated today in the forecast. */
+  overdue?: boolean;
 }
 
 export interface AccountLiquidityStatus {
@@ -239,12 +241,16 @@ export function buildUpcomingObligations(input: ForecastInput, todayYmd: string,
     const summary = computeCreditCardSummary(
       card, cardLogs.filter((log) => log.date <= window.unbilledEnd), adjustments, [], input.settings, todayYmd
     );
-    const addBill = (date: string, amountNative: number, isEstimate: boolean, mergedLoanTitle?: string) => add({
+    const addBill = (date: string, amountNative: number, isEstimate: boolean, mergedLoanTitle?: string, overdue = false) => add({
       date, direction: 'out', sourceKind: 'credit_card_due', sourceId: card.id,
       title: card.itemName, amountNative: roundTo(amountNative, decimals), currency, accountId: defaultAccountId, isEstimate,
       ...(mergedLoanTitle ? { mergedLoanTitle } : {}),
+      ...(overdue ? { overdue } : {}),
     });
-    addBill(window.paymentDueDate, summary.billedUnpaidNative, false);
+    // An unpaid statement past its due date still needs cash. Bill alerts keep the real due date so they
+    // do not repeat a "due today" reminder every day.
+    const overdue = !billAlerts && window.paymentDueDate < todayYmd;
+    addBill(overdue ? todayYmd : window.paymentDueDate, summary.billedUnpaidNative, false, undefined, overdue);
     if (billAlerts) continue;
 
     let close = window.unbilledEnd;

@@ -179,7 +179,8 @@ export function computeStockScreenshotAmounts(draft: Pick<StockScreenshotDraft, 
     throw new Error('請填寫成交或配息毛額。');
   }
   const gross = grossAmount ?? 0;
-  const totalAmount = txType === STOCK_TX_TYPES.BUY ? gross + fee
+  // Buy cost includes every charge (e.g. UK stamp duty), matching the combined `fee` stored below.
+  const totalAmount = txType === STOCK_TX_TYPES.BUY ? gross + fee + tax
     : txType === STOCK_TX_TYPES.STOCK_DIVIDEND ? 0 : gross - fee - tax;
   const result = validateStockTransactionInput({
     assetId: 'preview', date: '2000-01-01', txType, shares: shares ?? 0,

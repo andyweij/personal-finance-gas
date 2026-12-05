@@ -113,6 +113,11 @@ describe('push rules', () => {
     expect(alerts[0].payload.body).toContain('3 天後');
     expect(alerts.map((a) => a.payload.body).join(' ')).not.toMatch(/1234|10%|\$/);
     expect(collectBillAlerts([obligation], '2026-12-07')[0].key).toBe('cc:card:2026-12-07:0');
+    // A statement that closes 3 days or less before its due date gets the advance reminder once it appears.
+    const short = collectBillAlerts([obligation], '2026-12-05');
+    expect(short.map((a) => a.key)).toEqual(['cc:card:2026-12-07:-3']);
+    expect(short[0].payload.body).toContain('2 天後');
+    expect(collectBillAlerts([obligation], '2026-12-03')).toEqual([]);
     expect([8, 9, 10, 11, 12].filter(isBillAlertHour)).toEqual([9, 10, 11]);
   });
 

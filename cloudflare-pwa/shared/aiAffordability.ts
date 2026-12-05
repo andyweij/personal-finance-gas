@@ -212,8 +212,16 @@ export function affordabilityPrompt(request: AffordabilityAdviceRequest): string
   ].join('\n');
 }
 
-// Numeric facts belong in the deterministic comparison, including numerals written in words.
-const NUMERIC_ADVICE = /[\p{N}\p{Sc}%％零〇一二兩三四五六七八九十百千萬万億亿兆壹貳參肆伍陸柒捌玖拾佰仟]|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|hundred|thousand|million|billion)\b/iu;
+// Numeric facts belong in the deterministic comparison, including numerals written in words. A lone CJK numeral
+// is common in ordinary words (一定、一下、十分), so only runs of numerals or a numeral with a unit count.
+const CJK_NUMERAL = '零〇一二兩三四五六七八九十百千萬万億亿兆壹貳參肆伍陸柒捌玖拾佰仟';
+const NUMERIC_ADVICE = new RegExp(
+  `[\\p{N}\\p{Sc}%％]|[${CJK_NUMERAL}]{2,}|[${CJK_NUMERAL}](?:元|圓|塊|成|趴|個月|個星期|月|年|天|週|周|期|倍|分之)|百分之`
+  + '|\\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|hundred|thousand|million|billion)\\b',
+  'iu'
+);
+// Idioms made of numeral characters that carry no quantity.
+const NON_NUMERIC_IDIOMS = /千萬(?=[別不要記])|萬一|萬萬(?=[不別])|一一/gu;
 
 export function parseAffordabilityAdvice(raw: unknown): { recommendation: AffordabilityChoice; comment: string } {
   const result = (raw || {}) as { recommendation?: unknown; comment?: unknown };
@@ -221,7 +229,7 @@ export function parseAffordabilityAdvice(raw: unknown): { recommendation: Afford
   if (!recommendation) throw new Error('無法解讀 AI 建議。');
   const comment = typeof result.comment === 'string' ? result.comment.slice(0, 250)
     .split(/(?<=[。！？!?])|[\r\n]/u)
-    .filter((sentence) => !NUMERIC_ADVICE.test(sentence))
+    .filter((sentence) => !NUMERIC_ADVICE.test(sentence.replace(NON_NUMERIC_IDIOMS, '')))
     .join('').trim().slice(0, 100) : '';
   return { recommendation, comment };
 }

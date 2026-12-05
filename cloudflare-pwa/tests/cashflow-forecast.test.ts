@@ -100,6 +100,8 @@ describe('30 天活存水位預測', () => {
         recurring({ id: 'afterClose', linkedAccountId: 'card', postDay: 27, amount: 1000 }),
       ],
       installmentPlans: [plan(), plan({ id: 'unlinked', cardAccountId: null })],
+      // the Nov statement (due 12/05) is paid, so only this cycle's charges remain
+      savingsAdjustments: [savingsAdjustment()],
       cashflowLogs: [log({ linkedAccountId: 'card', date: '2025-12-10', amount: 2000, twdAmount: 2000,
         installmentPlanId: 'plan', installmentSeq: 1, recurringDedupKey: 'inst:plan:1' })],
     });
@@ -114,6 +116,17 @@ describe('30 天活存水位預測', () => {
     expect(buildUpcomingObligations(beforePosting, '2025-12-06')).toEqual([
       expect.objectContaining({ sourceId: 'card', amountNative: 2500, date: '2026-01-05', isEstimate: true }),
     ]);
+  });
+
+  it('過了繳款日仍未繳的帳單改列今天，帳單提醒仍沿用原繳款日', () => {
+    const forecast = input({ assetItems: [bank(), card()] });
+    expect(buildUpcomingObligations(forecast, '2025-12-08')[0]).toEqual(expect.objectContaining({
+      sourceKind: 'credit_card_due', date: '2025-12-08', amountNative: 25000, isEstimate: false, overdue: true,
+    }));
+    expect(project(forecast, '2025-12-08')[0]).toEqual(expect.objectContaining({
+      lowestProjectedBalanceNative: -10000, lowestBalanceDate: '2025-12-08', shortfallNative: 10000,
+    }));
+    expect(buildUpcomingObligations({ ...forecast, purpose: 'billAlerts' }, '2025-12-08', 7)).toEqual([]);
   });
 
   it('已繳清卡費不再排入，預繳餘額可沖抵未結帳估計', () => {

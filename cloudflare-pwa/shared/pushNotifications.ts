@@ -117,11 +117,15 @@ export function collectBillAlerts(obligations: UpcomingObligation[], today: stri
     let title: string;
     let body: string;
     if (item.direction !== 'out' || item.isEstimate) continue;
-    if (item.sourceKind === 'credit_card_due' && (item.date === today || item.date === inThreeDays)) {
+    if (item.sourceKind === 'credit_card_due' && item.date >= today && item.date <= inThreeDays) {
+      // Statements that close 3 days or less before their due date only appear once they close, so the advance
+      // reminder goes out on the first run within 3 days of the due date (keyed per statement, sent once).
       const name = lockScreenName(item.title, '信用卡');
-      key = `cc:${item.sourceId}:${item.date}:${item.date === today ? '0' : '-3'}`;
+      const isToday = item.date === today;
+      const daysLeft = isToday ? 0 : Math.round((Date.parse(item.date) - Date.parse(today)) / 86_400_000);
+      key = `cc:${item.sourceId}:${item.date}:${isToday ? '0' : '-3'}`;
       title = '信用卡繳款提醒';
-      body = `${name}本期帳單${item.date === today ? '今天截止繳款' : '將在 3 天後截止繳款'}，記得確認扣款帳戶喔`;
+      body = `${name}本期帳單${isToday ? '今天截止繳款' : `將在 ${daysLeft} 天後截止繳款`}，記得確認扣款帳戶喔`;
     } else if (item.sourceKind === 'sinking_due' && item.date === today) {
       key = `sink:${item.sourceId}:${today.slice(0, 7)}`;
       title = '攤提到期提醒';
