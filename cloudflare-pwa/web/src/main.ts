@@ -30,6 +30,7 @@ import {
   renderLogCategories,
   renderLogCurrencyButtons,
   renderLogTab,
+  resetLedgerSearch,
   renderSinkingLinkField,
   updateFxPreview,
   updateSavingsPreview,
@@ -832,6 +833,11 @@ function bindEvents(ctx: UiContext): void {
   });
   document.querySelectorAll<HTMLButtonElement>('[data-goto-tab]').forEach((btn) => {
     btn.addEventListener('click', () => ctx.navigateToTab(btn.dataset.gotoTab as AppTab));
+  });
+  el('homeAllLedgerBtn').addEventListener('click', () => {
+    resetLedgerSearch(ctx);
+    dirtyTabs.add('log');
+    ctx.navigateToTab('log');
   });
 
   // v2.2.0 簡潔版「記一筆」底部面板（沿用 #expenseForm，搬進面板）

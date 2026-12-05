@@ -35,8 +35,8 @@ function check(name, ok, detail = '') {
   if (!ok) failures.push(`${name}${detail ? ` — ${detail}` : ''}`);
 }
 
-async function openApp(browser, variant) {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+async function openApp(browser, variant, contextOptions = {}) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', ...contextOptions });
   await context.addInitScript((v) => localStorage.setItem('finance_ui_variant', v), variant);
   const page = await context.newPage();
   const errors = [];
@@ -502,6 +502,25 @@ async function checkLedgerViews(page, variant) {
   if (classic) await page.click('#logSubtabBar [data-log-sub="ledger"]');
 
   check(`${variant}: calendar shows spending heat`, await page.locator('#calendarGrid button.selected[data-heat]').count() === 1);
+  const filterOutLunch = async () => {
+    await page.fill('#ledgerSearchInput', '無符合的月曆關鍵字');
+    await page.getByText('當日有交易，未符合目前篩選', { exact: true }).waitFor();
+  };
+  await filterOutLunch();
+  check(`${variant}: a filtered expense day is never marked as a no-spend day`,
+    await page.locator('#calendarGrid button.selected .cal-no-spend').count() === 0);
+  await page.getByRole('button', { name: '清除篩選，查看當日交易' }).click();
+  await page.locator('#calDayList').getByText('月曆測試午餐', { exact: true }).waitFor();
+  check(`${variant}: clearing filters restores transactions on the same selected day`,
+    (await page.textContent('#calSelectedTitle')).startsWith(date) && await page.inputValue('#ledgerSearchInput') === '');
+  if (!classic) {
+    await filterOutLunch();
+    await page.click('#simpleNav [data-simple-tab="home"]');
+    await page.click('#homeAllLedgerBtn');
+    await page.locator('#calDayList').getByText('月曆測試午餐', { exact: true }).waitFor();
+    check('simple: all details opens the current month without prior filters',
+      (await page.textContent('#calSelectedTitle')).startsWith(date) && await page.inputValue('#ledgerSearchInput') === '');
+  }
   await page.click('#ledgerDatePresetRow [data-date-preset="all"]');
   check(`${variant}: cross-month calendar unavailable`, await page.locator(ledgerMode('calendar')).isDisabled() && await isVisible(page, 'ledgerCalendarHint'));
   await page.click('#ledgerDatePresetRow [data-date-preset="month"]');
@@ -846,8 +865,51 @@ async function checkMonthlyWrapped(page, variant) {
   }
 }
 
+async function checkMobileFilterReset(browser, variant) {
+  const { context, page } = await openApp(browser, variant, {
+    viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true,
+  });
+  try {
+    const classic = variant === 'classic';
+    await page.click(classic ? '#bottomNav [data-tab="log"]' : '#simpleNav [data-simple-tab="log"]');
+    if (classic) await page.click('#logSubtabBar [data-log-sub="ledger"]');
+    await page.click('#ledgerModeToggle [data-ledger-mode="calendar"]');
+    await page.click('#ledgerDatePresetRow [data-date-preset="custom"]');
+    const startDate = page.locator('#ledgerDateFromInput');
+    await startDate.fill('2026-01-01');
+    await page.locator('#ledgerSearchSummaryBar').waitFor({ state: 'visible' });
+    const reset = page.locator('#ledgerResetFiltersBtn');
+    await reset.scrollIntoViewIfNeeded();
+    const before = await reset.evaluate((button) => button.getBoundingClientRect().top);
+    await reset.tap();
+    const layout = await reset.evaluate((button) => {
+      const root = document.documentElement;
+      return {
+        top: button.getBoundingClientRect().top,
+        atScrollLimit: window.scrollY <= 1 || window.scrollY + window.innerHeight >= root.scrollHeight - 1,
+        width: root.clientWidth,
+        scrollWidth: root.scrollWidth,
+        focused: document.activeElement === button,
+      };
+    });
+    check(`${variant}: mobile reset clears filters and keeps the drawer in place`,
+      await reset.isVisible() && layout.focused && (Math.abs(layout.top - before) <= 2 || layout.atScrollLimit)
+      && layout.scrollWidth === layout.width && await startDate.inputValue() === ''
+      && await page.locator('#ledgerCalendarMode').isVisible()
+      && await page.locator('#ledgerDatePresetRow [data-date-preset="month"]').evaluate((button) => button.classList.contains('active')),
+    JSON.stringify({ before, ...layout }));
+    check(`${variant}: mobile search and date controls use 16 px text`,
+      await startDate.evaluate((input) => getComputedStyle(input).fontSize) === '16px'
+      && await page.locator('#ledgerSearchInput').evaluate((input) => getComputedStyle(input).fontSize) === '16px');
+  } finally {
+    await context.close();
+  }
+}
+
 const browser = await chromium.launch();
 try {
+  await checkMobileFilterReset(browser, 'classic');
+  await checkMobileFilterReset(browser, 'simple');
   // ---------- 經典版 ----------
   {
     const { context, page, errors } = await openApp(browser, 'classic');
