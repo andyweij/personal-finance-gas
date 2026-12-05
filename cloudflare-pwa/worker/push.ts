@@ -11,6 +11,7 @@ import {
   budgetAlertLevel,
   budgetAlertPayload,
   collectBillAlerts,
+  collectTimeDepositAlerts,
   dailyReminderPayload,
   hourInTimeZone,
   isBudgetAlertHour,
@@ -220,7 +221,9 @@ async function readReminderData(
         Number(bills), DEFAULT_LEDGER_ID, CASHFLOW_TYPES.TAX_LARGE, userId),
       db.prepare('SELECT * FROM sinking_fund_items WHERE user_id = ? AND deleted_at IS NULL AND ?')
         .bind(userId, Number(budget || bills)),
-      db.prepare('SELECT * FROM asset_items WHERE user_id = ? AND deleted_at IS NULL AND ? AND (is_linked_savings = 1 OR is_credit_card = 1)')
+      // v2.34.0: 現金類資產也要讀（定存到期提醒）。不直接寫 td_start_date 條件，0035 尚未套用時查詢才不會失敗。
+      db.prepare(`SELECT * FROM asset_items WHERE user_id = ? AND deleted_at IS NULL AND ? AND (is_linked_savings = 1 OR is_credit_card = 1
+        OR (major_type = '資產' AND unit_price = 1 AND COALESCE(ticker, '') = '' AND COALESCE(is_watchlist, 0) = 0))`)
         .bind(userId, Number(bills)),
       db.prepare("SELECT * FROM recurring_items WHERE user_id = ? AND deleted_at IS NULL AND status = '啟用' AND cycle = '年繳' AND ?")
         .bind(userId, Number(bills)),
@@ -251,7 +254,8 @@ async function readReminderData(
   const obligations = bills ? [...ledgerIds].flatMap((ledgerId) => buildUpcomingObligations({
     ledgerId, purpose: 'billAlerts', assetItems, cashflowLogs, recurringItems, installmentPlans, savingsAdjustments, sinkingItems, settings,
   }, billDate, 7)) : [];
-  return { logged: dailyRows.results.length > 0, level, alerts: collectBillAlerts(obligations, billDate) };
+  const alerts = bills ? [...collectBillAlerts(obligations, billDate), ...collectTimeDepositAlerts(assetItems, billDate)] : [];
+  return { logged: dailyRows.results.length > 0, level, alerts };
 }
 
 export interface PushRunSummary {

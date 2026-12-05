@@ -40,6 +40,14 @@ import { renderCreditCardsAndInstallmentsCard } from './creditCardUi';
 export { resetCreditCardUiState } from './creditCardUi';
 import { renderSplitReceivablesCard } from './splitsUi';
 import type { UiContext } from './state';
+import {
+  bankAccountSuffix,
+  buildBankFields,
+  buildTimeDepositFields,
+  renderBankInfoLine,
+  renderTimeDepositLine,
+} from './bankAccountUi';
+import { isCashLikeAssetFields } from '../../../shared/validation';
 
 function resolveAssetsScope(ctx: UiContext): string {
   const ledgers = getActiveLedgers(ctx);
@@ -305,6 +313,8 @@ export function renderAssetsTab(ctx: UiContext): void {
       sub.textContent = `基準 ${fmtMoney(s.baseBalanceTwd, ctx.state.masked)} (${s.account.balanceAnchorDate || '起算'}) · 存轉 ${fmtSignedMoney(s.adjustmentsTotalTwd, ctx.state.masked)} (${s.adjustmentCount}筆) · 流水帳 ${fmtSignedMoney(s.cashflowNetTwd, ctx.state.masked)} (${s.linkedLogCount}筆)`;
       main.appendChild(title);
       main.appendChild(sub);
+      const svBankLine = renderBankInfoLine(ctx, s.account);
+      if (svBankLine) main.appendChild(svBankLine);
 
       const bal = document.createElement('div');
       bal.className = 'savings-acc-bal tnum' + (s.currentBalanceTwd < 0 ? ' neg' : '');
@@ -593,6 +603,15 @@ export function renderAssetsTab(ctx: UiContext): void {
       sub.appendChild(document.createTextNode(detail));
       main.appendChild(t);
       main.appendChild(sub);
+      if (isTransferableAccount(item)) {
+        const bankLine = renderBankInfoLine(ctx, item);
+        if (bankLine) main.appendChild(bankLine);
+        const tdLine = renderTimeDepositLine(ctx, item, {
+          readOnly: ctx.engine.isLedgerReadOnly(getEffectiveLedgerId(item)),
+          onTransfer: (acc) => openAccountTransferModal(ctx, acc.id, undefined, { presetAmount: acc.quantityOrAmount }),
+        });
+        if (tdLine) main.appendChild(tdLine);
+      }
 
       const right = document.createElement('div');
       right.className = 'item-right';
@@ -810,6 +829,8 @@ export function openSavingsAccountModal(
   );
 
   form.appendChild(buildLedgerSelectField(ctx, 'svLedger', initialLedgerId, '所屬帳本'));
+  const svBank = buildBankFields(ctx, 'sv', existing, initialLedgerId);
+  form.appendChild(svBank.element);
 
   const r1 = document.createElement('div');
   r1.className = 'row-2';
@@ -931,6 +952,7 @@ export function openSavingsAccountModal(
         balanceAnchorDate: anchorDate,
         balanceAnchorAt,
         note: el<HTMLInputElement>('svNote').value.trim(),
+        ...svBank.read(),
       });
       closeModal();
       showToast(existing ? '已更新活存帳戶' : '已建立連動活存帳戶', 'success');
@@ -941,6 +963,9 @@ export function openSavingsAccountModal(
   });
 
   body.appendChild(form);
+  el<HTMLSelectElement>('svLedger').addEventListener('change', (e) =>
+    svBank.setLedger((e.target as HTMLSelectElement).value)
+  );
 }
 
 export function openSavingsAdjustmentModal(ctx: UiContext, account: AssetItem): void {
@@ -1133,7 +1158,8 @@ export function openSavingsAdjustmentModal(ctx: UiContext, account: AssetItem): 
 }
 
 export function openAccountTransferModal(
-  ctx: UiContext, presetFromAccountId?: string, topUp?: { accountId: string; amount: number }
+  ctx: UiContext, presetFromAccountId?: string, topUp?: { accountId: string; amount: number },
+  opts: { presetAmount?: number } = {}
 ): void {
   const snap = ctx.engine.getSnapshot();
   const rate = snap.settings;
@@ -1192,7 +1218,7 @@ export function openAccountTransferModal(
     const lgPrefix = showLedgerTag ? `[${ledgerNameMap.get(getEffectiveLedgerId(acc)) || '主帳本'}] ` : '';
     const kind = acc.isLinkedSavings ? '活存' : acc.subCategory;
     const balStr = fmtRaw(getAccountCurrentRawBalance(acc), acc.currency, ctx.state.masked);
-    return `${lgPrefix}${acc.itemName}（${kind} · ${balStr}）`;
+    return `${lgPrefix}${acc.itemName}${bankAccountSuffix(ctx, acc)}（${kind} · ${balStr}）`;
   };
 
   const buildGroupedAccountSelect = (id: string, label: string, selectedId: string): HTMLDivElement => {
@@ -1269,7 +1295,9 @@ export function openAccountTransferModal(
 
   const r1 = document.createElement('div');
   r1.className = 'row-2';
-  r1.appendChild(makeInputField(`轉出金額 (${defaultFrom.currency})`, 'trAmt', 'number', '', '例如：50000', true));
+  r1.appendChild(
+    makeInputField(`轉出金額 (${defaultFrom.currency})`, 'trAmt', 'number', opts.presetAmount ?? '', '例如：50000', true)
+  );
   r1.appendChild(makeInputField('日期', 'trDate', 'date', todayYmdLocal(), '', true));
   form.appendChild(r1);
 
@@ -1757,6 +1785,25 @@ export function openAssetModal(
   r4.appendChild(makeInputField('目前單價（非股票填 1）', 'asPrice', 'number', existing?.unitPrice ?? 1, '1', true));
   form.appendChild(r4);
 
+  // v2.34.0: 現金類帳戶（例如「定存/現金」）才顯示銀行帳號與定存設定
+  const asBank = buildBankFields(ctx, 'as', existing, initialLedgerId);
+  const asTd = buildTimeDepositFields('as', existing);
+  const cashBox = document.createElement('div');
+  cashBox.id = 'asCashBox';
+  cashBox.appendChild(asBank.element);
+  cashBox.appendChild(asTd.element);
+  form.appendChild(cashBox);
+  const isCashLikeForm = () =>
+    isCashLikeAssetFields({
+      majorType: el<HTMLSelectElement>('asMajor').value,
+      subCategory: el<HTMLSelectElement>('asSub').value,
+      ticker: el<HTMLInputElement>('asTicker').value.trim(),
+      unitPrice: Number(el<HTMLInputElement>('asPrice').value || 1),
+    });
+  const syncCashVisibility = () => {
+    cashBox.style.display = isCashLikeForm() ? 'block' : 'none';
+  };
+
   // Optional auto-amortizing loan section (shown only when majorType === '負債')
   const loanBox = document.createElement('div');
   loanBox.id = 'loanAutoBox';
@@ -1951,6 +1998,9 @@ export function openAssetModal(
         loanAnnualRate: rateVal !== '' ? parseFloat(rateVal) : null,
         loanMonthlyPayment: payVal !== '' ? parseFloat(payVal) : null,
         loanBillingDay: dayVal !== '' ? parseInt(dayVal, 10) : null,
+        ...(isCashLikeForm()
+          ? { ...asBank.read(), ...asTd.read() }
+          : { bankCode: null, bankAccountNo: null, tdStartDate: null, tdTermMonths: null }),
       });
       closeModal();
       showToast('已更新資產負債項目', 'success');
@@ -1964,4 +2014,10 @@ export function openAssetModal(
   el('asMajor').addEventListener('change', syncLoanVisibility);
   loanCb.addEventListener('change', syncLoanVisibility);
   syncLoanVisibility();
+  for (const id of ['asMajor', 'asSub']) el(id).addEventListener('change', syncCashVisibility);
+  for (const id of ['asTicker', 'asPrice']) el(id).addEventListener('input', syncCashVisibility);
+  el<HTMLSelectElement>('asLedger').addEventListener('change', (e) =>
+    asBank.setLedger((e.target as HTMLSelectElement).value)
+  );
+  syncCashVisibility();
 }

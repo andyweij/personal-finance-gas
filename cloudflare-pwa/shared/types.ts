@@ -255,6 +255,14 @@ export interface AssetItem {
   isWatchlist?: boolean;
   ledgerId?: string;
   excludeFromNetWorth?: boolean;
+  /** v2.34.0 (0035): 金融機構代碼，3 碼數字（例如 822）；null = 未填 */
+  bankCode?: string | null;
+  /** v2.34.0 (0035): 帳號，只存數字與英文字母（輸入時的空白、連字號會移除）；null = 未填 */
+  bankAccountNo?: string | null;
+  /** v2.34.0 (0035): 定存起存日 YYYY-MM-DD；null = 不是定存或未設定 */
+  tdStartDate?: string | null;
+  /** v2.34.0 (0035): 定存期數（月），1–120；與 tdStartDate 須同時有值 */
+  tdTermMonths?: number | null;
   sortOrder?: number;
   updatedByUserId?: string | null;
   updatedByName?: string | null;

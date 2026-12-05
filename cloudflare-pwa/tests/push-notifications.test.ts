@@ -8,6 +8,7 @@ import {
   budgetAlertLevel,
   budgetAlertPayload,
   collectBillAlerts,
+  collectTimeDepositAlerts,
   isBillAlertHour,
   readBillAlertHistory,
   recordBillAlert,
@@ -394,6 +395,41 @@ describe('push API and hourly run', () => {
     expect(JSON.parse(row!.sent_alerts_json)).toEqual({
       'sink:due:2026-12': '2026-12-04', 'rec:yearly:2026-12-11:-7': '2026-12-04',
     });
+  });
+
+  it('v2.34.0: alerts a time deposit 7 days before and on its maturity date, without account numbers', async () => {
+    const owner = await userId();
+    await db.prepare(`INSERT INTO asset_items (user_id, id, major_type, sub_category, item_name, quantity_or_amount, unit_price,
+      bank_code, bank_account_no, td_start_date, td_term_months, created_at, updated_at)
+      VALUES (?, 'td', '資產', '定存/現金', '台銀定存', 300000, 1, '004', '123456789012', '2026-06-11', 6, ?, ?)`)
+      .bind(owner, stamp, stamp).run();
+    const sub = await makeSubscription('https://push.example.test/td');
+    await call('POST', '/api/push/subscription', { subscription: sub, prefs: { dailyReminder: false, budgetAlert: false } });
+    const service = fakePushService();
+    const options = { fetchImpl: service.impl, timeZone: TZ };
+    expect((await runPushNotifications(db, pushKeys(), morning(3), options)).billSent).toBe(0);
+    expect((await runPushNotifications(db, pushKeys(), morning(4), options)).billSent).toBe(1);
+    expect((await runPushNotifications(db, pushKeys(), morning(4, 10), options)).billSent).toBe(0);
+    expect((await runPushNotifications(db, pushKeys(), morning(11), options)).billSent).toBe(1);
+    const row = await db.prepare('SELECT sent_alerts_json FROM push_subscriptions').first<{ sent_alerts_json: string }>();
+    expect(JSON.parse(row!.sent_alerts_json)).toEqual({
+      'td:td:2026-12-11:-7': '2026-12-04', 'td:td:2026-12-11:0': '2026-12-11',
+    });
+  });
+
+  it('v2.34.0: time-deposit alert text keeps names with digits off the lock screen', () => {
+    const base = { deletedAt: null, isWatchlist: false, tdStartDate: '2026-06-11', tdTermMonths: 6 };
+    const [early] = collectTimeDepositAlerts([{ ...base, id: 'a', itemName: '台銀定存' }], '2026-12-04');
+    expect(early.key).toBe('td:a:2026-12-11:-7');
+    expect(early.payload.body).toBe('定存「台銀定存」將在 7 天後到期，記得安排續存或轉出');
+    const [due] = collectTimeDepositAlerts([{ ...base, id: 'b', itemName: '帳號 1234 定存30萬' }], '2026-12-11');
+    expect(due.payload.body).toBe('定存你的定存今天到期，記得安排續存或轉出');
+    expect(due.payload.body).not.toMatch(/\d/);
+    expect(collectTimeDepositAlerts([{ ...base, id: 'c', itemName: 'x' }], '2026-12-05')).toEqual([]);
+    expect(collectTimeDepositAlerts([{ ...base, id: 'd', itemName: 'x', deletedAt: stamp }], '2026-12-04')).toEqual([]);
+    expect(collectTimeDepositAlerts([{ ...base, id: 'e', itemName: 'x', tdTermMonths: null }], '2026-12-04')).toEqual([]);
+    expect([...readBillAlertHistory(JSON.stringify({ 'td:a:2026-12-11:-7': '2026-12-04' }), '2026-12-05').keys()])
+      .toEqual(['td:a:2026-12-11:-7']);
   });
 
   it('retries a failed bill alert in Taipei hours and remembers only the successful send', async () => {

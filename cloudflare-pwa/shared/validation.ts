@@ -26,6 +26,7 @@ import {
   WEBAPP_CATEGORY_MAP,
 } from './constants';
 import type {
+  AssetItem,
   CustomCategoriesMap,
   FinancialGoalType,
   InstallmentPlanStatus,
@@ -725,6 +726,10 @@ export interface AssetInputPayload {
   isWatchlist?: boolean;
   ledgerId?: string;
   excludeFromNetWorth?: boolean;
+  bankCode?: string | null;
+  bankAccountNo?: string | null;
+  tdStartDate?: string | null;
+  tdTermMonths?: number | string | null;
   sortOrder?: number;
   /** True only when user explicitly modified unitPrice or previousClose in UI; allows overriding server-owned auto-updated quotes. */
   manualPriceOverride?: boolean;
@@ -815,6 +820,88 @@ export function resolveStockModalPriceFields(params: {
     previousClose: parsedPrev !== null && Number.isFinite(parsedPrev) ? parsedPrev : null,
     manualPriceOverride: true,
   };
+}
+
+/** v2.34.0: 銀行代碼正規化；空值回傳 null，格式錯誤丟出例外。 */
+export function normalizeBankCode(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return null;
+  const code = String(raw).replace(/\s+/g, '');
+  if (!code) return null;
+  if (!/^\d{3}$/.test(code)) throw new Error('銀行代碼需為 3 碼數字。');
+  return code;
+}
+
+/** v2.34.0: 帳號正規化（移除空白與連字號、轉大寫）；空值回傳 null，格式錯誤丟出例外。 */
+export function normalizeBankAccountNo(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return null;
+  const no = String(raw).replace(/[\s-]+/g, '').toUpperCase();
+  if (!no) return null;
+  if (!/^[0-9A-Z]{4,34}$/.test(no)) throw new Error('帳號需為 4～34 碼的數字或英文字母。');
+  return no;
+}
+
+/**
+ * v2.34.0: 是否為「現金與活存帳戶」（可填銀行帳號）。與 calculations.isTransferableAccount 的判斷一致，
+ * 但只看驗證後的欄位，不需要完整的 AssetItem。
+ */
+export function isCashLikeAssetFields(v: {
+  majorType?: string;
+  isWatchlist?: boolean;
+  isCreditCard?: boolean;
+  isLinkedSavings?: boolean;
+  subCategory?: string;
+  ticker?: string;
+  unitPrice?: number;
+}): boolean {
+  if (v.isWatchlist || v.isCreditCard) return false;
+  if (v.majorType !== '資產') return false;
+  if (v.isLinkedSavings) return true;
+  if (v.subCategory === '台股' || v.subCategory === '美股/ETF') return false;
+  return !String(v.ticker || '').trim() && Number(v.unitPrice) === 1;
+}
+
+/** v2.34.0: 是否可設定定存期限（非連動的現金類帳戶）。 */
+export function isTimeDepositEligibleFields(v: Parameters<typeof isCashLikeAssetFields>[0]): boolean {
+  return isCashLikeAssetFields(v) && !v.isLinkedSavings;
+}
+
+function isBlankInput(raw: unknown): boolean {
+  return raw === undefined || raw === null || String(raw).trim() === '';
+}
+
+/**
+ * v2.34.0: 合併銀行／定存欄位。payload 沒帶的欄位（undefined）保留 existing；不適用的帳戶一律清為 null。
+ * `v` 為 validateAssetInput 的結果。
+ */
+export function mergeAssetBankFields(
+  payload: Partial<AssetInputPayload>,
+  v: ReturnType<typeof validateAssetInput>,
+  existing?: Partial<Pick<AssetItem, 'bankCode' | 'bankAccountNo' | 'tdStartDate' | 'tdTermMonths'>> | null
+): { bankCode: string | null; bankAccountNo: string | null; tdStartDate: string | null; tdTermMonths: number | null } {
+  const cashLike = isCashLikeAssetFields(v);
+  const tdOk = isTimeDepositEligibleFields(v);
+  const bankCode = cashLike ? (payload.bankCode !== undefined ? v.bankCode : existing?.bankCode ?? null) : null;
+  const bankAccountNo = cashLike
+    ? payload.bankAccountNo !== undefined
+      ? v.bankAccountNo
+      : existing?.bankAccountNo ?? null
+    : null;
+  let tdStartDate: string | null = null;
+  let tdTermMonths: number | null = null;
+  if (tdOk) {
+    if (payload.tdStartDate !== undefined || payload.tdTermMonths !== undefined) {
+      tdStartDate = v.tdStartDate;
+      tdTermMonths = v.tdTermMonths;
+    } else {
+      tdStartDate = existing?.tdStartDate ?? null;
+      tdTermMonths = existing?.tdTermMonths ?? null;
+      if (!tdStartDate || !tdTermMonths) {
+        tdStartDate = null;
+        tdTermMonths = null;
+      }
+    }
+  }
+  return { bankCode, bankAccountNo, tdStartDate, tdTermMonths };
 }
 
 export function validateAssetInput(payload: AssetInputPayload) {
@@ -998,6 +1085,35 @@ export function validateAssetInput(payload: AssetInputPayload) {
     throw new Error('單價需大於等於 0。');
   }
 
+  const cashLike = isCashLikeAssetFields({
+    majorType,
+    isWatchlist,
+    isCreditCard,
+    isLinkedSavings,
+    subCategory,
+    ticker,
+    unitPrice,
+  });
+  const bankCode = cashLike ? normalizeBankCode(payload.bankCode) : null;
+  const bankAccountNo = cashLike ? normalizeBankAccountNo(payload.bankAccountNo) : null;
+  let tdStartDate: string | null = null;
+  let tdTermMonths: number | null = null;
+  if (cashLike && !isLinkedSavings) {
+    const hasStart = !isBlankInput(payload.tdStartDate);
+    const hasTerm = !isBlankInput(payload.tdTermMonths);
+    if (hasStart !== hasTerm) throw new Error('定存起存日與期數需同時填寫（或同時留空）。');
+    if (hasStart && hasTerm) {
+      const start = String(payload.tdStartDate).trim();
+      parseLocalDate(start);
+      const term = Number(payload.tdTermMonths);
+      if (!Number.isInteger(term) || term < 1 || term > 120) {
+        throw new Error('定存期數需為 1～120 的整數（月）。');
+      }
+      tdStartDate = start;
+      tdTermMonths = term;
+    }
+  }
+
   return {
     updateMode,
     majorType,
@@ -1027,6 +1143,10 @@ export function validateAssetInput(payload: AssetInputPayload) {
     isWatchlist,
     ledgerId,
     excludeFromNetWorth,
+    bankCode,
+    bankAccountNo,
+    tdStartDate,
+    tdTermMonths,
     sortOrder,
   };
 }
