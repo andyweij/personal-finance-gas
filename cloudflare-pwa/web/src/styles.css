@@ -2478,6 +2478,7 @@ html { touch-action: manipulation; }
 @media (pointer: coarse) {
   input, select, textarea, .field input, .field select { font-size: 16px; }
 }
+/* 自訂了較小字級的欄位另外在檔尾的 pointer: coarse 區塊補成 16px */
 
 /* Phase 1 (v1.9.0): cross-month ledger full-text search & filter summary */
 .ledger-search-card {
@@ -4119,3 +4120,16 @@ input.ai-filled { box-shadow: 0 0 0 3px var(--primary-soft); transition: box-sha
 .fx-convert-preview:empty { display: none; }
 .fx-convert-note { display: flex; align-items: center; gap: 8px; }
 .fx-convert-actions { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }
+
+/* 觸控裝置：所有輸入欄位至少 16px，避免 iOS 聚焦時自動放大畫面（日期欄位、AI 記帳、備忘錄、協作表單原本是 13.5～15px） */
+@media (pointer: coarse) {
+  .field input[type="date"],
+  .ai-qe-input,
+  .memo-select,
+  .memo-related-pick select,
+  .cs-sheet-meta input,
+  .ledger-search-input,
+  .div-year-select,
+  .reb-contrib-input,
+  .reb-pct-input { font-size: 16px; }
+}

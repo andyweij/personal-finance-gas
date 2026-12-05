@@ -761,6 +761,22 @@ async function checkFxConvert(page, variant) {
   }
 }
 
+// iOS zooms the page when a field under 16px gets focus and does not zoom back: on touch devices every field must be ≥ 16px
+async function checkTouchFieldSizes(browser, variant) {
+  const { context, page } = await openApp(browser, variant, { hasTouch: true, isMobile: true });
+  try {
+    if (variant === 'simple') await page.click('#simpleAddBtn');
+    await page.waitForTimeout(300);
+    const small = await page.evaluate(() => [...document.querySelectorAll('input, select, textarea')]
+      .filter((n) => !['checkbox', 'radio', 'hidden', 'file', 'range', 'color'].includes(n.type))
+      .filter((n) => parseFloat(getComputedStyle(n).fontSize) < 16)
+      .map((n) => `${n.id || n.className} ${getComputedStyle(n).fontSize}`));
+    check(`${variant}: every field is at least 16px on touch devices (no iOS focus zoom)`, small.length === 0, small.join(', '));
+  } finally {
+    await context.close();
+  }
+}
+
 async function checkBillAlertSetting(page, variant) {
   let prefs = { dailyReminder: true, reminderHour: 21, budgetAlert: true, billAlert: true };
   await page.evaluate(() => {
@@ -1030,6 +1046,8 @@ const browser = await chromium.launch();
 try {
   await checkMobileFilterReset(browser, 'classic');
   await checkMobileFilterReset(browser, 'simple');
+  await checkTouchFieldSizes(browser, 'classic');
+  await checkTouchFieldSizes(browser, 'simple');
   // ---------- 經典版 ----------
   {
     const { context, page, errors } = await openApp(browser, 'classic');
