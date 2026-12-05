@@ -4092,3 +4092,29 @@ input.ai-filled { box-shadow: 0 0 0 3px var(--primary-soft); transition: box-sha
 .account-activity-amt { text-align: right; white-space: nowrap; font-size: 14px; }
 .account-activity-amt small { display: block; font-size: 11px; color: var(--text-secondary); }
 .account-activity-row.pre-anchor { opacity: 0.6; }
+
+/* v2.36.0: 金額欄位幣別換算 */
+.fx-input-row { display: flex; gap: 8px; align-items: center; }
+.fx-input-row > input { flex: 1; min-width: 0; }
+.fx-convert-btn {
+  flex-shrink: 0; width: 40px; height: 40px; border-radius: 10px; border: 0.5px solid var(--sep);
+  background: var(--surface-alt); color: var(--primary); font-size: 17px; font-weight: 700; cursor: pointer;
+}
+.fx-convert-btn[aria-expanded="true"] { background: var(--primary); color: #FFFFFF; }
+.fx-convert-panel {
+  margin: 8px 0 4px; padding: 12px; border-radius: 12px; background: var(--surface-alt); border: 0.5px solid var(--sep);
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; font-size: 13px;
+}
+.fx-convert-panel[hidden] { display: none; }
+.fx-convert-title { font-weight: 600; }
+.fx-convert-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: center; }
+.fx-convert-row[hidden] { display: none; }
+.fx-convert-row select, .fx-convert-row input { min-width: 0; }
+.fx-convert-rate { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--text-secondary); }
+.fx-convert-stale { font-size: 11px; color: var(--text-secondary); }
+.fx-convert-stale.warn { color: var(--warning); }
+.fx-convert-stale:empty { display: none; }
+.fx-convert-preview { font-size: 17px; font-weight: 700; }
+.fx-convert-preview:empty { display: none; }
+.fx-convert-note { display: flex; align-items: center; gap: 8px; }
+.fx-convert-actions { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }

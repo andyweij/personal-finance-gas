@@ -11,6 +11,7 @@ import {
 import type { FinancialGoal, FinancialGoalType } from '../../../shared/types';
 import { normalizeEnabledCurrencies, validateFinancialGoalInput } from '../../../shared/validation';
 import { bindSubmit, closeModal, fmtMoney, fmtPct, openModal, showToast } from './helpers';
+import { attachFxConverter } from './fxConvert';
 import { getActiveLedgers } from './ledgerUi';
 import type { UiContext } from './state';
 
@@ -276,6 +277,9 @@ export function openFinancialGoalModal(
   rowProj.appendChild(makeField('預期年化報酬率 (%)', retInp, '0% 採線性計算；投資目標可設 4~7%'));
   rowProj.appendChild(makeField('每月投入（選填）', contribInp, '留空自動取近 12 月平均儲蓄'));
   form.appendChild(rowProj);
+  for (const inp of [targetInp, manualInp, contribInp]) {
+    attachFxConverter(inp, { ctx, targetCurrency: () => currSel.value });
+  }
 
   // Target date (YYYY-MM) + note
   const dateInp = document.createElement('input');

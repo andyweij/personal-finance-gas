@@ -681,6 +681,80 @@ async function checkCashAccounts(page, variant) {
     (await activeTab(page)) === (classic ? 'tab-log' : 'tab-home'));
 }
 
+// v2.36.0: 金額欄位的幣別換算 — JPY 活存存入用台幣換算，日圓取整數、備註附上換算資訊，手機不出現橫向捲動
+async function checkFxConvert(page, variant) {
+  const classic = variant === 'classic';
+  await page.evaluate(async () => {
+    const stamp = new Date().toISOString();
+    const request = indexedDB.open('personal-finance-pwa-db');
+    await new Promise((resolve, reject) => {
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const transaction = db.transaction('kv', 'readwrite');
+        const store = transaction.objectStore('kv');
+        const snapshot = store.get('snapshot');
+        snapshot.onsuccess = () => {
+          const snap = snapshot.result;
+          const jpy = {
+            itemName: '日圓活存', id: 'fx-jpy', ledgerId: 'default', majorType: '資產',
+            subCategory: '活存', liquidity: '高', isLinkedSavings: true, isDefaultSavings: false,
+            currency: 'JPY', quantityOrAmount: 1000, unitPrice: 1, ticker: '', updateMode: '手動快照',
+            note: '', createdAt: stamp, updatedAt: stamp,
+          };
+          store.put({
+            ...snap,
+            assetItems: [...snap.assetItems.filter((a) => a.id !== 'fx-jpy'), jpy],
+            settings: {
+              ...snap.settings, enabledCurrencies: ['TWD', 'JPY'],
+              fxRates: { ...(snap.settings.fxRates || {}), JPY: 0.215 }, fxUpdatedAt: stamp,
+            },
+          }, 'snapshot');
+        };
+        transaction.oncomplete = () => { db.close(); resolve(); };
+        transaction.onabort = () => { db.close(); reject(transaction.error); };
+      };
+    });
+  });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.addStyleTag({ content: '#authScreen,#lockScreen,.loading-bar{display:none!important}' });
+  const noHScroll = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+
+  await page.click(classic ? '#bottomNav [data-tab="assets"]' : '#simpleNav [data-simple-tab="assets"]');
+  await page.click(classic ? '#savingsViewAllBtn' : '#simpleAccountsRow');
+  await page.click('#accountsList [data-account-id="fx-jpy"]');
+  await page.locator('#accountDetailCard').getByRole('button', { name: '存入／轉出' }).click();
+  await page.fill('#adjNote', '旅費');
+  await page.click('#adjAmt ~ .fx-convert-btn');
+  const panel = page.locator('#modalBody .fx-convert-panel');
+  await panel.waitFor({ state: 'visible' });
+  check(`${variant}: converter defaults to TWD for a JPY field`,
+    await panel.locator('.fx-convert-from').inputValue() === 'TWD' && (await panel.textContent()).includes('JPY'));
+  await panel.locator('.fx-convert-amount').fill('10000');
+  check(`${variant}: converter panel does not widen the page`, await noHScroll());
+  await panel.locator('.fx-convert-apply').click();
+  const amount = await page.inputValue('#adjAmt');
+  const note = await page.inputValue('#adjNote');
+  check(`${variant}: TWD 10,000 converts to whole yen`, amount === '46512', amount);
+  check(`${variant}: conversion info is appended to the note`,
+    note.startsWith('旅費｜換算：') && note.endsWith('（1 TWD = 4.6512 JPY）'), note);
+  check(`${variant}: panel closes after applying`, !(await panel.isVisible()));
+  await closeOverlays(page);
+
+  if (classic) {
+    await page.click('#bottomNav [data-tab="log"]');
+    await page.click('#logSubtabBar [data-log-sub="entry"]');
+    await page.click('#logCurrencySeg [data-curr="JPY"]');
+    await page.click('#amountInput ~ .fx-convert-btn');
+    const logPanel = page.locator('.amount-box + .fx-convert-panel');
+    await logPanel.waitFor({ state: 'visible' });
+    check('classic: log amount converter follows the selected currency',
+      (await logPanel.locator('.fx-convert-title').textContent()).includes('JPY'));
+    await logPanel.getByRole('button', { name: '取消' }).click();
+    await page.click('#logCurrencySeg [data-curr="TWD"]');
+  }
+}
+
 async function checkBillAlertSetting(page, variant) {
   let prefs = { dailyReminder: true, reminderHour: 21, budgetAlert: true, billAlert: true };
   await page.evaluate(() => {
@@ -988,6 +1062,7 @@ try {
     await checkLedgerViews(page, 'classic');
     await checkCashflowForecast(context, page, 'classic');
     await checkCashAccounts(page, 'classic');
+    await checkFxConvert(page, 'classic');
     await checkBillAlertSetting(page, 'classic');
     await checkAffordability(context, page, 'classic');
     await checkStockScreenshot(page, 'classic');
@@ -1138,6 +1213,7 @@ try {
     await checkLedgerViews(page, 'simple');
     await checkCashflowForecast(context, page, 'simple');
     await checkCashAccounts(page, 'simple');
+    await checkFxConvert(page, 'simple');
     await checkBillAlertSetting(page, 'simple');
     await checkAffordability(context, page, 'simple');
     await checkStockScreenshot(page, 'simple');
