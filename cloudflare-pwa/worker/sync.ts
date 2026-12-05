@@ -588,6 +588,11 @@ export function mapAssetRow(r: Record<string, unknown>): AssetItem {
     isWatchlist: Number(r.is_watchlist || 0) === 1,
     ledgerId: normalizeLedgerId(r.ledger_id),
     excludeFromNetWorth: Number(r.exclude_from_net_worth || 0) === 1,
+    bankCode: r.bank_code ? String(r.bank_code) : null,
+    bankAccountNo: r.bank_account_no ? String(r.bank_account_no) : null,
+    tdStartDate: r.td_start_date ? String(r.td_start_date) : null,
+    tdTermMonths:
+      r.td_term_months !== null && r.td_term_months !== undefined ? Number(r.td_term_months) : null,
     sortOrder: Number(r.sort_order ?? 0),
     ...(r.updated_by ? { updatedByUserId: String(r.updated_by) } : {}),
     createdAt: String(r.created_at),
@@ -923,6 +928,19 @@ function isDefaultSinkingSchedule(v: { startYm: string | null; repeatYearly: boo
 
 const RECURRING_POST_DAY_MIGRATION_ERROR =
   '伺服器資料庫尚未完成升級（缺少「入帳日」欄位），請先執行資料庫遷移後再重試。';
+
+/** v2.34.0: whether migration 0035 (asset_items.bank_code 等銀行／定存欄位) has been applied */
+async function hasAssetBankColumns(db: D1Database): Promise<boolean> {
+  try {
+    await db.prepare('SELECT bank_code FROM asset_items LIMIT 0').all();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const ASSET_BANK_MIGRATION_ERROR =
+  '伺服器資料庫尚未完成升級（缺少銀行帳號／定存欄位），請先執行 0035 資料庫遷移後再重試。';
 
 async function hasAssetCreditCardColumns(db: D1Database): Promise<boolean> {
   try {
@@ -2591,6 +2609,20 @@ const ROW_ENTITY_HANDLERS: Readonly<Record<RowSyncEntity, RowEntityHandler>> = {
             p.excludeFromNetWorth !== undefined
               ? Boolean(p.excludeFromNetWorth)
               : Number(existing?.exclude_from_net_worth || 0) === 1,
+          // v2.34.0: 未送出的欄位沿用既有值；不適用的帳戶由 validateAssetInput 清為 null
+          bankCode: p.bankCode !== undefined ? (p.bankCode as string | null) : ((existing?.bank_code as string | null) ?? null),
+          bankAccountNo:
+            p.bankAccountNo !== undefined
+              ? (p.bankAccountNo as string | null)
+              : ((existing?.bank_account_no as string | null) ?? null),
+          ...(p.tdStartDate !== undefined || p.tdTermMonths !== undefined
+            ? {
+                tdStartDate: (p.tdStartDate as string | null | undefined) ?? null,
+                tdTermMonths: (p.tdTermMonths as number | null | undefined) ?? null,
+              }
+            : existing?.td_start_date && existing?.td_term_months != null
+              ? { tdStartDate: String(existing.td_start_date), tdTermMonths: Number(existing.td_term_months) }
+              : { tdStartDate: null, tdTermMonths: null }),
           sortOrder:
             p.sortOrder !== undefined
               ? normalizeSortOrder(p.sortOrder, 0)
@@ -2676,6 +2708,15 @@ const ROW_ENTITY_HANDLERS: Readonly<Record<RowSyncEntity, RowEntityHandler>> = {
           '伺服器資料庫尚未完成升級（缺少信用卡欄位），請先執行 0024 資料庫遷移後再重試。'
         );
       }
+      const hasBankValues = Boolean(v.bankCode || v.bankAccountNo || v.tdStartDate);
+      const hasBankCols = existing
+        ? 'bank_code' in existing
+        : !hasBankValues
+          ? false
+          : await hasAssetBankColumns(db);
+      if (!hasBankCols && hasBankValues) {
+        throw new RejectError(ASSET_BANK_MIGRATION_ERROR);
+      }
 
       const columns: ColumnAssignment[] = [
         { col: 'update_mode', value: v.updateMode },
@@ -2710,6 +2751,14 @@ const ROW_ENTITY_HANDLERS: Readonly<Record<RowSyncEntity, RowEntityHandler>> = {
               { col: 'credit_billing_day', value: v.creditBillingDay },
               { col: 'credit_due_day', value: v.creditDueDay },
               { col: 'credit_limit', value: v.creditLimit },
+            ]
+          : []),
+        ...(hasBankCols
+          ? [
+              { col: 'bank_code', value: v.bankCode },
+              { col: 'bank_account_no', value: v.bankAccountNo },
+              { col: 'td_start_date', value: v.tdStartDate },
+              { col: 'td_term_months', value: v.tdTermMonths },
             ]
           : []),
       ];
@@ -4625,6 +4674,10 @@ export async function importFullSnapshot(
       '伺服器資料庫尚未完成升級（缺少信用卡欄位），請先執行 0024 資料庫遷移後再匯入備份。'
     );
   }
+  // v2.34.0: 銀行／定存欄位只在備份有值時才偵測（省一次查詢）；舊 schema 時略過這些欄位，不讓匯入失敗
+  const hasBankColsImport =
+    validatedAssets.some((a) => a.v.bankCode || a.v.bankAccountNo || a.v.tdStartDate) &&
+    (await hasAssetBankColumns(db));
   const hasCfInstColsImport = hasInstallmentsTable || (await hasCashflowInstallmentColumns(db));
   // v2.5.0: 對應攤提 only when migration 0028 is applied; without it a linked entry fails the import loudly
   const hasCfSinkColImport = await hasCashflowSinkingColumn(db);
@@ -4702,6 +4755,7 @@ export async function importFullSnapshot(
       'loan_monthly_payment', 'loan_billing_day', 'sort_order', 'stock_category', 'is_watchlist', 'ledger_id',
       'exclude_from_net_worth', 'created_at', 'updated_at',
       ...(hasCcColsImport ? ['is_credit_card', 'credit_billing_day', 'credit_due_day', 'credit_limit'] : []),
+      ...(hasBankColsImport ? ['bank_code', 'bank_account_no', 'td_start_date', 'td_term_months'] : []),
     ],
     validatedAssets.map(({ id, v, priceUpdatedAt, createdAt }) => [
       id, v.updateMode, v.majorType, v.subCategory, v.liquidity, v.itemName, v.ticker, v.quantityOrAmount, v.currency,
@@ -4710,6 +4764,7 @@ export async function importFullSnapshot(
       v.loanAnnualRate, v.loanMonthlyPayment, v.loanBillingDay, v.sortOrder, v.stockCategory, v.isWatchlist ? 1 : 0,
       v.ledgerId, v.excludeFromNetWorth ? 1 : 0, createdAt, nowIso,
       ...(hasCcColsImport ? [v.isCreditCard ? 1 : 0, v.creditBillingDay, v.creditDueDay, v.creditLimit] : []),
+      ...(hasBankColsImport ? [v.bankCode, v.bankAccountNo, v.tdStartDate, v.tdTermMonths] : []),
     ])
   );
 

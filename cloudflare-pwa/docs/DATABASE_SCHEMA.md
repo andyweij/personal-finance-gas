@@ -1,10 +1,10 @@
-# 資料庫 Schema 設計架構（v2.28.0 / D1 Schema `0034`）
+# 資料庫 Schema 設計架構（v2.34.0 / D1 Schema `0035`）
 
 > **系統架構**：Cloudflare D1（SQLite）雲端主資料庫 ＋ 瀏覽器 IndexedDB 離線優先快取（`LocalFinanceDB`）
 >
-> **最新 Migration**：[`0034_push_bill_alerts.sql`](../migrations/0034_push_bill_alerts.sql)
+> **最新 Migration**：[`0035_account_bank_info.sql`](../migrations/0035_account_bank_info.sql)
 >
-> **對應版本**：`APP_VERSION = 2.28.0` / `DB_SCHEMA_VERSION = 0034` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
+> **對應版本**：`APP_VERSION = 2.34.0` / `DB_SCHEMA_VERSION = 0035` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
 
 ---
 
@@ -185,6 +185,10 @@ erDiagram
 | | `loan_annual_rate` | `REAL` | `NULL` | 貸款年利率（%） |
 | | `loan_monthly_payment` | `REAL` | `NULL` | 每月固定月付金 |
 | | `loan_billing_day` | `INTEGER` | `NULL` | 每月扣款日（1～31） |
+| **銀行帳號與定存期限** | `bank_code` | `TEXT` | `NULL` | 金融機構代碼，3 碼數字（`0035`，v2.34.0）。只有現金類帳戶（連動活存，或無代號且單價為 1 的資產）可填，其餘一律 `NULL` |
+| | `bank_account_no` | `TEXT` | `NULL` | 帳號，只存數字與英文字母（4～34 碼，`0035`）。不送 AI、不進推播與 CSV 匯出；共同帳本成員可見 |
+| | `td_start_date` | `TEXT` | `NULL` | 定存起存日 YYYY-MM-DD（`0035`）。只限非連動的現金類帳戶，與 `td_term_months` 須同時有值 |
+| | `td_term_months` | `INTEGER` | `NULL` | 定存期數（月），`CHECK 1～120`（`0035`）。到期日＝起存日加期數，超過月底時夾到月底；到期前 7 天與當天推播提醒 |
 | **同步欄位** | `created_at`, `updated_at`, `deleted_at`, `version` | `TEXT` / `INTEGER` | 標準 | 軟刪除與樂觀鎖 |
 
 ---
@@ -318,6 +322,7 @@ flowchart LR
 | `0032` | `0032_push_subscriptions.sql` | 新增 `push_subscriptions`：每台裝置的 Web Push 訂閱（endpoint、p256dh、auth）與通知設定（每日記帳提醒、提醒時間、預算提醒），以及避免重複發送的狀態（`last_daily_on`、`budget_month`、`budget_level`、`failure_count`）。刪除使用者時一併刪除（v2.13.0） |
 | `0033` | `0033_ai_assistant.sql` | 新增 `ai_keys`（每個帳號自己的 Gemini API 金鑰，以 Worker secret `AI_KEY_ENCRYPTION_KEY` 做 AES-GCM 加密、附加資料綁 user id；`key_hint` 只存末四碼；`model` 模型名稱）與 `ai_usage`（每人每天的呼叫次數與 token 數，用於每日上限 `AI_DAILY_LIMIT`）。刪除使用者時一併刪除（v2.15.0） |
 | `0034` | `0034_push_bill_alerts.sql` | 在 `push_subscriptions` 加入 `bill_alert`（每台裝置的帳單與到期提醒，預設開啟）及 `sent_alerts_json`（去重鍵與送出日期，保留最多 45 天並控制在 2 KB 內）。沿用既有每小時推播排程（v2.28.0） |
+| `0035` | `0035_account_bank_info.sql` | `asset_items` 新增 `bank_code`、`bank_account_no`、`td_start_date`、`td_term_months`（現金類帳戶的銀行代碼、帳號與定存期限；推播去重鍵 `td:<assetId>:<到期日>:-7`／`:0`）。未遷移時同步帶入這些值會被拒絕並提示遷移，備份匯入則略過這些欄位（v2.34.0） |
 
 ---
 

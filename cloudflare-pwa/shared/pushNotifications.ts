@@ -1,5 +1,7 @@
 import { addDaysYmd } from './dates';
 import type { UpcomingObligation } from './cashflowForecast';
+import { TIME_DEPOSIT_DUE_SOON_DAYS, timeDepositStatus } from './timeDeposit';
+import type { AssetItem } from './types';
 
 /**
  * v2.13.0: 推播通知的規則（前後端共用、不碰 DOM 或資料庫）。
@@ -142,6 +144,36 @@ export function collectBillAlerts(obligations: UpcomingObligation[], today: stri
   return [...alerts.values()];
 }
 
+/**
+ * v2.34.0: 定存到期提醒：到期日前 7 天與當天各一次。帳號、金額都不進通知文字。
+ * 不經現金流預測（到期不會自動入帳），直接看資產的 tdStartDate / tdTermMonths。
+ */
+export function collectTimeDepositAlerts(
+  assets: Array<Pick<AssetItem, 'id' | 'itemName' | 'deletedAt' | 'isWatchlist' | 'tdStartDate' | 'tdTermMonths'>>,
+  today: string
+): BillAlert[] {
+  const alerts: BillAlert[] = [];
+  for (const asset of assets) {
+    if (asset.deletedAt || asset.isWatchlist) continue;
+    const st = timeDepositStatus(asset, today);
+    if (!st) continue;
+    const name = lockScreenName(String(asset.itemName || ''), '你的定存');
+    let key: string;
+    let body: string;
+    if (st.daysLeft === TIME_DEPOSIT_DUE_SOON_DAYS) {
+      key = `td:${asset.id}:${st.maturityDate}:-7`;
+      body = `定存${name}將在 7 天後到期，記得安排續存或轉出`;
+    } else if (st.daysLeft === 0) {
+      key = `td:${asset.id}:${st.maturityDate}:0`;
+      body = `定存${name}今天到期，記得安排續存或轉出`;
+    } else {
+      continue;
+    }
+    alerts.push({ key, payload: { title: '定存到期提醒', body, tag: key, url: '/' } });
+  }
+  return alerts;
+}
+
 /** Discard stale or malformed entries before reading or persisting a device's delivery history. */
 export function readBillAlertHistory(raw: string | undefined, today: string): Map<string, string> {
   const earliest = addDaysYmd(today, -45);
@@ -149,7 +181,7 @@ export function readBillAlertHistory(raw: string | undefined, today: string): Ma
     const value: unknown = JSON.parse(raw || '{}');
     if (!value || typeof value !== 'object' || Array.isArray(value)) return new Map();
     return new Map(Object.entries(value).filter(([key, date]) =>
-      /^(cc|sink|rec):/.test(key) && typeof date === 'string'
+      /^(cc|sink|rec|td):/.test(key) && typeof date === 'string'
       && /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= earliest && date <= today
     ));
   } catch {

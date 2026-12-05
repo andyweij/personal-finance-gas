@@ -99,6 +99,7 @@ import {
   type SavingsAdjustmentInputPayload,
   type SinkingInputPayload,
   type StockTransactionInputPayload,
+  mergeAssetBankFields,
 } from '../../../shared/validation';
 import {
   createDefaultLedger,
@@ -3274,6 +3275,8 @@ export class SyncEngine {
         payload.excludeFromNetWorth !== undefined
           ? v.excludeFromNetWorth
           : existing?.excludeFromNetWorth ?? false,
+      // v2.34.0: 銀行帳號／定存欄位未傳入時保留既有值；不適用的帳戶清為 null
+      ...mergeAssetBankFields(payload, v, existing),
       priceUpdatedAt: resolvedPriceUpdatedAt,
       balanceAnchorDate,
       balanceAnchorAt,

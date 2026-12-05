@@ -1,3 +1,4 @@
+import { maskBankAccountNo } from '../../../shared/bankCodes';
 import { memoDisplayTitle } from '../../../shared/memo';
 import type { SyncConflict, SyncEntity } from '../../../shared/types';
 import { closeModal, openModal, showToast } from './helpers';
@@ -100,6 +101,10 @@ const FIELD_LABELS: Record<string, string> = {
   creditBillingDay: '結帳日',
   creditDueDay: '繳款截止日',
   creditLimit: '信用額度',
+  bankCode: '銀行代碼',
+  bankAccountNo: '帳號',
+  tdStartDate: '定存起存日',
+  tdTermMonths: '定存期數（月）',
   cardAccountId: '綁定信用卡',
   totalInstallments: '總期數',
   postedInstallments: '已入帳期數',
@@ -152,8 +157,9 @@ function computeChangedFields(conflict: SyncConflict): Array<{ label: string; lo
     if (JSON.stringify(lv ?? null) === JSON.stringify(sv ?? null)) continue;
     diffs.push({
       label: FIELD_LABELS[key] || key,
-      localVal: formatDiffVal(lv),
-      serverVal: formatDiffVal(sv),
+      // v2.34.0: 帳號只顯示末 4 碼
+      localVal: key === 'bankAccountNo' && lv ? maskBankAccountNo(String(lv)) : formatDiffVal(lv),
+      serverVal: key === 'bankAccountNo' && sv ? maskBankAccountNo(String(sv)) : formatDiffVal(sv),
     });
   }
   return diffs;
