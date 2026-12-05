@@ -38,6 +38,7 @@ import {
 import { bindQuickTemplatesAndAutocompleteEvents, closeAutocompleteDropdown } from './ui/quickTemplatesUi';
 import { assetsModule, openAccountTransferModal, openSavingsAccountModal } from './ui/assetEntries';
 import { bindDeferredUiRecovery, lazyModule, openDeferred, renderDeferred } from './ui/deferredUi';
+import { attachFxConverter, attachFxConverterById } from './ui/fxConvert';
 import { memoModule } from './ui/memoWidgets';
 import {
   bindAffordabilityEntries, bindStockScreenshotEntry, initAiAsk, initAiMeterPhoto, openAffordability, openAiAsk,
@@ -871,6 +872,19 @@ function bindEvents(ctx: UiContext): void {
 
   // v2.2.0 簡潔版「記一筆」底部面板（沿用 #expenseForm，搬進面板）
   const expenseForm = el<HTMLFormElement>('expenseForm');
+  // v2.36.0: 金額欄位的幣別換算（記一筆、明細金額篩選、每月預算）
+  {
+    const amountInput = el<HTMLInputElement>('amountInput');
+    attachFxConverter(amountInput, {
+      ctx,
+      targetCurrency: () => ctx.state.logCurrency || 'TWD',
+      note: { input: el<HTMLInputElement>('noteInput'), maxLength: 200 },
+      panelAfter: amountInput.parentElement!,
+    });
+    for (const id of ['ledgerMinAmountInput', 'ledgerMaxAmountInput', 'budgetInput']) {
+      attachFxConverterById(id, { ctx, targetCurrency: () => 'TWD' });
+    }
+  }
   const quickAddBackdrop = el('quickAddBackdrop');
   const QA_SEG_FOR_TYPE: Record<string, string> = {
     日常花費: '日常花費',

@@ -48,6 +48,8 @@ import {
   renderTimeDepositLine,
 } from './bankAccountUi';
 import { isCashLikeAssetFields } from '../../../shared/validation';
+import { attachFxConverterById } from './fxConvert';
+import { formatFxRateNumber } from '../../../shared/currency';
 
 function resolveAssetsScope(ctx: UiContext): string {
   const ledgers = getActiveLedgers(ctx);
@@ -966,6 +968,7 @@ export function openSavingsAccountModal(
   el<HTMLSelectElement>('svLedger').addEventListener('change', (e) =>
     svBank.setLedger((e.target as HTMLSelectElement).value)
   );
+  attachFxConverterById('svBase', { ctx, targetCurrency: () => el<HTMLSelectElement>('svCurr').value });
 }
 
 export function openSavingsAdjustmentModal(ctx: UiContext, account: AssetItem): void {
@@ -1026,6 +1029,9 @@ export function openSavingsAdjustmentModal(ctx: UiContext, account: AssetItem): 
   submitBtn.className = 'btn btn-primary btn-block';
   submitBtn.textContent = '新增存入紀錄';
   form.appendChild(submitBtn);
+  attachFxConverterById('adjAmt', {
+    ctx, root: form, targetCurrency: () => freshAccount.currency, noteId: 'adjNote', noteMaxLength: 200,
+  });
 
   const updateModeUi = () => {
     depBtn.classList.toggle('active', mode === 'deposit');
@@ -1349,6 +1355,11 @@ export function openAccountTransferModal(
   let targetAmtTouched = false;
 
   const findAcc = (id: string) => accounts.find((a) => a.id === id);
+  const fromCurrency = () => findAcc(fromSel.value)?.currency || 'TWD';
+  const toCurrency = () => findAcc(toSel.value)?.currency || 'TWD';
+  attachFxConverterById('trAmt', { ctx, targetCurrency: fromCurrency, noteId: 'trNote', noteMaxLength: 150 });
+  attachFxConverterById('trTargetAmt', { ctx, targetCurrency: toCurrency, noteId: 'trNote', noteMaxLength: 150 });
+  attachFxConverterById('trFee', { ctx, targetCurrency: fromCurrency });
 
   const updatePreview = (autoFillTarget = false) => {
     const fromAcc = findAcc(fromSel.value);
@@ -1414,7 +1425,17 @@ export function openAccountTransferModal(
         ? `<div style="color:var(--text-muted)">目前合計參考：${fmtMoney(getAccountCurrentTwd(fromAcc), ctx.state.masked)} / ${fmtMoney(getAccountCurrentTwd(toAcc), ctx.state.masked)}</div>`
         : '';
 
-    previewBox.innerHTML = fromLine + toLine + feeLine + crossLedgerHint + twdHint;
+    // v2.36.0: 外幣兌換時顯示實際成交匯率與設定匯率的差距
+    let dealLine = '';
+    if (crossCurr && hasAmt && toAmt > 0 && rawCross > 0) {
+      const deal = toAmt / rawAmt;
+      const diffPct = roundTo(((deal - rawCross) / rawCross) * 100, 2);
+      dealLine = ctx.state.masked
+        ? ''
+        : `<div style="color:var(--text-secondary)">實際成交匯率 1 ${escapeHtml(fromAcc.currency)} = ${escapeHtml(formatFxRateNumber(deal))} ${escapeHtml(toAcc.currency)}（與設定匯率差 ${diffPct > 0 ? '+' : ''}${diffPct}%）</div>`;
+    }
+
+    previewBox.innerHTML = fromLine + toLine + feeLine + dealLine + crossLedgerHint + twdHint;
   };
 
   swapBtn.addEventListener('click', () => {
@@ -1800,8 +1821,16 @@ export function openAssetModal(
       ticker: el<HTMLInputElement>('asTicker').value.trim(),
       unitPrice: Number(el<HTMLInputElement>('asPrice').value || 1),
     });
+  attachFxConverterById('asQty', { ctx, root: form, targetCurrency: () => el<HTMLSelectElement>('asCurr').value });
   const syncCashVisibility = () => {
     cashBox.style.display = isCashLikeForm() ? 'block' : 'none';
+    // 換算只適用於以金額計的項目（單價為 1、沒有代號），股數不換算
+    const qtyFx = form.querySelector<HTMLButtonElement>('#asQty ~ .fx-convert-btn');
+    if (qtyFx) {
+      const amountLike =
+        Number(el<HTMLInputElement>('asPrice').value || 1) === 1 && !el<HTMLInputElement>('asTicker').value.trim();
+      qtyFx.hidden = !amountLike;
+    }
   };
 
   // Optional auto-amortizing loan section (shown only when majorType === '負債')

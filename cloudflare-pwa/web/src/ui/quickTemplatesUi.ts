@@ -10,6 +10,7 @@ import {
   validateQuickTemplateInput,
 } from '../../../shared/validation';
 import { bindSubmit, closeModal, el, fmtMoney, fmtNum, openModal, showToast } from './helpers';
+import { attachFxConverter } from './fxConvert';
 import { getActiveLedgers, resolveActiveLedger } from './ledgerUi';
 import {
   getTodayYmd,
@@ -380,6 +381,8 @@ export function openQuickTemplateModal(
     rowAmt.appendChild(makeField('金額（選填）', amtInp));
     rowAmt.appendChild(makeField('幣別', currSel));
     form.appendChild(rowAmt);
+    // 範本會重複使用，換算資訊不寫進備註
+    attachFxConverter(amtInp, { ctx, targetCurrency: () => currSel.value });
     form.appendChild(makeField('項目名稱', itemInp));
 
     const accSel = document.createElement('select');

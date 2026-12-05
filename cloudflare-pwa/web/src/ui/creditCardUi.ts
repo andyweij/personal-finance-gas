@@ -28,6 +28,7 @@ import {
   openModal,
   showToast,
 } from './helpers';
+import { attachFxConverter } from './fxConvert';
 import { buildLedgerSelectField, getActiveLedgers } from './ledgerUi';
 import type { UiContext } from './state';
 
@@ -139,6 +140,7 @@ export function openCreditCardModal(
   rowCurrLimit.appendChild(makeField('帳單幣別', currSel));
   rowCurrLimit.appendChild(makeField('信用額度（選填）', limitInp));
   form.appendChild(rowCurrLimit);
+  attachFxConverter(limitInp, { ctx, targetCurrency: () => currSel.value });
 
   const billingDayInp = document.createElement('input');
   billingDayInp.type = 'number';
@@ -446,6 +448,10 @@ export function openPayCreditCardModal(ctx: UiContext, summary: CreditCardSummar
   row2.appendChild(makeField('手續費（選填）', feeInp));
   row2.appendChild(makeField('備註（選填）', noteInp));
   form.appendChild(row2);
+  const payCurrency = () => fromAccounts.find((a) => a.id === fromSel.value)?.currency || 'TWD';
+  attachFxConverter(amtInp, { ctx, targetCurrency: payCurrency, note: { input: noteInp, maxLength: 120 } });
+  attachFxConverter(cardCreditInp, { ctx, targetCurrency: () => card.currency });
+  attachFxConverter(feeInp, { ctx, targetCurrency: payCurrency });
 
   const submitBtn = document.createElement('button');
   submitBtn.type = 'submit';
@@ -665,6 +671,7 @@ export function openInstallmentPlanModal(
   row2.appendChild(makeField('分期總金額', totalInp));
   row2.appendChild(makeField('幣別', currSel));
   form.appendChild(row2);
+  attachFxConverter(totalInp, { ctx, targetCurrency: () => currSel.value });
 
   const instCountInp = document.createElement('input');
   instCountInp.type = 'number';

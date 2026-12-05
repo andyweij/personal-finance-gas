@@ -25,6 +25,7 @@ import {
   showToast,
   TRASH_SVG, fmtPct, bindSubmit } from './helpers';
 import { renderDividendCalendarCard } from './dividendCalendarUi';
+import { attachFxConverterById } from './fxConvert';
 import { renderRebalanceCard } from './rebalanceUi';
 import { renderReorderList } from './reorderHelper';
 import { renderStockChartCard } from './stockCharts';
@@ -2149,6 +2150,9 @@ export function openStockTradeModal(
   form.appendChild(warnBox);
 
   form.appendChild(makeInputField('備註（選填）', 'trNote', 'text', '', isBuy ? '例如：定期定額、逢低加碼' : '例如：部分獲利了結'));
+  for (const id of ['trAmount', 'trFee']) {
+    attachFxConverterById(id, { ctx, root: form, targetCurrency: () => curr, noteId: 'trNote', noteMaxLength: 200 });
+  }
 
   form.appendChild(
     buildSavingsLinkSection(
@@ -2458,6 +2462,9 @@ export function openStockDividendModal(ctx: UiContext, asset: AssetItem): void {
   form.appendChild(previewBox);
 
   form.appendChild(makeInputField('備註（選填）', 'dvNote', 'text', '', '例如：2026 Q2 配息'));
+  for (const id of ['dvCashVal', 'dvCashFee']) {
+    attachFxConverterById(id, { ctx, root: form, targetCurrency: () => curr, noteId: 'dvNote', noteMaxLength: 200 });
+  }
 
   const cashValInp = cashValField.querySelector<HTMLInputElement>('input')!;
   const cashValLbl = cashValField.querySelector<HTMLLabelElement>('label')!;

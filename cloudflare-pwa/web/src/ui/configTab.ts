@@ -29,6 +29,7 @@ import {
   makeSelectField,
   openModal,
   showToast, bindSubmit } from './helpers';
+import { attachFxConverterById } from './fxConvert';
 import { buildLedgerSelectField, getActiveLedgers, renderLedgerSwitcherBar } from './ledgerUi';
 import { renderSinkingLinkField } from './logTab';
 import { getSinkingProgress } from '../../../shared/sinkingProgress';
@@ -302,6 +303,8 @@ export function openRecurringModal(ctx: UiContext, existing: RecurringItem | nul
     : enabledCurrs;
   r2.appendChild(makeSelectField('幣別', 'recCurr', recCurrOpts, existing?.currency || 'TWD'));
   form.appendChild(r2);
+  // 固定收支每月重複入帳，換算資訊不寫進備註（匯率每月不同）
+  attachFxConverterById('recAmt', { ctx, root: form, targetCurrency: () => el<HTMLSelectElement>('recCurr').value });
 
   const r3 = document.createElement('div');
   r3.className = 'row-2';
@@ -588,6 +591,7 @@ export function openSinkingModal(ctx: UiContext, existing: SinkingFundItem | nul
   r2.appendChild(makeInputField('預估總金額 (TWD)', 'sfAmt', 'number', existing?.totalAmount ?? '', '60000', true));
   r2.appendChild(makeInputField('分攤月數（如 3/6/12/24）', 'sfMonths', 'number', existing?.months ?? 12, '12', true));
   form.appendChild(r2);
+  attachFxConverterById('sfAmt', { ctx, root: form, targetCurrency: () => 'TWD' });
 
   const preview = document.createElement('div');
   preview.className = 'tnum';

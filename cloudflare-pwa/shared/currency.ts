@@ -172,3 +172,62 @@ export function computeTransferSourceAmount(
   const exact = targetAmount * resolveFxRate(toCurrency, fxSource) / resolveFxRate(fromCurrency, fxSource);
   return Math.ceil(roundTo(exact * units, 8)) / units;
 }
+
+/** v2.36.0: 1 單位 from 可換多少 to（以各幣對台幣匯率交叉計算）。 */
+export function crossRate(from: string, to: string, fxSource: FxRateSource): number {
+  const f = String(from || 'TWD').toUpperCase();
+  const t = String(to || 'TWD').toUpperCase();
+  if (f === t) return 1;
+  return resolveFxRate(f, fxSource) / resolveFxRate(t, fxSource);
+}
+
+/**
+ * v2.36.0: 換算金額，依 to 幣別的小數位數四捨五入。`rateOverride` 為實際成交匯率（1 from = ? to）。
+ * 同幣別直接回傳原值；匯率或金額無效時丟出錯誤。
+ */
+export function convertCurrencyAmount(
+  amount: number, from: string, to: string, fxSource: FxRateSource, rateOverride?: number
+): number {
+  if (!Number.isFinite(amount)) throw new Error('請輸入有效的金額。');
+  const f = String(from || 'TWD').toUpperCase();
+  const t = String(to || 'TWD').toUpperCase();
+  if (f === t) return amount;
+  const rate = rateOverride !== undefined ? rateOverride : crossRate(f, t, fxSource);
+  if (!Number.isFinite(rate) || rate <= 0) throw new Error('匯率需大於 0。');
+  return roundTo(amount * rate, getCurrencyDecimals(t));
+}
+
+/** 匯率顯示：小於 0.1 時多留幾位，例如 1 JPY = 0.0322 USD。 */
+export function formatFxRateNumber(rate: number): string {
+  if (!Number.isFinite(rate)) return '—';
+  const digits = rate >= 100 ? 2 : rate >= 1 ? 4 : rate >= 0.1 ? 4 : 6;
+  return String(roundTo(rate, digits));
+}
+
+export const FX_NOTE_PREFIX = '換算：';
+
+/** v2.36.0: 備註裡的換算資訊，例如「換算：NT$10,000 → ¥46,500（1 TWD = 4.65 JPY）」。 */
+export function formatFxConversionNote(params: {
+  fromAmount: number; fromCurrency: string; toAmount: number; toCurrency: string; rate: number; manual?: boolean;
+}): string {
+  const fmt = (n: number, c: string) => formatCurrencyRaw(n, c, false).replace(/\s+/g, '');
+  const rateText = `1 ${params.fromCurrency.toUpperCase()} = ${formatFxRateNumber(params.rate)} ${params.toCurrency.toUpperCase()}`;
+  return `${FX_NOTE_PREFIX}${fmt(params.fromAmount, params.fromCurrency)} → ${fmt(params.toAmount, params.toCurrency)}（${params.manual ? '實際成交 ' : ''}${rateText}）`;
+}
+
+/**
+ * v2.36.0: 把換算資訊加在備註最後（多行備註用換行，單行輸入框用「｜」分隔）。
+ * `previousLine` 為同一次編輯中上次加入的那段，會被取代而不重複；超過 `maxLength` 時回傳 null（不寫入）。
+ */
+export function applyFxConversionNote(
+  note: string, line: string, maxLength: number, previousLine?: string | null, separator = '\n'
+): string | null {
+  const parts = String(note || '').split(separator).map((p) => (separator === '\n' ? p.replace(/\s+$/, '') : p.trim()));
+  if (previousLine) {
+    const idx = parts.lastIndexOf(previousLine);
+    if (idx >= 0) parts.splice(idx, 1);
+  }
+  while (parts.length && parts[parts.length - 1].trim() === '') parts.pop();
+  const next = [...parts, line].join(separator);
+  return next.length > maxLength ? null : next;
+}

@@ -21,6 +21,7 @@ import {
   openModal,
   showToast,
 } from './helpers';
+import { attachFxConverter } from './fxConvert';
 import { getActiveLedgers } from './ledgerUi';
 import type { UiContext } from './state';
 
@@ -289,6 +290,9 @@ export function openCreateSplitModal(
   noteInp.placeholder = '例如：中信卡代刷、Line Pay 轉帳';
   if (prefill) noteInp.value = prefill.note;
   form.appendChild(makeField('備註（選填）', noteInp));
+  for (const inp of [totalInp, myShareInp]) {
+    attachFxConverter(inp, { ctx, targetCurrency: () => currSel.value, note: { input: noteInp, maxLength: 200 } });
+  }
 
   // Live conservation preview
   const previewBox = document.createElement('div');
@@ -598,6 +602,7 @@ export function openSettleSplitModal(ctx: UiContext, rec: SplitReceivable): void
   noteInp.maxLength = 120;
   noteInp.placeholder = '例如：Line Pay 轉回、現金收回';
   form.appendChild(makeField('收款備註（選填）', noteInp));
+  attachFxConverter(amtInp, { ctx, targetCurrency: () => curr, note: { input: noteInp, maxLength: 120 } });
 
   const submitBtn = document.createElement('button');
   submitBtn.type = 'submit';
