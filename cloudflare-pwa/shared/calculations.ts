@@ -425,7 +425,7 @@ export function isCashFlowConsumption(type: string): boolean {
     || type === CASHFLOW_TYPES.DAILY_EXPENSE || type === CASHFLOW_TYPES.TAX_LARGE;
 }
 
-function isAfterSavingsAnchor(
+export function isAfterSavingsAnchor(
   recordDate: string,
   recordCreatedAt: string,
   anchorDate?: string | null,

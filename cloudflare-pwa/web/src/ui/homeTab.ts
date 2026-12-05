@@ -1,3 +1,4 @@
+import { summarizeCashAccounts } from '../../../shared/cashAccounts';
 import { renderCashflowForecast } from './cashflowForecastUi';
 import { openAccountTransferModal } from './assetEntries';
 /**
@@ -186,6 +187,19 @@ function renderHomeExpenseCategories(ctx: UiContext, logs: CashFlowLog[]): void 
 }
 
 /** v2.2.0 簡潔版資產頁的「投資持股」入口列 */
+/** v2.35.0: 簡潔版資產頁「現金與活存」列（帳本範圍同資產頁） */
+export function renderSimpleAccountsRow(ctx: UiContext): void {
+  const valueEl = document.getElementById('simpleAccountsValue');
+  if (!valueEl) return;
+  const snap = ctx.engine.getSnapshot();
+  const raw = ctx.state.assetsLedgerScope || 'net_worth';
+  const scope =
+    raw === 'net_worth' || raw === 'all' || (snap.ledgers || []).some((l) => l.id === raw && !l.deletedAt) ? raw : 'net_worth';
+  const { count, totalTwd } = summarizeCashAccounts(snap, scope);
+  el('simpleAccountsCount').textContent = count ? `${count} 個帳戶` : '';
+  valueEl.textContent = count ? fmtMoney(totalTwd, ctx.state.masked) : '';
+}
+
 export function renderSimpleStocksRow(ctx: UiContext): void {
   const valueEl = document.getElementById('simpleStocksValue');
   if (!valueEl) return;

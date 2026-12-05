@@ -125,6 +125,12 @@ export const FEATURE_ENTRIES = [
     simple: { kind: 'nav', tab: 'assets' },
   },
   {
+    id: 'cash_accounts',
+    label: '現金與活存帳戶',
+    classic: { tab: 'assets', elementId: 'savingsViewAllBtn' },
+    simple: { kind: 'element', tab: 'assets', elementId: 'simpleAccountsRow' },
+  },
+  {
     id: 'cashflow_forecast',
     label: '未來 30 天預計現金流',
     classic: { tab: 'assets', elementId: 'assetsForecast' },

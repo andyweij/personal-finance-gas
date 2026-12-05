@@ -49,7 +49,11 @@ export type ReorderSectionKey =
 export interface AppUiState {
   masked: boolean;
   /** v2.2.0: 'home' and 'more' exist only in the 簡潔版 */
-  activeTab: 'home' | 'log' | 'overview' | 'assets' | 'stocks' | 'tools' | 'more';
+  activeTab: 'home' | 'log' | 'overview' | 'assets' | 'stocks' | 'tools' | 'more' | 'accounts';
+  /** v2.35.0: 現金與活存頁目前打開的帳戶（null = 帳戶列表） */
+  accountsSelectedId: string | null;
+  /** v2.35.0: 帳戶明細的往來紀錄月份 YYYY-MM（null = 本月） */
+  accountsMonth: string | null;
   logSubtab: 'entry' | 'ledger';
   ledgerMode: 'list' | 'calendar';
   ledgerPage: number;
