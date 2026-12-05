@@ -60,7 +60,7 @@ import { initBottomNavScrub } from './ui/tabBarScrub';
 import { openHelpGuideModal } from './ui/helpGuideEntry';
 import { initFloatingCalculator, openCalculatorFor } from './ui/calculatorUi';
 import { readLastAutoRefresh, shouldAutoRefreshQuotes, writeLastAutoRefresh } from './ui/quoteRefresh';
-import { renderHomeTab, renderSimpleStocksRow } from './ui/homeTab';
+import { renderHomeTab, renderSimpleAccountsRow, renderSimpleStocksRow } from './ui/homeTab';
 import { bindBudgetScopeForm, readBudgetScopeForm } from './ui/budgetScopeUi';
 import { bindMoreTabEvents, renderMoreTab } from './ui/moreTab';
 import { initPet, petOnEntrySaved, petOnTabChange, setPetActions } from './ui/petUi';
@@ -92,6 +92,7 @@ import { applyAuthMetaToState, createDefaultLedgerSearchState } from './ui/state
 const conflictsModule = lazyModule(() => import('./ui/conflictUi'));
 const stocksModule = lazyModule(() => import('./ui/stocksTab'));
 const overviewModule = lazyModule(() => import('./ui/overviewTab'));
+const accountsModule = lazyModule(() => import('./ui/accountsTab'));
 const configModule = lazyModule(() => import('./ui/configTab'));
 const utilityModule = lazyModule(() => import('./ui/utilityTab'));
 const cashSplitModule = lazyModule(() => import('./ui/cashSplitUi'));
@@ -200,7 +201,7 @@ type AppTab = AppUiState['activeTab'];
 let maybeAutoRefreshQuotes: () => void = () => {};
 // v2.2.0: apply the stored 介面版本 before anything renders, so the 經典版 layout never flashes first
 document.documentElement.dataset.ui = readUiVariant(localStorage);
-const ALL_TABS: AppTab[] = ['home', 'log', 'overview', 'assets', 'stocks', 'tools', 'more'];
+const ALL_TABS: AppTab[] = ['home', 'log', 'overview', 'assets', 'stocks', 'tools', 'more', 'accounts'];
 const dirtyTabs = new Set<AppTab>(ALL_TABS);
 let renderTabImpl: ((tab: AppTab) => void) | null = null;
 
@@ -391,6 +392,8 @@ async function bootstrap(): Promise<void> {
     logCategory: '餐飲',
     logLinkedAccountId: null,
     logLinkedAccountTouched: false,
+    accountsSelectedId: null,
+    accountsMonth: null,
     savingsExpanded: false,
     idleMinutes: [0, 5, 15, 30, 60].includes(parsedIdle) ? parsedIdle : 5,
     lastActivityAt: Date.now(),
@@ -574,7 +577,10 @@ async function bootstrap(): Promise<void> {
       renderDeferred(el('tab-assets'), assetsModule, isActive, (ui) => {
         ui.renderAssetsTab(ctx);
         renderSimpleStocksRow(ctx);
+        renderSimpleAccountsRow(ctx);
       });
+    } else if (tab === 'accounts') {
+      renderDeferred(el('tab-accounts'), accountsModule, isActive, (ui) => ui.renderAccountsTab(ctx));
     } else if (tab === 'stocks') {
       renderDeferred(el('tab-stocks'), stocksModule, isActive, (ui) => ui.renderStocksTab(ctx));
     } else {
@@ -759,6 +765,10 @@ function bindEvents(ctx: UiContext): void {
   const TAB_LABELS: Partial<Record<AppTab, string>> = { home: '首頁', log: '明細', stocks: '持股', assets: '資產', more: '更多' };
   // v2.2.0 簡潔版：從哪一頁點進總覽／持股／工具，返回鍵就回到那一頁
   let simpleReturnTab: AppTab | null = null;
+  // v2.35.0: 現金與活存頁的「返回」回到進來的那一頁（兩個版本都適用）
+  let accountsReturnTab: AppTab | null = null;
+  /** 經典版底部導覽沒有的分頁，亮它所屬的那一格 */
+  const classicHighlight = (tab: AppTab): AppTab => (tab === 'accounts' ? 'assets' : tab);
 
   const showTab = (tab: AppTab) => {
     if (ctx.state.activeTab !== tab) void flushLedgerDeletes(ctx);
@@ -768,7 +778,7 @@ function bindEvents(ctx: UiContext): void {
     ctx.state.activeTab = tab;
     renderTabIfDirty(tab); // v1.8.15: tabs are rendered lazily
     if (tab === 'stocks') maybeAutoRefreshQuotes();
-    navButtons.forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+    navButtons.forEach((b) => b.classList.toggle('active', b.dataset.tab === classicHighlight(tab)));
     const highlighted = simpleNavHighlight(tab);
     simpleNavButtons.forEach((b) => b.classList.toggle('active', b.dataset.simpleTab === highlighted));
     el('simpleMoreBtn').classList.toggle('active', highlighted === 'more');
@@ -787,13 +797,19 @@ function bindEvents(ctx: UiContext): void {
     navEl: el('bottomNav'),
     buttons: navButtons,
     pillEl: el('navPill'),
-    getActiveIndex: () => Math.max(0, tabOrder.indexOf(ctx.state.activeTab)),
+    getActiveIndex: () => Math.max(0, tabOrder.indexOf(classicHighlight(ctx.state.activeTab))),
     onSelectIndex: (idx) => activateTabByIndex(idx),
   });
 
   ctx.navigateToTab = (tab) => {
     const variant = getCurrentUiVariant();
     const target = resolveTabForVariant(tab, variant);
+    if (target === 'accounts' && ctx.state.activeTab !== 'accounts') {
+      accountsReturnTab = ctx.state.activeTab;
+      ctx.state.accountsSelectedId = null;
+      ctx.state.accountsMonth = null;
+      dirtyTabs.add('accounts');
+    }
     if (variant === 'simple') {
       document.getElementById('quickAddBackdrop')?.classList.remove('open');
       if (SIMPLE_SECONDARY_PARENT[target]) {
@@ -829,6 +845,19 @@ function bindEvents(ctx: UiContext): void {
     btn.addEventListener('click', () => {
       const current = ctx.state.activeTab;
       ctx.navigateToTab(simpleReturnTab || SIMPLE_SECONDARY_PARENT[current] || 'home');
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-accounts-back]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (ctx.state.accountsSelectedId) {
+        ctx.state.accountsSelectedId = null;
+        ctx.state.accountsMonth = null;
+        dirtyTabs.add('accounts');
+        renderTabIfDirty('accounts');
+        window.scrollTo({ top: 0 });
+        return;
+      }
+      ctx.navigateToTab(accountsReturnTab || 'assets');
     });
   });
   document.querySelectorAll<HTMLButtonElement>('[data-goto-tab]').forEach((btn) => {
@@ -966,6 +995,7 @@ function bindEvents(ctx: UiContext): void {
       expenseForm.style.display = ctx.state.logSubtab === 'entry' ? '' : 'none';
     }
     simpleReturnTab = null;
+    accountsReturnTab = null;
     for (const tab of ALL_TABS) dirtyTabs.add(tab);
     showTab(resolveTabForVariant(ctx.state.activeTab, variant));
     if (variant === 'classic') window.requestAnimationFrame(() => navScrub.syncPill(false));

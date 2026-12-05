@@ -26,6 +26,7 @@ export const CLASSIC_TABS: AppTab[] = ['log', 'overview', 'assets', 'stocks', 't
 export const SIMPLE_SECONDARY_PARENT: Partial<Record<AppTab, AppTab>> = {
   overview: 'home',
   tools: 'more',
+  accounts: 'assets',
 };
 
 export function normalizeUiVariant(raw: unknown): UiVariant {

@@ -4068,3 +4068,27 @@ input.ai-filled { box-shadow: 0 0 0 3px var(--primary-soft); transition: box-sha
   cursor: pointer;
 }
 .bank-info-line .tnum { overflow-wrap: anywhere; }
+
+/* v2.35.0: 現金與活存頁 */
+.accounts-subhead { display: flex; align-items: center; gap: 6px; min-height: 44px; }
+.accounts-total .big-num { margin: 4px 0 8px; }
+.accounts-currency-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; font-size: 13px; color: var(--text-secondary); }
+.accounts-currency-row { display: flex; justify-content: space-between; gap: 8px; }
+.accounts-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.account-card { display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.account-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.account-card-name { font-weight: 600; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.account-card-bal { text-align: right; font-weight: 700; white-space: nowrap; }
+.account-card-bal small { display: block; font-weight: 400; font-size: 11px; color: var(--text-secondary); }
+.account-card-meta { margin-top: 6px; font-size: 12px; color: var(--text-secondary); display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.account-card-warn { margin-top: 6px; font-size: 12px; color: var(--warning); }
+.account-detail-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.account-activity-row { display: flex; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 0.5px solid var(--sep); }
+.account-activity-row:last-child { border-bottom: none; }
+.account-activity-row.clickable { cursor: pointer; }
+.account-activity-main { min-width: 0; flex: 1; }
+.account-activity-title { font-size: 14px; overflow-wrap: anywhere; }
+.account-activity-sub { font-size: 11px; color: var(--text-secondary); }
+.account-activity-amt { text-align: right; white-space: nowrap; font-size: 14px; }
+.account-activity-amt small { display: block; font-size: 11px; color: var(--text-secondary); }
+.account-activity-row.pre-anchor { opacity: 0.6; }

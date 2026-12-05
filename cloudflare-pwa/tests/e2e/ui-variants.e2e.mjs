@@ -645,6 +645,42 @@ async function checkCashflowForecast(context, page, variant) {
   }
 }
 
+// v2.35.0: 現金與活存頁 — from 資產 and from a forecast warning; list → detail → back, no horizontal scroll on phones
+async function checkCashAccounts(page, variant) {
+  const classic = variant === 'classic';
+  const noHScroll = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+  await page.click(classic ? '#bottomNav [data-tab="assets"]' : '#simpleNav [data-simple-tab="assets"]');
+  await page.click(classic ? '#savingsViewAllBtn' : '#simpleAccountsRow');
+  await page.locator('#accountsList').waitFor({ state: 'visible' });
+  check(`${variant}: accounts page opens from assets`, (await activeTab(page)) === 'tab-accounts');
+  const listText = await page.textContent('#accountsList');
+  check(`${variant}: accounts list shows accounts and the 30-day warning`,
+    listText.includes('預警測試活存') && listText.includes('備用活存') && listText.includes('未來 30 天'));
+  check(`${variant}: assets nav stays highlighted on the accounts page`, await page.evaluate((c) =>
+    document.querySelector(c ? '#bottomNav [data-tab="assets"]' : '#simpleNav [data-simple-tab="assets"]')?.classList.contains('active') === true, classic));
+  check(`${variant}: accounts list does not widen the page`, await noHScroll());
+  await page.click('#accountsList [data-account-id="forecast-bank"]');
+  await page.locator('#accountDetailCard').waitFor({ state: 'visible' });
+  check(`${variant}: tapping a card opens the account detail`,
+    (await page.textContent('#accountsTitle')) === '預警測試活存' && await isVisible(page, 'accountActivityCard'));
+  check(`${variant}: account detail does not widen the page`, await noHScroll());
+  await page.click('#tab-accounts [data-accounts-back]');
+  check(`${variant}: back returns to the account list`, await isVisible(page, 'accountsList'));
+  await page.click('#tab-accounts [data-accounts-back]');
+  check(`${variant}: back again returns to assets`, (await activeTab(page)) === 'tab-assets');
+
+  const warning = classic ? '#logForecastWarnings' : '#homeForecastWarnings';
+  await page.click(classic ? '#bottomNav [data-tab="log"]' : '#simpleNav [data-simple-tab="home"]');
+  await page.locator(warning).getByRole('button', { name: '查看帳戶' }).click();
+  await page.locator('#accountDetailCard').waitFor({ state: 'visible' });
+  check(`${variant}: forecast warning links to the account detail`,
+    (await activeTab(page)) === 'tab-accounts' && (await page.textContent('#accountsTitle')) === '預警測試活存');
+  await page.click('#tab-accounts [data-accounts-back]');
+  await page.click('#tab-accounts [data-accounts-back]');
+  check(`${variant}: back from a linked detail returns to where it was opened`,
+    (await activeTab(page)) === (classic ? 'tab-log' : 'tab-home'));
+}
+
 async function checkBillAlertSetting(page, variant) {
   let prefs = { dailyReminder: true, reminderHour: 21, budgetAlert: true, billAlert: true };
   await page.evaluate(() => {
@@ -951,6 +987,7 @@ try {
     await checkPetTalk(page, 'classic');
     await checkLedgerViews(page, 'classic');
     await checkCashflowForecast(context, page, 'classic');
+    await checkCashAccounts(page, 'classic');
     await checkBillAlertSetting(page, 'classic');
     await checkAffordability(context, page, 'classic');
     await checkStockScreenshot(page, 'classic');
@@ -1100,6 +1137,7 @@ try {
     check('simple: home back to current month', !(await isVisible(page, 'homeCurrentMonthBtn')) && await page.textContent('#homeHeroTitle') === currentTitle);
     await checkLedgerViews(page, 'simple');
     await checkCashflowForecast(context, page, 'simple');
+    await checkCashAccounts(page, 'simple');
     await checkBillAlertSetting(page, 'simple');
     await checkAffordability(context, page, 'simple');
     await checkStockScreenshot(page, 'simple');

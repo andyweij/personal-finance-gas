@@ -39,6 +39,17 @@ export function renderCashflowForecast(
       message.textContent += '（含未結帳卡費估計）';
     }
     warning.appendChild(message);
+    // v2.35.0: 連到該帳戶的明細頁
+    const detail = document.createElement('button');
+    detail.type = 'button';
+    detail.className = 'btn btn-outline btn-sm';
+    detail.textContent = '查看帳戶';
+    detail.addEventListener('click', () => {
+      ctx.navigateToTab('accounts');
+      ctx.state.accountsSelectedId = account.accountId;
+      ctx.renderAll();
+    });
+    warning.appendChild(detail);
     if (!ctx.engine.isLedgerReadOnly(ledger.id)) {
       const button = document.createElement('button');
       button.type = 'button';

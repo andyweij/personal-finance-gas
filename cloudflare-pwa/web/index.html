@@ -617,6 +617,15 @@
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
       </button>
 
+      <button type="button" class="card compact simple-stocks-row" id="simpleAccountsRow" data-goto-tab="accounts">
+        <span class="home-link-text">
+          <span class="home-link-title">現金與活存 <span class="muted" id="simpleAccountsCount"></span></span>
+          <span class="muted tnum" id="simpleAccountsSub">各帳戶餘額、往來紀錄與定存到期</span>
+        </span>
+        <span class="simple-stocks-value tnum" id="simpleAccountsValue">NT$ --</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+      </button>
+
       <div class="asset-action-grid">
         <button type="button" class="btn btn-primary btn-sm" id="addSavingsBtn">+ 新增活存</button>
         <button type="button" class="btn btn-tinted btn-sm" id="addAssetBtn">+ 新增資產</button>
@@ -641,6 +650,7 @@
           <span class="section-heading-right">
             <span class="tnum" id="assetsSavingsTotalLabel">合計 NT$ --</span>
             <button type="button" class="section-sort-btn" id="reorderSavingsBtn" style="display:none">⇅ 排序</button>
+            <button type="button" class="section-sort-btn" id="savingsViewAllBtn" data-goto-tab="accounts">查看全部 ›</button>
           </span>
         </div>
         <div class="list-group" id="savingsAccountsList"></div>
@@ -777,6 +787,19 @@
 
       <div class="stocks-list" id="stocksPortfolioList"></div>
       <div class="stocks-list" id="stocksWatchlistList" style="display:none"></div>
+    </section>
+
+    <!-- ==================== v2.35.0: 現金與活存（由資產頁、更多進入，不在底部導覽） ==================== -->
+    <section class="tab-view" id="tab-accounts">
+      <div class="accounts-subhead">
+        <button type="button" class="simple-back" data-accounts-back aria-label="返回">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+          <span id="accountsBackLabel">返回</span>
+        </button>
+        <span class="simple-subhead-title" id="accountsTitle">現金與活存</span>
+      </div>
+      <div class="ledger-bar" id="accountsLedgerBar"></div>
+      <div id="accountsContent"></div>
     </section>
 
     <!-- ==================== TAB 5: 工具（固定收支 / 大額攤提 / 水電分攤） ==================== -->
