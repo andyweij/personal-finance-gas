@@ -3629,6 +3629,8 @@ body.memo-sheet-open { overflow: hidden; }
 .pet-frame.on { opacity: 1; }
 /* v2.14.1: 橫向的圖（趴著睡、側身跳）畫在 1.5 倍寬的畫布上，左右各超出 25% */
 .pet-frame.wide { left: -25%; right: auto; width: 150%; }
+/* v2.38.0: 雙飛劍繞圈畫在 2.5 倍寬的畫布上，左右各超出 75% */
+.pet-frame.xwide { left: -75%; right: auto; width: 250%; }
 .pet-sprite.mirrored .pet-frame { transform: scaleX(-1); }
 .pet-sprite.breathing { animation: petBreathe 2.8s ease-in-out infinite; }
 .pet-sprite.sleeping { animation: petBreathe 4.2s ease-in-out infinite; }

@@ -139,7 +139,7 @@ interface AffordabilityStats {
 export interface AffordabilityAdviceRequest {
   category: string;
   style: PetTalkStyle;
-  pet: 'pug' | 'shiba';
+  pet: 'pug' | 'shiba' | 'chen';
   scenarios: AffordabilityStats[];
 }
 
@@ -190,7 +190,7 @@ export function sanitizeAffordabilityAdviceRequest(raw: unknown): AffordabilityA
   return {
     category,
     style: input.style === 'strict' ? 'strict' : 'gentle',
-    pet: input.pet === 'shiba' ? 'shiba' : 'pug',
+    pet: input.pet === 'shiba' || input.pet === 'chen' ? input.pet : 'pug',
     scenarios,
   };
 }
@@ -202,7 +202,7 @@ export const GEMINI_AFFORDABILITY_SCHEMA = {
 } as const;
 
 export function affordabilityPrompt(request: AffordabilityAdviceRequest): string {
-  const name = request.pet === 'shiba' ? '柴犬栗栗' : '巴哥犬小平安';
+  const name = request.pet === 'shiba' ? '柴犬栗栗' : request.pet === 'chen' ? 'Q 版少年陳平安' : '巴哥犬小平安';
   const tone = request.style === 'strict' ? '嚴格守財，直接地提醒支出的代價' : '溫柔誇誇，體貼地提醒主人量力而為';
   return [
     `你是${name}，用台灣繁體中文提供買前短評。語氣：${tone}，不羞辱使用者。`,

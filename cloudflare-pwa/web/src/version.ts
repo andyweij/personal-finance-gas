@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.37.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.38.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0035';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0035';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.38.0：新增夥伴「陳平安」（Q 版少年），到「設定 → App 夥伴」切換。會揮手、左右張望，閒著時會抱拳蹲馬步練拳（左右兩套）或盤腿打坐；同步、更新股價時蹲馬步出拳；一陣子沒操作會閉眼打坐，在飄雪中靜坐；記一筆收入或閒著時，初一、十五兩把飛劍會從身側飛出繞他一圈。開了 AI 台詞時，他會從《劍來》的句子與自己的語錄裡挑最合當下預算心情的話說；他說話不會「汪」。只用其他夥伴的話不會多下載他的圖。不需要資料庫遷移。',
+
   'v2.37.0：AI 記帳的連動帳戶更好控制。句子裡說「現金」「不連動」「不扣款」時不連動帳戶；沒提到付款方式時，跟記帳表單目前選的一樣（選「不連動」就不連動）。預覽卡上可直接點選要連動的帳戶或信用卡再記帳。不需要資料庫遷移。',
 
   'v2.36.0：金額欄位旁新增「⇄」換算按鈕，可輸入其他幣別的金額，依設定匯率或實際成交匯率換算後帶入，並可把換算資訊加到備註。適用記一筆、活存存入／轉出、帳戶互轉、信用卡、分期、拆帳、目標與股票交易等表單。帳戶互轉換幣時會顯示實際成交匯率與設定匯率的差距。不需要資料庫遷移。',
