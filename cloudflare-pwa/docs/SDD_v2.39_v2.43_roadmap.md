@@ -14,7 +14,8 @@
 ## 1. 硬性架構準則（全階段共通不變量）
 
 1. **Cloudflare 免費方案預算守恆**：單次 HTTP 請求或單次 Cron 觸發之 D1 查詢數嚴格 `<= 50`（透過 `worker/d1Budget.ts` 驗證；一次 `db.batch([...])` 計 1 次）。本藍圖所有新增欄位皆附掛於既有同步表（`app_settings`、`recurring_items`、`asset_items`），**同步與每小時推播排程皆為 `+0` 額外 D1 查詢**。
-2. **單一向後相容資料庫遷移（`0036`）**：全部 4 個新增欄位統一收斂於 `migrations/0036_budgets_projects_subs_perks.sql`，一律採用 `ALTER TABLE ... ADD COLUMN`（支援秒級無損回滾），並在 `worker/sync.ts` 具備未升級資料庫偵測與友善提示。
+2. **單一向後相容資料庫遷移（`0036`）**：全部 4 個新增欄位統一收斂於 `migrations/0036_budgets_projects_subs_perks.sql`，一律採用 `ALTER TABLE ... ADD COLUMN`（純新增欄位，舊版程式碼可直接忽略；D1 不會自動撤銷遷移，故回滾時只需退回程式碼、欄位保留不影響運作），並在 `worker/sync.ts` 具備未升級資料庫偵測與友善提示。
+   - **取捨說明**：Pkg 2～4 的欄位於 Pkg 1 即一次建立，以換取只跑一次遷移；代價是這些欄位的形狀提早定案。後續工作包若需調整資料結構，仍須另開新遷移（`0037+`），不得回頭修改已套用的 `0036`。
 3. **雙介面版本對齊（Classic & Simple UI Parity）**：凡新增獨立功能入口，同步定義於 `web/src/ui/featureEntries.ts`（簡潔版位於「更多」頁時同步補上 `moreTab.ts` 的 `MORE_ACTIONS`），並通過 `tests/feature-entries.test.ts` 與 `tests/e2e/ui-variants.e2e.mjs`。
 4. **首屏分包守恆（沿用 `v2.33.0` Code Splitting）**：獨立彈窗與重型 Canvas 模組（如專案詳情管理、選卡速查表、年度回顧長圖）一律透過 `deferredUi.ts` 的 `lazyModule(() => import(...))` 按需載入，不膨脹首屏 bundle。
 5. **100% 離線優先與確定性計算**：所有子預算進度、專案標籤彙總、訂閱年化換算、信用卡回饋剩餘額度與年度回顧統計 **100% 由 `shared/` 純函式於本機完成**，不發網路請求、不依賴 AI 算術。
@@ -49,7 +50,7 @@ flowchart TD
 | **Pkg 2**<br>`#專案標籤` 與預算 | `v2.40.0` | 從流水帳備註自動解析 `#標籤`、跨月跨分類與多幣別統計、專案目標預算與封存、記帳 `#` 標籤候選晶片、明細點擊標籤篩選 | `shared/projectTags.ts`, `projectTagsUi.ts`, `logTab.ts`, `featureEntries.ts` | 沿用 `0036` |
 | **Pkg 3**<br>訂閱雷達＋試用推播 | `v2.41.0` | `subtab-recurring` 訂閱雷達儀表板（月均／年化、外幣匯率影響、近期扣款）＋ `trialEndDate` 試用期防提前扣帳保護 ＋ 到期前 3 天／1 天 Web Push | `shared/subscriptionRadar.ts`, `configTab.ts`, `worker/automation.ts`, `shared/pushNotifications.ts`, `worker/push.ts` | 沿用 `0036` |
 | **Pkg 4**<br>刷卡選卡小幫手 | `v2.42.0` | 信用卡回饋規則設定（分類／關鍵字、`%`、刷卡或回饋上限、結帳週期／日曆月重算）＋ 記帳即時推薦最優未滿額卡片 ＋ 選卡速查表彈窗 | `shared/cardPerks.ts`, `cardPickerUi.ts`, `creditCardUi.ts`, `logTab.ts`, `featureEntries.ts` | 沿用 `0036` |
-| **Pkg 5**<br>年度財務回顧長圖 | `v2.43.0` | 全年儲蓄率、淨值成長、股息總額、無消費總天數、前五大分類、常去店家與夥伴年度評語，匯出 `540×960`（`@2x`）淺／深色 PNG | `shared/yearlyWrapped.ts`, `yearlyWrappedImage.ts`, `yearlyWrappedEntry.ts`, `featureEntries.ts` | 無 |
+| **Pkg 5**<br>年度財務回顧長圖 | `v2.43.0` | 全年儲蓄率、淨值成長、股息總額、無消費總天數、前五大分類、最常出現品項 Top 3 與夥伴年度評語，匯出 `540×960`（`@2x`）淺／深色 PNG | `shared/yearlyWrapped.ts`, `yearlyWrappedImage.ts`, `yearlyWrappedEntry.ts`, `featureEntries.ts` | 無 |
 
 ---
 
@@ -69,7 +70,12 @@ ALTER TABLE asset_items ADD COLUMN card_perks_json TEXT;
    - `project_budgets_json`：非空陣列時 `hasNonDefaultPayload = true`
 2. **`recurring_items.trial_end_date`**：比照 `0022` `hasRecurringPostDayColumn` 模式，新增 `hasRecurringTrialColumn(db)`（當 `existing` 列未提供線索且寫入非 `null` 的 `trialEndDate` 時才探測一次），完整支援一般同步、共同帳本與 JSON 備份匯出／還原。
 3. **`asset_items.card_perks_json`**：比照 `0035` `hasBankCols` 模式，僅在 `isCreditCard === true` 時允許儲存 JSON 字串，非信用卡資產於 `validateAssetInput` 一律正規化為 `null`。
-4. 更新 `DB_SCHEMA_VERSION = '0036'` 與 `docs/DATABASE_SCHEMA.md`。
+4. **伺服器端輸入驗證（`shared/validation.ts`）**：以下上限不只在介面限制，同步寫入時由 Worker 一律強制（超出即拒絕或截斷並回傳錯誤），避免超大 JSON 寫入 D1：
+   - `categoryBudgets`：最多 30 個鍵、鍵長 `1..30`、值為 `1..10_000_000` 正整數。
+   - `projectBudgets`：最多 50 筆、`tag` 長度 `1..30` 且不可為純數字、`note` 最多 100 字、`budgetTwd` 為 `null` 或正整數。
+   - `cardPerks`：每張卡最多 15 條規則、每條 `matchCategories` 最多 30 個、`matchKeywords` 最多 20 個（每個 `1..30` 字）、`ratePct` 為 `0.01..100`、`capAmount` 為 `null` 或正數。
+   - 三個 JSON 欄位序列化後各自不得超過 16 KB。
+5. 更新 `DB_SCHEMA_VERSION = '0036'` 與 `docs/DATABASE_SCHEMA.md`。
 
 ---
 
@@ -80,10 +86,12 @@ ALTER TABLE asset_items ADD COLUMN card_perks_json TEXT;
 #### A. 資料模型與純函式（`shared/categoryBudget.ts`）
 - `AppSettings.categoryBudgets?: Record<string, number>`：
   - 鍵為分類名稱（去除頭尾空白，長度 `1..30`），值為正整數台幣月上限（`1..10_000_000`），最多設定 **30 個分類**；上限 `<= 0` 或移除即不設限。
+  - **分類改名／刪除**：自訂分類改名時，同步將 `categoryBudgets` 對應鍵一併改名；分類被刪除或已不存在時，該鍵於設定介面標示「⚠️ 分類已不存在」並提供一鍵移除，計算時直接略過（不報錯、不靜默消失）。
   - 各分類子預算加總**允許小於、等於或大於**總月度預算（定位為針對易超支分類如「外食」「娛樂」「購物」的選填信封軟上限，不強制每個分類都填，但設定介面會貼心顯示「已設分類合計 NT\$ X / 總預算 NT\$ Y」）。
 - **計入口徑（`computeCategoryBudgetStatuses`）**：
   - 輸入當月已依帳本範圍篩選之流水帳 `monthLogs` 與 `categoryBudgets`：
-  - 針對設定了上限的分類 `cat`，加總當月滿足「消費性支出（`isCashFlowConsumption(log)`，即日常花費、固定支出、訂閱扣款與未對應攤提之大額支出，排除投資流出、收入與帳戶互轉；拆帳紀錄原本即僅記個人分攤額）」且 `log.category === cat` 的 `twdAmount`。
+  - 針對設定了上限的分類 `cat`，加總當月滿足「消費性支出（`isCashFlowConsumption(log.type)`，即日常花費、固定支出、訂閱扣款與大額支出，排除投資流出、收入與帳戶互轉；拆帳紀錄原本即僅記個人分攤額）」且 `log.category === cat` 的 `twdAmount`。
+  - **與總預算卡口徑一致**：`isCashFlowConsumption` 只依交易類型判斷，本身不處理大額支出準備金（sinking fund）攤提。大額支出的計入方式必須沿用 `aggregatePeriodMetrics(logs, computeSinkingReserveForMonth(...), true, sinkingItems)` 的同一套規則（已由準備金涵蓋的部分不再重複計入當月），不得自行另寫一套，避免分類子預算與總預算卡數字對不上。測試需涵蓋「已由準備金涵蓋的大額支出」案例。
   - 狀態分級：`ok`（`< 80%`）、`warn`（`80% ~ 99.9%`）、`over`（`>= 100%`），回傳 `spentTwd`、`limitTwd`、`remainingTwd`、`usagePct` 與排序（超支與高使用率優先）。
 - **多帳本範圍**：與 `AppSettings.monthlyDailyBudget` 對齊，適用於個人主帳本（`default`）及總覽的 `net_worth`／`all` 視角；切換至獨立副帳本時不混套個人分類上限。
 
@@ -95,7 +103,7 @@ ALTER TABLE asset_items ADD COLUMN card_perks_json TEXT;
    - **經典版記帳頁（`logTab.ts` `#logBudgetCard`）與總覽頁（`overviewTab.ts`）**：於總預算進度條下方顯示可收合的信封迷你進度條列；記帳表單點選某個有設信封的分類晶片時，顯示細字提示 `本月此分類剩餘 NT$ 1,850`（隱私遮罩開啟時顯示剩餘百分比 `剩 37%`）。
 
 #### C. 測試（`tests/category-budget.test.ts`）
-- 正規化上限與 30 筆限制、投資與互轉不計入、80%／100% 狀態判定、`0036` 同步 round-trip、隱私遮罩不露金額。
+- 正規化上限與 30 筆限制、伺服器端拒絕超量／超大 JSON、投資與互轉不計入、已由準備金涵蓋的大額支出與總預算卡口徑一致、分類改名／刪除後的處理、80%／100% 狀態判定、`0036` 同步 round-trip、隱私遮罩不露金額。
 
 ---
 
@@ -107,7 +115,8 @@ ALTER TABLE asset_items ADD COLUMN card_perks_json TEXT;
   - **防誤判規則**：
     1. 排除純數字標籤（`/^\d+$/`，例如 `訂單 #1024` 不視為專案標籤；而 `#2026東京行`、`#露營`、`#裝潢` 正常識別）。
     2. 排除夾在英文網址或色碼中間的 `#`（如 `https://a.com#top`、`color:#fff`，因前置字元為英數／`:` 故不命中）。
-    3. 同一筆備註重複寫兩次相同標籤時自動去重（以 `tag.normalize('NFC').toLowerCase()` 為歸納鍵，保留首次出現的大小寫顯示名稱）。
+    3. 排除獨立出現、長得像色碼的標籤（`/^[0-9a-f]{3}$|^[0-9a-f]{6}$/i`，如 `顏色 #fff`、`#a1b2c3`）——前置字元為空白時正則仍會命中，故需在擷取後另行過濾。
+    4. 同一筆備註重複寫兩次相同標籤時自動去重（以 `tag.normalize('NFC').toLowerCase()` 為歸納鍵，保留首次出現的大小寫顯示名稱）。
 - **專案預算設定（`AppSettings.projectBudgets?: ProjectBudgetConfig[]`）**：
   ```ts
   export interface ProjectBudgetConfig {
@@ -117,6 +126,7 @@ ALTER TABLE asset_items ADD COLUMN card_perks_json TEXT;
     note: string;              // 選填備忘（如「2026/11/12–11/17 五天四夜」）
   }
   ```
+  - **與共同帳本的關係**：`projectBudgets` 存於各使用者自己的 `app_settings`，屬個人設定，不隨共同帳本分享。共同帳本成員各自看得到帳本內帶 `#標籤` 的流水帳彙總（自動歸納），但專案預算、封存狀態與備忘只有設定者本人看得到。共享專案預算不在本藍圖範圍內。
   - 上限 **50 個專案設定**。**即使沒建立設定**，只要任何一筆流水帳備註寫了 `#北海道`，專案面板就會自動歸納出該專案！
 - **跨月跨分類彙總（`buildProjectSummaries`）**：
   - 橫跨所有月份（不限單月，因機票、住宿、當地消費常分散在不同月），依目前帳本範圍彙總每個專案：
@@ -138,7 +148,7 @@ ALTER TABLE asset_items ADD COLUMN card_perks_json TEXT;
    - 支援新增預先規劃的專案預算、編輯預算金額、切換「進行中 ／ 已封存」、點開單一專案檢視分類佔比與逐筆明細，以及「＋ 記一筆到此專案」（自動預填 `#標籤`）。
 
 #### C. 測試（`tests/project-tags.test.ts`）
-- `#標籤` 擷取邊界測試（URL anchor、色碼、`#123` 純數字排除、中英日混合、同筆去重、大小寫歸併）、跨月多幣別與退費沖銷計算、封存狀態與 `0036` 同步。
+- `#標籤` 擷取邊界測試（URL anchor、`color:#fff` 與獨立 `#fff`／`#a1b2c3` 色碼、`#123` 純數字排除、中英日混合、同筆去重、大小寫歸併）、跨月多幣別與退費沖銷計算、封存狀態與 `0036` 同步。
 
 ---
 
@@ -148,7 +158,9 @@ ALTER TABLE asset_items ADD COLUMN card_perks_json TEXT;
 - `RecurringItem.trialEndDate?: string | null`（`YYYY-MM-DD`；`null`／未填＝一般正式固定收支）。
 - **免費試用期保護規則（核心帳務安全）**：
   1. **排程與手動批次入帳保護**：在 `worker/automation.ts`（`runMonthlyRecurringD1`）與前端「立即入帳本月」中，若 `item.trialEndDate` 有值：
-     - 當 `asOfYmd < item.trialEndDate`（今天仍在免費試用期內），或該月預計入帳日 `resolveRecurringEntryDate(year, month, item.postDay) < item.trialEndDate` 時，**一律跳過不產生扣款流水帳**（絕不在每月 1 號排程提前把月中才到期的試用項目扣款入帳！）。
+     - **唯一判斷條件**：當該月預計入帳日 `resolveRecurringEntryDate(yearMonth, item.postDay) < item.trialEndDate` 時，跳過不產生扣款流水帳；入帳日 `>= trialEndDate` 時照常入帳。
+     - **不可**以「今天 `asOfYmd` 是否仍在試用期內」作為跳過條件：每月固定收支只在 1 號排程執行一次（`automation.ts` 跑完即標記本月 `recurring` 已完成，之後補跑也只補月初前已建立的項目）。例如試用 15 號到期、每月 20 號扣款，若 1 號因「今天仍在試用期」而跳過，本月就不會再跑，20 號那筆試用期滿後的第一筆正式扣款會被永久漏記。
+     - 依現行行為，1 號排程本就會先入帳日期在月中的項目（以 `postDay` 為日期），此處與一般固定收支一致。
   2. **未來 30 天現金流預警（`shared/cashflowForecast.ts`）**：
      - 若試用結束後的首次扣款日 `entryDate >= item.trialEndDate` 且落在 `[today, today + 30d]`，仍列入 30 天預計現金流並標註 `isTrialConversion: true`（顯示 `🎁 試用期滿首扣`），確保使用者忘記退訂時活存水位預警不會漏算。
   3. **試用期滿處理（`today >= item.trialEndDate`）**：
@@ -163,7 +175,7 @@ ALTER TABLE asset_items ADD COLUMN card_perks_json TEXT;
     - **`daysLeft === 3`**：去重鍵 `trial:${item.id}:${trialEndDate}:-3`，標題 `'免費試用即將到期'`，內文 `'「${name}」免費試用將在 3 天後結束，若不續訂記得提前取消喔'`
     - **`daysLeft === 1`**：去重鍵 `trial:${item.id}:${trialEndDate}:-1`，標題 `'免費試用明天到期'`，內文 `'「${name}」免費試用明天結束，今天是取消不扣款的最後一天'`
   - `readBillAlertHistory` 白名單正則擴充為 `/^(cc|sink|rec|td|trial):/`。
-  - **D1 預算 `+0` 查詢**：將 `worker/push.ts` 第 228 行原本的 `AND cycle = '年繳'` 移除，改為一次撈取該使用者啟用中的 `recurring_items`（單一使用者通常 `< 30` 筆），在 JS 內分流：`cycle === '年繳'` 交給原本年繳續訂提醒，含 `trialEndDate` 者交給 `collectSubscriptionTrialAlerts`。**不直接把 `trial_end_date` 寫進 SQL `WHERE`，確保 `0036` 尚未套用時推播排程也不會報錯**。
+  - **D1 預算 `+0` 查詢**：將 `worker/push.ts` 帳單提醒 `db.batch` 中讀取 `recurring_items` 那一句查詢原本的 `AND cycle = '年繳'` 移除，改為一次撈取該使用者啟用中的 `recurring_items`（單一使用者通常 `< 30` 筆），在 JS 內分流：`cycle === '年繳'` 交給原本年繳續訂提醒，含 `trialEndDate` 者交給 `collectSubscriptionTrialAlerts`。**不直接把 `trial_end_date` 寫進 SQL `WHERE`，確保 `0036` 尚未套用時推播排程也不會報錯**。原本依賴 SQL 篩選年繳的程式，必須在 JS 端明確補上 `cycle === '年繳'` 判斷，否則月繳項目會誤發年繳續訂提醒。
 
 #### C. 「訂閱雷達」面板介面（`configTab.ts`）
 - 於「工具 → 固定收支」（`#subtab-recurring`）頂部（或切換至「訂閱」篩選時展開，並支援一鍵展開／收合）新增 **`#subscriptionRadarCard` 訂閱雷達儀表板**：
@@ -175,7 +187,7 @@ ALTER TABLE asset_items ADD COLUMN card_perks_json TEXT;
 - 註冊於 `featureEntries.ts`：`id: 'subscription_radar'`，名稱 `'訂閱雷達'`（經典版跳至 `tools` `#subscriptionRadarCard`；簡潔版位於「更多 → 每月自動化」，右側 hint 顯示每月訂閱總額或試用倒數數）。
 
 #### D. 測試（`tests/subscription-radar.test.ts` & `tests/push-notifications.test.ts`）
-- 月均／年化多幣別換算、試用期間 `runMonthlyRecurringD1` 不提前入帳、到期前 3 天／1 天推播觸發與去重、鎖屏文字不含金額、未套用 `0036` 時推播查詢不壞。
+- 月均／年化多幣別換算、試用期間 `runMonthlyRecurringD1` 不提前入帳、**月中到期且扣款日在到期日之後（如 15 號到期、20 號扣款）時 1 號排程照常入帳本月**、到期前 3 天／1 天推播觸發與去重、鎖屏文字不含金額、未套用 `0036` 時推播查詢不壞、**移除 SQL 年繳條件後月繳項目不會觸發年繳續訂提醒**。
 
 ---
 
