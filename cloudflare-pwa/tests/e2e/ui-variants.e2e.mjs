@@ -186,6 +186,14 @@ async function mockAi(page) {
         },
       });
     }
+    // v2.37.0: 沒提到付款方式（account null）跟表單一樣；現金 → 不連動
+    if (String(req.text || '').includes('連動測試')) {
+      const entry = { date: '2026-12-05', type: '日常花費', category: '餐飲', currency: 'TWD', note: '' };
+      return route.fulfill({ json: { usedToday: 4, dailyLimit: 60, entries: [
+        { ...entry, itemName: '連動測試早餐', amount: 80, account: null },
+        { ...entry, itemName: '連動測試現金午餐', amount: 120, account: '不連動' },
+      ] } });
+    }
     // v2.17.0: AA split
     if (String(req.text || '').includes('均分')) {
       return route.fulfill({
@@ -777,6 +785,37 @@ async function checkTouchFieldSizes(browser, variant) {
   }
 }
 
+// v2.37.0: AI 草稿的連動帳戶 — 沒提到時跟記帳表單目前選的一樣，「現金」不連動，預覽卡上可以直接改
+async function checkAiAccountChoice(page, variant) {
+  if (variant === 'simple') await page.click('#simpleAddBtn');
+  else {
+    await page.click('#bottomNav [data-tab="log"]');
+    await page.click('#logSubtabBar [data-log-sub="entry"]');
+  }
+  await page.locator('#logSavingsChips button', { hasText: '備用活存' }).click();
+  await page.fill('#aiQuickEntryInput', '連動測試');
+  await page.press('#aiQuickEntryInput', 'Enter');
+  await page.waitForFunction(() => document.querySelectorAll('#aiQuickEntryList [data-ai-draft]').length === 2, null, { timeout: 5000 });
+  const active = () => page.$$eval('#aiQuickEntryList [data-ai-draft]', (cards) =>
+    cards.map((c) => c.querySelector('.ai-draft-accounts .chip-btn.active')?.textContent || ''));
+  const [first, second] = await active();
+  check(`${variant}: AI draft without a payment method follows the entry form's account`, first === '備用活存', first);
+  check(`${variant}: AI draft paid in cash is not linked`, second === '不連動', second);
+  await page.click('#aiQuickEntryList [data-ai-draft="0"] [data-account-choice="forecast-bank"]');
+  const [changed] = await active();
+  check(`${variant}: account can be changed on the AI preview card`, changed === '預警測試活存', changed);
+  check(`${variant}: account chips do not widen the page`, await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
+  await page.locator('#aiQuickEntryList .ai-qe-footer button', { hasText: '清除' }).click();
+  await page.locator('#logSavingsChips button', { hasText: '不連動' }).click();
+  await page.fill('#aiQuickEntryInput', '連動測試');
+  await page.press('#aiQuickEntryInput', 'Enter');
+  await page.waitForFunction(() => document.querySelectorAll('#aiQuickEntryList [data-ai-draft]').length === 2, null, { timeout: 5000 });
+  const [unlinked] = await active();
+  check(`${variant}: choosing 不連動 in the form makes AI drafts unlinked by default`, unlinked === '不連動', unlinked);
+  await page.locator('#aiQuickEntryList .ai-qe-footer button', { hasText: '清除' }).click();
+  await closeOverlays(page);
+}
+
 async function checkBillAlertSetting(page, variant) {
   let prefs = { dailyReminder: true, reminderHour: 21, budgetAlert: true, billAlert: true };
   await page.evaluate(() => {
@@ -1087,6 +1126,7 @@ try {
     await checkCashflowForecast(context, page, 'classic');
     await checkCashAccounts(page, 'classic');
     await checkFxConvert(page, 'classic');
+    await checkAiAccountChoice(page, 'classic');
     await checkBillAlertSetting(page, 'classic');
     await checkAffordability(context, page, 'classic');
     await checkStockScreenshot(page, 'classic');
@@ -1238,6 +1278,7 @@ try {
     await checkCashflowForecast(context, page, 'simple');
     await checkCashAccounts(page, 'simple');
     await checkFxConvert(page, 'simple');
+    await checkAiAccountChoice(page, 'simple');
     await checkBillAlertSetting(page, 'simple');
     await checkAffordability(context, page, 'simple');
     await checkStockScreenshot(page, 'simple');

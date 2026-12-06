@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CASHFLOW_TYPES } from '../shared/constants';
 import {
   AI_IMAGE_MAX_BASE64,
+  AI_NO_ACCOUNT,
+  resolveAiDefaultAccount,
   buildQuickEntrySystemPrompt,
   normalizeAiDrafts,
   parseGeminiEntries,
@@ -71,6 +73,43 @@ describe('normalizeAiDrafts', () => {
     const amb = normalizeAiDrafts([{ date: '2026-12-04', type: '日常花費', category: '餐飲', itemName: 'x', amount: 1, currency: 'TWD', account: '卡' }], opts)[0];
     expect(amb.linkedAccountId).toBe('acc-1');
     expect(amb.warnings[0]).toMatch(/找不到帳戶/);
+  });
+});
+
+describe('linked account choice (v2.37.0)', () => {
+  const base = { date: '2026-12-04', type: CASHFLOW_TYPES.DAILY_EXPENSE, category: '餐飲', itemName: '早餐', amount: 80, currency: 'TWD' };
+
+  it('does not link an account when the AI says cash / no account', () => {
+    for (const account of [AI_NO_ACCOUNT, '現金', '付現', '不扣款']) {
+      const [d] = normalizeAiDrafts([{ ...base, account }], opts);
+      expect(d.linkedAccountId, account).toBeNull();
+      expect(d.warnings, account).toEqual([]);
+    }
+  });
+
+  it('prefers a real account named 現金 over the no-account meaning', () => {
+    const withCash = [...accounts, { id: 'cash-1', name: '現金', kind: '活存' as const }];
+    const [d] = normalizeAiDrafts([{ ...base, account: '現金' }], { ...opts, accounts: withCash });
+    expect(d.linkedAccountId).toBe('cash-1');
+  });
+
+  it('uses the default (the entry form choice) when no payment method was mentioned, including no account', () => {
+    expect(normalizeAiDrafts([{ ...base, account: null }], opts)[0].linkedAccountId).toBe('acc-1');
+    expect(normalizeAiDrafts([{ ...base, account: null }], { ...opts, defaultAccountId: null })[0].linkedAccountId).toBeNull();
+  });
+
+  it('follows the entry form only after the user picked something there', () => {
+    expect(resolveAiDefaultAccount(null, false, accounts, 'acc-1')).toBe('acc-1');
+    expect(resolveAiDefaultAccount(null, true, accounts, 'acc-1')).toBeNull();
+    expect(resolveAiDefaultAccount('card-1', true, accounts, 'acc-1')).toBe('card-1');
+    // an account from another ledger falls back to this ledger's default
+    expect(resolveAiDefaultAccount('other-ledger-acc', true, accounts, 'acc-1')).toBe('acc-1');
+  });
+
+  it('tells the AI how to say no account', () => {
+    const prompt = buildQuickEntrySystemPrompt({ today: '2026-12-04', categoriesByType: cats, accounts: [] });
+    expect(prompt).toContain(`填「${AI_NO_ACCOUNT}」`);
+    expect(prompt).toContain('現金');
   });
 });
 
@@ -199,6 +238,17 @@ describe('AI API', () => {
   let cookie = '';
   let geminiCalls: Array<{ url: string; key: string | null; body: unknown }> = [];
   let geminiReply: () => Response;
+  /** 把一整包回應拆成兩段 SSE 事件（文字切一半），測試串流解析會把它們接回去 */
+  const toSse = (whole: { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>; usageMetadata?: unknown }) => {
+    const text = whole.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const half = Math.floor(text.length / 2);
+    const events = [
+      { candidates: [{ content: { parts: [{ text: text.slice(0, half) }] } }] },
+      { candidates: [{ content: { parts: [{ text: text.slice(half) }] }, finishReason: 'STOP' }], usageMetadata: whole.usageMetadata },
+    ];
+    const body = events.map((e) => `data: ${JSON.stringify(e)}\r\n\r\n`).join('');
+    return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+  };
 
   async function call(method: string, path: string, body?: unknown) {
     return app.request(
@@ -252,7 +302,10 @@ describe('AI API', () => {
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
       geminiCalls.push({ url: String(url), key: headers.get('x-goog-api-key'), body: init?.body ? JSON.parse(String(init.body)) : null });
-      if (String(url).endsWith(':generateContent')) return geminiReply();
+      if (String(url).endsWith(':streamGenerateContent?alt=sse')) {
+        const reply = geminiReply();
+        return reply.ok ? toSse(await reply.json()) : reply;
+      }
       return Response.json({ name: 'models/gemini-2.5-flash' });
     });
   });
@@ -326,7 +379,7 @@ describe('AI API', () => {
     const response = await call('POST', '/api/ai/stock-tx', { image: { mimeType: 'image/jpeg', data: JPEG_B64 } });
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ transactions: [{ ticker: '2330.TW', date: '113/12/04', grossAmount: 20000 }], usedToday: 1 });
-    const requests = geminiCalls.filter(({ url }) => url.endsWith(':generateContent'));
+    const requests = geminiCalls.filter(({ url }) => url.endsWith(':streamGenerateContent?alt=sse'));
     expect(requests).toHaveLength(1);
     expect((requests[0].body as { contents: Array<{ parts: Array<{ inlineData?: unknown }> }> }).contents[0].parts[0].inlineData)
       .toEqual({ mimeType: 'image/jpeg', data: JPEG_B64 });
@@ -346,7 +399,7 @@ describe('AI API', () => {
     });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ recommendation: 'next_month', comment: '可以等預算寬鬆再買。', usedToday: 1 });
-    const requests = geminiCalls.filter(({ url }) => url.endsWith(':generateContent'));
+    const requests = geminiCalls.filter(({ url }) => url.endsWith(':streamGenerateContent?alt=sse'));
     expect(requests).toHaveLength(1);
     const submitted = JSON.stringify(requests[0].body);
     expect(submitted).toContain('柴犬栗栗');

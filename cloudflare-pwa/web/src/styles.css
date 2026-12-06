@@ -3844,6 +3844,7 @@ body.memo-sheet-open { overflow: hidden; }
 .ai-draft-name { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .ai-draft-amount { font-size: 16px; font-weight: 700; white-space: nowrap; }
 .ai-draft-meta { font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
+.ai-draft-accounts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .ai-draft-warn { font-size: 12px; color: var(--warning); margin-top: 3px; }
 .ai-draft-actions { display: flex; gap: 8px; margin-top: 8px; }
 .ai-qe-footer { display: flex; gap: 8px; }
