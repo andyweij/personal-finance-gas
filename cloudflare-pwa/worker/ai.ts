@@ -216,9 +216,19 @@ export interface GeminiJsonResult {
 export async function geminiGenerateJson(
   apiKey: string,
   model: string,
-  opts: { system: string; parts: Array<Record<string, unknown>>; schema: unknown; timeoutMs?: number; temperature?: number },
+  opts: {
+    system: string; parts: Array<Record<string, unknown>>; schema: unknown; timeoutMs?: number; temperature?: number;
+    /** 寫在 log 裡分辨是哪個功能（不含使用者內容） */
+    label?: string;
+    maxOutputTokens?: number;
+  },
   fetchImpl: typeof fetch = fetch
 ): Promise<GeminiJsonResult> {
+  const timeoutMs = opts.timeoutMs ?? 30_000;
+  const startedAt = Date.now();
+  // 只記錄功能、模型、耗時、結束原因與 token 數，不記錄送出或回傳的內容
+  const log = (fields: Record<string, unknown>) =>
+    console.log('[ai]', JSON.stringify({ label: opts.label || 'ai', model, ms: Date.now() - startedAt, ...fields }));
   const body = {
     systemInstruction: { parts: [{ text: opts.system }] },
     contents: [{ role: 'user', parts: opts.parts }],
@@ -226,7 +236,7 @@ export async function geminiGenerateJson(
       responseMimeType: 'application/json',
       responseSchema: opts.schema,
       temperature: opts.temperature ?? 0.1,
-      maxOutputTokens: 4096,
+      maxOutputTokens: opts.maxOutputTokens ?? 4096,
       // 2.5 Flash thinks before answering by default; these short structured tasks do not need it (faster, fewer tokens).
       // Other models keep their default (some cannot turn thinking off).
       ...(/^gemini-2\.5-flash/.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
@@ -238,18 +248,38 @@ export async function geminiGenerateJson(
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
-  } catch {
-    throw new AiError('Gemini 回應逾時，請稍後再試。', 502);
+  } catch (err) {
+    // 逾時與連不上是兩回事：以前都顯示「逾時」，看不出原因
+    const name = err instanceof Error ? err.name : '';
+    if (name === 'TimeoutError' || name === 'AbortError') {
+      log({ outcome: 'timeout' });
+      throw new AiError(`Gemini 超過 ${Math.round(timeoutMs / 1000)} 秒沒有回應，請稍後再試。`, 502);
+    }
+    log({ outcome: 'network_error', error: name || 'unknown' });
+    throw new AiError('連不上 Gemini，請稍後再試。', 502);
   }
-  if (!res.ok) throw await geminiError(res);
+  if (!res.ok) {
+    log({ outcome: 'http_error', status: res.status });
+    throw await geminiError(res);
+  }
   const data = (await res.json().catch(() => ({}))) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> }; finishReason?: string }>;
     promptFeedback?: { blockReason?: string };
-    usageMetadata?: { totalTokenCount?: number };
+    usageMetadata?: {
+      totalTokenCount?: number; promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number;
+    };
   };
+  const finishReason = data.candidates?.[0]?.finishReason || '';
+  const usage = data.usageMetadata || {};
+  log({
+    outcome: 'ok', finishReason, promptTokens: usage.promptTokenCount ?? null,
+    outputTokens: usage.candidatesTokenCount ?? null, thoughtsTokens: usage.thoughtsTokenCount ?? null,
+  });
   if (data.promptFeedback?.blockReason) throw new AiError('Gemini 拒絕處理這段內容，請換個說法。', 400);
+  // 輸出被截斷時 JSON 不完整：明確告知，而不是顯示「格式無法解讀」
+  if (finishReason === 'MAX_TOKENS') throw new AiError('AI 回應太長被截斷了，請再試一次或把內容拆短一點。', 502);
   const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
   if (!text) throw new AiError('Gemini 沒有回傳內容，請再試一次。', 502);
   return { text, tokens: Number(data.usageMetadata?.totalTokenCount) || 0 };
@@ -278,6 +308,9 @@ export async function geminiQuickEntry(
       ],
       schema: GEMINI_QUICK_ENTRY_SCHEMA,
       timeoutMs: req.image ? 45_000 : 30_000,
+      label: req.image ? 'quick-entry-photo' : 'quick-entry',
+      // 10 筆草稿加保固備忘遠低於 2048 token；上限低一點，萬一模型重複輸出也會早點停下
+      maxOutputTokens: 2048,
     },
     fetchImpl
   );

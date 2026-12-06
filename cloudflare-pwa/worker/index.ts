@@ -1422,6 +1422,7 @@ export function createApp() {
       return c.json(
         await withAiKey(c, async (apiKey, model) => {
           const r = await geminiGenerateJson(apiKey, model, {
+            label: 'health-check',
             system: buildHealthCheckSystemPrompt(),
             parts: [{ text: buildHealthCheckUserText(stats) }],
             schema: GEMINI_HEALTH_CHECK_SCHEMA,
