@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GEMINI_QUICK_ENTRY_SCHEMA } from '../shared/aiQuickEntry';
 import type { AiQuickEntryRequest } from '../shared/aiQuickEntry';
-import { geminiGenerateJson, geminiQuickEntry } from '../worker/ai';
+import { geminiGenerateJson, geminiQuickEntry, geminiThinkingConfig } from '../worker/ai';
 
 const req: AiQuickEntryRequest = { text: '早餐80', context: { today: '2026-12-06', categoriesByType: {}, accounts: [] } };
 const opts = { system: 's', parts: [{ text: '早餐80' }], schema: {}, label: 'test' };
@@ -54,23 +54,57 @@ describe('geminiGenerateJson errors', () => {
 });
 
 describe('quick entry request', () => {
-  it('caps output tokens and labels the request', async () => {
+  it('keeps the default output limit and labels the request', async () => {
     let body: { generationConfig: { maxOutputTokens: number } } | null = null;
     const f = (async (_url: string, init: RequestInit) => {
       body = JSON.parse(String(init.body));
       return okBody('{"entries":[]}');
     }) as unknown as typeof fetch;
     await geminiQuickEntry('k', 'gemini-2.5-flash', req, f);
-    expect(body!.generationConfig.maxOutputTokens).toBe(2048);
+    expect(body!.generationConfig.maxOutputTokens).toBe(4096);
     expect(logs.join()).toContain('"label":"quick-entry"');
   });
 
-  it('bounds arrays and requires the whole warranty memo when it is filled', () => {
-    const item = GEMINI_QUICK_ENTRY_SCHEMA.properties.entries;
-    expect(item.maxItems).toBe(10);
-    expect(item.items.properties.splitWith.maxItems).toBe(10);
-    const memo = item.items.properties.suggestedMemo;
-    expect(memo.required).toEqual(['title', 'modelOrSpec', 'warrantyMonths', 'serialOrOrderNo', 'checklistItems']);
-    expect(memo.properties.checklistItems.maxItems).toBe(12);
+  it('sends only schema keywords Gemini accepted before (no maxItems; optional warranty memo fields)', () => {
+    const text = JSON.stringify(GEMINI_QUICK_ENTRY_SCHEMA);
+    expect(text).not.toContain('maxItems');
+    expect('required' in GEMINI_QUICK_ENTRY_SCHEMA.properties.entries.items.properties.suggestedMemo).toBe(false);
+  });
+});
+
+describe('thinking settings', () => {
+  it('turns thinking off on 2.5 Flash and lowers it on Gemini 3 models', () => {
+    expect(geminiThinkingConfig('gemini-2.5-flash')).toEqual({ thinkingBudget: 0 });
+    expect(geminiThinkingConfig('gemini-3.5-flash')).toEqual({ thinkingLevel: 'low' });
+    expect(geminiThinkingConfig('gemini-2.5-pro')).toBeNull();
+  });
+
+  it('retries once without the thinking setting when the model rejects it', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const f = (async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      sent.push(body.generationConfig);
+      if (body.generationConfig.thinkingConfig) {
+        return new Response(JSON.stringify({ error: { status: 'INVALID_ARGUMENT', message: 'Unknown name "thinkingLevel" at generation_config.thinking_config' } }), { status: 400 });
+      }
+      return okBody('{"ok":true}');
+    }) as unknown as typeof fetch;
+    const r = await geminiGenerateJson('k', 'gemini-3.5-flash', opts, f);
+    expect(r.text).toBe('{"ok":true}');
+    expect(sent).toHaveLength(2);
+    expect(sent[0].thinkingConfig).toEqual({ thinkingLevel: 'low' });
+    expect(sent[1].thinkingConfig).toBeUndefined();
+    expect(logs.join()).toContain('retry_without_thinking_config');
+  });
+
+  it('does not retry other 400 errors and logs Gemini\'s reason', async () => {
+    let calls = 0;
+    const f = (async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ error: { status: 'INVALID_ARGUMENT', message: 'Invalid JSON payload: response_schema' } }), { status: 400 });
+    }) as unknown as typeof fetch;
+    await expect(geminiGenerateJson('k', 'gemini-3.5-flash', opts, f)).rejects.toThrow('400');
+    expect(calls).toBe(1);
+    expect(logs.join()).toContain('INVALID_ARGUMENT Invalid JSON payload: response_schema');
   });
 });
