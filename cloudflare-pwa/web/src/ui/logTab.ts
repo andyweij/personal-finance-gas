@@ -7,6 +7,9 @@ import { getCashFlowEditPolicy } from '../../../shared/cashflowEdit';
 import { createLedgerDeleteQueue } from './ledgerDeleteQueue';
 import { todayInTimeZone } from '../../../shared/dates';
 import { computeBudgetUsage, describeBudgetUsage } from '../../../shared/budget';
+import { computeCategoryBudgetStatuses } from '../../../shared/categoryBudget';
+import { extractProjectTags, listSuggestedProjectTags } from '../../../shared/projectTags';
+import { recommendCreditCards } from '../../../shared/cardPerks';
 import { ALL_CASHFLOW_TYPES, CASHFLOW_TYPES, DEFAULT_LEDGER_ID } from '../../../shared/constants';
 import { isSupportedCurrency, resolveFxRate } from '../../../shared/currency';
 import { getEffectiveCategoriesForType, normalizeEnabledCurrencies } from '../../../shared/validation';
@@ -17,6 +20,7 @@ import {
   computeSinkingReserveForMonth,
   filterCashFlowsByLedgerScope,
   getEffectiveLedgerId,
+  isCashFlowConsumption,
   isCashFlowIncome,
   SINKING_LINK_NONE,
 } from '../../../shared/calculations';
@@ -32,6 +36,8 @@ import {
 } from '../../../shared/ledgerSearch';
 import type { AssetItem, CashFlowLog, Ledger } from '../../../shared/types';
 import { openAccountTransferModal, openSavingsAccountModal } from './assetEntries';
+import { renderCategoryBudgetBars } from './categoryBudgetUi';
+import { openProjectTagsModal } from './projectTagsEntry';
 import { openCashFlowEditModal } from './cashflowEditUi';
 import { downloadTextFile, el, fmtMoney, fmtNum, showToast, TRASH_SVG, fmtPct } from './helpers';
 import { getActiveLedgers, renderLedgerSwitcherBar, resolveActiveLedger } from './ledgerUi';
@@ -269,6 +275,146 @@ export function renderLogCategories(ctx: UiContext): void {
   addCatBtn.title = `管理「${ctx.state.logType}」自訂分類`;
   addCatBtn.addEventListener('click', () => openCustomCategoriesModal(ctx, ctx.state.logType));
   box.appendChild(addCatBtn);
+  renderLogCategoryBudgetHint(ctx);
+  renderCardRecommendBar(ctx);
+}
+
+/** v2.39.0: 選擇有設分類子預算的分類時，顯示本月剩餘額度細字提示 */
+function renderLogCategoryBudgetHint(ctx: UiContext): void {
+  const hint = document.getElementById('logCategoryBudgetHint');
+  if (!hint) return;
+  const activeLedger = resolveActiveLedger(ctx);
+  if (activeLedger.id !== DEFAULT_LEDGER_ID || !isCashFlowConsumption(ctx.state.logType)) {
+    hint.style.display = 'none';
+    return;
+  }
+  const snap = ctx.engine.getSnapshot();
+  const ym = getSelectedYearMonth(ctx.state.selectedYear, ctx.state.selectedMonth);
+  const monthLogs = snap.cashflowLogs.filter(
+    (l) => !l.deletedAt && getEffectiveLedgerId(l) === DEFAULT_LEDGER_ID && l.yearMonth === ym
+  );
+  const statuses = computeCategoryBudgetStatuses(monthLogs, snap.settings.categoryBudgets, {
+    sinkingItems: snap.sinkingItems,
+    useSinkingCoverage: true,
+  });
+  const matched = statuses.find((s) => s.category === ctx.state.logCategory);
+  if (!matched) {
+    hint.style.display = 'none';
+    return;
+  }
+  hint.style.display = '';
+  const remPct = Math.max(0, Math.round((100 - matched.usagePct) * 10) / 10);
+  if (ctx.state.masked) {
+    hint.textContent = matched.remainingTwd >= 0 ? `本月此分類剩 ${remPct}%` : `⚠️ 本月此分類已超支（${fmtPct(matched.usagePct, 0)}）`;
+  } else {
+    hint.textContent =
+      matched.remainingTwd >= 0
+        ? `本月「${matched.category}」剩餘 ${fmtMoney(matched.remainingTwd, false)}（上限 ${fmtMoney(matched.limitTwd, false)}）`
+        : `⚠️ 本月「${matched.category}」已超支 ${fmtMoney(Math.abs(matched.remainingTwd), false)}`;
+  }
+  hint.style.color = matched.level === 'over' ? 'var(--neg)' : matched.level === 'warn' ? 'var(--warn, #d97706)' : '';
+}
+
+/** v2.40.0: 備註欄下方的 #專案標籤 快捷晶片 */
+export function renderNoteTagChips(ctx: UiContext): void {
+  const host = document.getElementById('noteTagChips');
+  const noteInput = document.getElementById('noteInput') as HTMLInputElement | null;
+  if (!host || !noteInput) return;
+  const snap = ctx.engine.getSnapshot();
+  const activeLedger = resolveActiveLedger(ctx);
+  const ledgerLogs = snap.cashflowLogs.filter((l) => !l.deletedAt && getEffectiveLedgerId(l) === activeLedger.id);
+  const tags = listSuggestedProjectTags(ledgerLogs, snap.settings.projectBudgets, 8);
+  host.innerHTML = '';
+  host.hidden = tags.length === 0;
+  if (!tags.length) return;
+  for (const tag of tags) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chip-btn sm note-tag-chip';
+    btn.textContent = `#${tag}`;
+    btn.addEventListener('click', () => {
+      const cur = noteInput.value.trim();
+      const token = `#${tag}`;
+      if (!cur.toLowerCase().includes(token.toLowerCase())) {
+        noteInput.value = cur ? `${cur} ${token} ` : `${token} `;
+      }
+      noteInput.focus();
+      noteInput.dispatchEvent(new Event('input'));
+    });
+    host.appendChild(btn);
+  }
+}
+
+/** v2.42.0: 記帳表單即時刷卡推薦列 */
+export function renderCardRecommendBar(ctx: UiContext): void {
+  const host = document.getElementById('cardRecommendBar');
+  if (!host) return;
+  if (!isCashFlowConsumption(ctx.state.logType)) {
+    host.hidden = true;
+    return;
+  }
+  const snap = ctx.engine.getSnapshot();
+  const activeLedger = resolveActiveLedger(ctx);
+  const amount = Math.max(0, Number((document.getElementById('amountInput') as HTMLInputElement | null)?.value || 0));
+  const itemName = (document.getElementById('itemNameInput') as HTMLInputElement | null)?.value.trim() || '';
+  const note = (document.getElementById('noteInput') as HTMLInputElement | null)?.value.trim() || '';
+  const dateYmd = (document.getElementById('dateInput') as HTMLInputElement | null)?.value.trim() || todayInTimeZone();
+
+  const recs = recommendCreditCards(
+    {
+      category: ctx.state.logCategory,
+      itemName,
+      note,
+      amountNative: amount,
+      currency: ctx.state.logCurrency || 'TWD',
+      dateYmd,
+      ledgerId: activeLedger.id,
+    },
+    snap.assetItems,
+    snap.cashflowLogs,
+    snap.settings
+  );
+
+  const hasAnyPerks = recs.some((r) => r.matchedRule !== null);
+  if (!recs.length || !hasAnyPerks) {
+    host.hidden = true;
+    return;
+  }
+
+  const best = recs[0];
+  const selectedRec = recs.find((r) => r.card.id === ctx.state.logLinkedAccountId) || null;
+  const masked = ctx.state.masked;
+
+  host.hidden = false;
+  host.innerHTML = '';
+
+  const textSpan = document.createElement('span');
+  textSpan.className = 'tnum';
+  if (selectedRec && selectedRec.cappedOut && best.card.id !== selectedRec.card.id && best.effectiveRatePct > selectedRec.effectiveRatePct) {
+    textSpan.textContent = `⚠️ 此卡「${selectedRec.matchedRule?.label}」本期已滿額，改刷「${best.card.itemName}」享 ${fmtPct(best.effectiveRatePct, 2)}`;
+  } else {
+    const capText =
+      best.remainingSpendNative !== null && !best.cappedOut
+        ? ` · 尚可刷 ${fmtMoney(best.remainingSpendNative, masked, '')}`
+        : '';
+    const ruleLabel = best.matchedRule ? `${best.matchedRule.label}${capText}` : `距繳款 ${best.daysToDue} 天`;
+    textSpan.textContent = `💳 推薦刷「${best.card.itemName}」${fmtPct(best.effectiveRatePct, 2)}（${ruleLabel}）`;
+  }
+  host.appendChild(textSpan);
+
+  if (ctx.state.logLinkedAccountId !== best.card.id) {
+    const pickBtn = document.createElement('button');
+    pickBtn.type = 'button';
+    pickBtn.className = 'btn btn-tinted btn-sm';
+    pickBtn.textContent = '選用';
+    pickBtn.addEventListener('click', () => {
+      ctx.state.logLinkedAccountId = best.card.id;
+      ctx.state.logLinkedAccountTouched = true;
+      renderSavingsStripAndChips(ctx);
+      renderCardRecommendBar(ctx);
+    });
+    host.appendChild(pickBtn);
+  }
 }
 
 /**
@@ -767,6 +913,23 @@ export function createLedgerRow(
   if (item.note) {
     sub.appendChild(document.createTextNode(' · '));
     appendHighlightedText(sub, item.note, tokens);
+    const noteTags = extractProjectTags(item.note);
+    if (noteTags.length > 0) {
+      const tagWrap = document.createElement('span');
+      tagWrap.className = 'ledger-tag-pills';
+      for (const tag of noteTags) {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = 'ledger-tag-pill';
+        pill.textContent = `#${tag}`;
+        pill.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          openProjectTagsModal(ctx, tag, getEffectiveLedgerId(item));
+        });
+        tagWrap.appendChild(pill);
+      }
+      sub.appendChild(tagWrap);
+    }
   }
   if (item.updatedByName) {
     sub.appendChild(document.createTextNode(` · ✍️ ${item.updatedByName}`));
@@ -1278,11 +1441,23 @@ export function renderLogTab(ctx: UiContext): void {
       : '獨立帳本（不計總資產）';
   }
 
+  const logCatBudgets = document.getElementById('logCategoryBudgets');
+  if (isDefaultLedger) {
+    renderCategoryBudgetBars(ctx, logCatBudgets, monthLogs, {
+      sinkingItems: snap.sinkingItems,
+      useSinkingCoverage: true,
+    });
+  } else if (logCatBudgets) {
+    logCatBudgets.hidden = true;
+  }
+
   renderQuickTemplatesStrip(ctx);
   renderLogCurrencyButtons(ctx);
   renderLogCategories(ctx);
+  renderNoteTagChips(ctx);
   renderSinkingLinkField(ctx);
   renderSavingsStripAndChips(ctx);
+  renderCardRecommendBar(ctx);
   renderLedgerSearchControls(ctx, activeLedger, ledgers, ym, searchResult);
 
   const ledgerNameById = new Map(ledgers.map((l) => [l.id, l.name]));

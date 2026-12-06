@@ -11,10 +11,14 @@ import { getCurrencyDecimals, resolveFxRate } from '../../../shared/currency';
 import { todayInTimeZone } from '../../../shared/dates';
 import type {
   AssetItem,
+  CardPerkCapMode,
+  CardPerkPeriodMode,
+  CardPerkRule,
   CreditCardSummary,
   InstallmentPlan,
   InstallmentPlanStatus,
 } from '../../../shared/types';
+import { MAX_CARD_PERK_RULES, normalizeCardPerks } from '../../../shared/cardPerks';
 import {
   getEffectiveCategoriesForType,
   normalizeEnabledCurrencies,
@@ -245,6 +249,173 @@ export function openCreditCardModal(
     form.appendChild(delBtn);
   }
 
+  // v2.42.0: 回饋規則與上限設定（選填）
+  const perksDraft: CardPerkRule[] = normalizeCardPerks(existing?.cardPerks).map((r) => ({
+    ...r,
+    matchCategories: [...r.matchCategories],
+    matchKeywords: [...r.matchKeywords],
+  }));
+  const perksDetails = document.createElement('details');
+  perksDetails.className = 'card-perks-editor';
+  perksDetails.style.marginBottom = '12px';
+  if (perksDraft.length > 0) perksDetails.open = true;
+  const perksSummary = document.createElement('summary');
+  perksSummary.className = 'section-label';
+  perksSummary.style.cursor = 'pointer';
+  perksSummary.textContent = `🎁 回饋規則與上限設定（選填，目前 ${perksDraft.length} 條）`;
+  perksDetails.appendChild(perksSummary);
+
+  const perksListEl = document.createElement('div');
+  perksListEl.style.cssText = 'display:flex;flex-direction:column;gap:8px;margin-top:8px';
+  perksDetails.appendChild(perksListEl);
+
+  const renderPerksEditor = () => {
+    perksSummary.textContent = `🎁 回饋規則與上限設定（選填，目前 ${perksDraft.length} 條）`;
+    perksListEl.innerHTML = '';
+    perksDraft.forEach((rule, idx) => {
+      const box = document.createElement('div');
+      box.className = 'card compact';
+      box.style.cssText = 'display:flex;flex-direction:column;gap:6px;padding:10px';
+
+      const r1 = document.createElement('div');
+      r1.style.cssText = 'display:grid;grid-template-columns:1.6fr 0.8fr auto;gap:6px;align-items:center';
+      const lblInp = document.createElement('input');
+      lblInp.type = 'text';
+      lblInp.maxLength = 40;
+      lblInp.placeholder = '規則名稱（如：網購／保底）';
+      lblInp.value = rule.label;
+      lblInp.addEventListener('input', () => { rule.label = lblInp.value; });
+
+      const rateInp = document.createElement('input');
+      rateInp.type = 'number';
+      rateInp.inputMode = 'decimal';
+      rateInp.min = '0.01';
+      rateInp.max = '100';
+      rateInp.step = '0.01';
+      rateInp.className = 'tnum';
+      rateInp.placeholder = '%';
+      rateInp.value = String(rule.ratePct);
+      rateInp.addEventListener('input', () => { rule.ratePct = Number(rateInp.value || 0); });
+
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'btn btn-outline btn-sm';
+      rmBtn.textContent = '✕';
+      rmBtn.addEventListener('click', () => {
+        perksDraft.splice(idx, 1);
+        renderPerksEditor();
+      });
+      r1.appendChild(lblInp);
+      r1.appendChild(rateInp);
+      r1.appendChild(rmBtn);
+
+      const catInp = document.createElement('input');
+      catInp.type = 'text';
+      catInp.placeholder = '適用分類（逗號分隔，留空＝全通路保底）';
+      catInp.value = rule.matchCategories.join(', ');
+      catInp.addEventListener('input', () => {
+        rule.matchCategories = catInp.value.split(/[,，、]/).map((s) => s.trim()).filter(Boolean);
+      });
+
+      const kwInp = document.createElement('input');
+      kwInp.type = 'text';
+      kwInp.placeholder = '店名／備註關鍵字（逗號分隔，如 LINE Pay, 蝦皮）';
+      kwInp.value = rule.matchKeywords.join(', ');
+      kwInp.addEventListener('input', () => {
+        rule.matchKeywords = kwInp.value.split(/[,，、]/).map((s) => s.trim()).filter(Boolean);
+      });
+
+      const r3 = document.createElement('div');
+      r3.style.cssText = 'display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px';
+      const capModeSel = document.createElement('select');
+      capModeSel.add(new Option('無上限', 'none'));
+      capModeSel.add(new Option('刷卡上限', 'spend'));
+      capModeSel.add(new Option('回饋上限', 'reward'));
+      capModeSel.value = rule.capMode;
+      const capAmtInp = document.createElement('input');
+      capAmtInp.type = 'number';
+      capAmtInp.inputMode = 'decimal';
+      capAmtInp.min = '1';
+      capAmtInp.step = 'any';
+      capAmtInp.className = 'tnum';
+      capAmtInp.placeholder = '上限金額';
+      capAmtInp.value = rule.capAmount !== null ? String(rule.capAmount) : '';
+      capAmtInp.disabled = rule.capMode === 'none';
+      capModeSel.addEventListener('change', () => {
+        rule.capMode = capModeSel.value as CardPerkCapMode;
+        capAmtInp.disabled = rule.capMode === 'none';
+        if (rule.capMode === 'none') {
+          rule.capAmount = null;
+          capAmtInp.value = '';
+        }
+      });
+      capAmtInp.addEventListener('input', () => {
+        const v = capAmtInp.value.trim();
+        rule.capAmount = v ? Number(v) : null;
+      });
+      const periodSel = document.createElement('select');
+      periodSel.add(new Option('依結帳週期', 'statement'));
+      periodSel.add(new Option('依日曆月', 'calendar_month'));
+      periodSel.value = rule.periodMode;
+      periodSel.addEventListener('change', () => {
+        rule.periodMode = periodSel.value as CardPerkPeriodMode;
+      });
+      r3.appendChild(capModeSel);
+      r3.appendChild(capAmtInp);
+      r3.appendChild(periodSel);
+
+      box.appendChild(r1);
+      box.appendChild(catInp);
+      box.appendChild(kwInp);
+      box.appendChild(r3);
+      perksListEl.appendChild(box);
+    });
+
+    if (perksDraft.length < MAX_CARD_PERK_RULES) {
+      const addBtns = document.createElement('div');
+      addBtns.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap';
+      const addBonus = document.createElement('button');
+      addBonus.type = 'button';
+      addBonus.className = 'btn btn-tinted btn-sm';
+      addBonus.textContent = '+ 新增加碼規則';
+      addBonus.addEventListener('click', () => {
+        perksDraft.push({
+          id: `perk_${Date.now()}_${perksDraft.length + 1}`,
+          label: '指定加碼',
+          ratePct: 3,
+          matchCategories: [],
+          matchKeywords: [],
+          capMode: 'spend',
+          capAmount: 10000,
+          periodMode: 'statement',
+        });
+        renderPerksEditor();
+      });
+      const addBase = document.createElement('button');
+      addBase.type = 'button';
+      addBase.className = 'btn btn-outline btn-sm';
+      addBase.textContent = '+ 一般保底';
+      addBase.addEventListener('click', () => {
+        perksDraft.push({
+          id: `perk_base_${Date.now()}`,
+          label: '一般消費保底',
+          ratePct: 1,
+          matchCategories: [],
+          matchKeywords: [],
+          capMode: 'none',
+          capAmount: null,
+          periodMode: 'statement',
+        });
+        renderPerksEditor();
+      });
+      addBtns.appendChild(addBonus);
+      addBtns.appendChild(addBase);
+      perksListEl.appendChild(addBtns);
+    }
+  };
+  renderPerksEditor();
+  form.appendChild(perksDetails);
+
   bindSubmit(form, async (e) => {
     e.preventDefault();
     try {
@@ -264,6 +435,7 @@ export function openCreditCardModal(
         creditBillingDay: Number(billingDayInp.value || 15),
         creditDueDay: Number(dueDayInp.value || 1),
         creditLimit: limitVal !== '' ? Number(limitVal) : null,
+        cardPerks: perksDraft.length > 0 ? perksDraft : null,
         balanceAnchorDate: anchorInp.value,
         balanceAnchorAt: resolveCardAnchorAt(existing, anchorInp.value, Number(balInp.value || 0)),
         ledgerId: ledgerSel?.value || defaultLedgerId,

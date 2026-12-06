@@ -11,6 +11,7 @@ import {
   budgetAlertLevel,
   budgetAlertPayload,
   collectBillAlerts,
+  collectSubscriptionTrialAlerts,
   collectTimeDepositAlerts,
   dailyReminderPayload,
   hourInTimeZone,
@@ -225,7 +226,8 @@ async function readReminderData(
       db.prepare(`SELECT * FROM asset_items WHERE user_id = ? AND deleted_at IS NULL AND ? AND (is_linked_savings = 1 OR is_credit_card = 1
         OR (major_type = '資產' AND unit_price = 1 AND COALESCE(ticker, '') = '' AND COALESCE(is_watchlist, 0) = 0))`)
         .bind(userId, Number(bills)),
-      db.prepare("SELECT * FROM recurring_items WHERE user_id = ? AND deleted_at IS NULL AND status = '啟用' AND cycle = '年繳' AND ?")
+      // v2.41.0: 一次讀全部啟用中固定收支（+0 查詢，且不把 trial_end_date 寫入 WHERE 以相容尚未套用 0036 的資料庫）
+      db.prepare("SELECT * FROM recurring_items WHERE user_id = ? AND deleted_at IS NULL AND status = '啟用' AND ?")
         .bind(userId, Number(bills)),
       db.prepare("SELECT * FROM installment_plans WHERE user_id = ? AND deleted_at IS NULL AND status = 'active' AND ?")
         .bind(userId, Number(bills)),
@@ -248,13 +250,20 @@ async function readReminderData(
 
   const assetItems = assetRows.results.map(mapAssetRow);
   const recurringItems = recurringRows.results.map(mapRecurringRow);
+  const annualRecurringItems = recurringItems.filter((r) => r.cycle === '年繳');
   const installmentPlans = installmentRows.results.map(mapInstallmentPlanRow);
   const savingsAdjustments = adjustmentRows.results.map(mapSavingsAdjustmentRow);
-  const ledgerIds = new Set([DEFAULT_LEDGER_ID, ...[...assetItems, ...recurringItems].map(getEffectiveLedgerId)]);
+  const ledgerIds = new Set([DEFAULT_LEDGER_ID, ...[...assetItems, ...annualRecurringItems].map(getEffectiveLedgerId)]);
   const obligations = bills ? [...ledgerIds].flatMap((ledgerId) => buildUpcomingObligations({
-    ledgerId, purpose: 'billAlerts', assetItems, cashflowLogs, recurringItems, installmentPlans, savingsAdjustments, sinkingItems, settings,
+    ledgerId, purpose: 'billAlerts', assetItems, cashflowLogs, recurringItems: annualRecurringItems, installmentPlans, savingsAdjustments, sinkingItems, settings,
   }, billDate, 7)) : [];
-  const alerts = bills ? [...collectBillAlerts(obligations, billDate), ...collectTimeDepositAlerts(assetItems, billDate)] : [];
+  const alerts = bills
+    ? [
+        ...collectBillAlerts(obligations, billDate),
+        ...collectTimeDepositAlerts(assetItems, billDate),
+        ...collectSubscriptionTrialAlerts(recurringItems, billDate),
+      ]
+    : [];
   return { logged: dailyRows.results.length > 0, level, alerts };
 }
 

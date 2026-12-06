@@ -28,6 +28,7 @@ import {
   saveLedgerView,
   getTodayYmd,
   renderLogCategories,
+  renderCardRecommendBar,
   renderLogCurrencyButtons,
   renderLogTab,
   resetLedgerSearch,
@@ -68,6 +69,8 @@ import { initPet, petOnEntrySaved, petOnTabChange, setPetActions } from './ui/pe
 import { aiPetLine } from './ui/petTalkAi';
 import { clearManualWarranty, readManualWarranty, saveWarrantyMemo, syncManualWarrantyScope } from './ui/warrantyEntry';
 import { bindMonthlyWrappedEntries } from './ui/monthlyWrappedEntry';
+import { bindYearlyWrappedEntries } from './ui/yearlyWrappedEntry';
+import { openCardPickerModal } from './ui/cardPickerEntry';
 import { initAiHomeEntry, initAiQuickEntry, isAiQuickEntryReady, maybeRefreshAiStatus, openAiQuickEntry } from './ui/aiUi';
 import { THEME_STORAGE_KEY, applyTheme, readTheme } from './ui/themeLogic';
 import { renderLedgerSwitcherBar, resolveActiveLedger } from './ui/ledgerUi';
@@ -1785,6 +1788,11 @@ function bindEvents(ctx: UiContext): void {
   initAiHomeEntry(ctx);
   bindStockScreenshotEntry(ctx);
   bindMonthlyWrappedEntries(ctx);
+  bindYearlyWrappedEntries(ctx);
+  document.getElementById('openCardPickerBtn')?.addEventListener('click', () => openCardPickerModal(ctx));
+  for (const fieldId of ['amountInput', 'itemNameInput', 'noteInput', 'dateInput']) {
+    document.getElementById(fieldId)?.addEventListener('input', () => renderCardRecommendBar(ctx));
+  }
   bindAffordabilityEntries(ctx);
   initAiAsk(ctx);
   initAiMeterPhoto(ctx);

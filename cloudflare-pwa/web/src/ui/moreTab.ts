@@ -15,6 +15,11 @@ import { openHelpGuideModal } from './helpGuideEntry';
 import { getActiveLedgers, openLedgerManagerModal } from './ledgerUi';
 import { openSecurityModal } from './securityUi';
 import { openMonthlyWrapped } from './monthlyWrappedEntry';
+import { openYearlyWrapped } from './yearlyWrappedEntry';
+import { openProjectTagsModal } from './projectTagsEntry';
+import { openCardPickerModal } from './cardPickerEntry';
+import { buildProjectSummaries } from '../../../shared/projectTags';
+import { buildSubscriptionRadar } from '../../../shared/subscriptionRadar';
 import type { AppUiState, UiContext } from './state';
 import { getCurrentUiVariant } from './uiVariant';
 
@@ -39,11 +44,15 @@ function scrollToSection(ctx: UiContext, tab: AppUiState['activeTab'], id: strin
 /** 每一個「更多」入口的動作。新增入口到 featureEntries.ts 後，這裡沒補上會編譯失敗。 */
 const MORE_ACTIONS: Record<MoreEntryId, (ctx: UiContext) => void> = {
   recurring: (ctx) => openToolsSubtab(ctx, 'recurring'),
+  subscription_radar: (ctx) => openToolsSubtab(ctx, 'recurring'),
   sinking: (ctx) => openToolsSubtab(ctx, 'sinking'),
   utility: (ctx) => openToolsSubtab(ctx, 'utility'),
   cash_split: (ctx) => openToolsSubtab(ctx, 'cashsplit'),
   memo: (ctx) => openToolsSubtab(ctx, 'memo'),
   monthly_wrapped: (ctx) => openMonthlyWrapped(ctx),
+  yearly_wrapped: (ctx) => openYearlyWrapped(ctx),
+  projects: (ctx) => openProjectTagsModal(ctx),
+  card_picker: (ctx) => openCardPickerModal(ctx),
   budget_settings: (ctx) => scrollToSection(ctx, 'overview', 'budgetForm'),
   goals: (ctx) => scrollToSection(ctx, 'overview', 'overviewGoalsCard'),
   splits: (ctx) => scrollToSection(ctx, 'assets', 'assetsSplitsCard'),
@@ -116,6 +125,17 @@ export function renderMoreTab(ctx: UiContext): void {
   const masked = ctx.state.masked;
   const activeRecurring = snap.recurringItems.filter((r) => !r.deletedAt && r.status === '啟用').length;
   setHint('moreRecurringHint', activeRecurring ? `${activeRecurring} 項啟用` : '');
+  const radar = buildSubscriptionRadar(snap.recurringItems, snap.settings, todayInTimeZone());
+  setHint(
+    'moreSubRadarHint',
+    radar.trials.length > 0
+      ? `${radar.trials.length} 項試用中`
+      : radar.monthlyTotalTwd > 0
+        ? `月均 ${fmtMoney(radar.monthlyTotalTwd, masked, '')}`
+        : ''
+  );
+  const activeProjCount = buildProjectSummaries(snap.cashflowLogs, snap.settings.projectBudgets).filter((p) => !p.archived).length;
+  setHint('moreProjectsHint', activeProjCount > 0 ? `${activeProjCount} 個進行中` : '');
   const sinkingNow = computeSinkingReserveForMonth(snap.sinkingItems, todayInTimeZone().slice(0, 7));
   setHint('moreSinkingHint', sinkingNow > 0 ? `本月 ${fmtMoney(sinkingNow, masked, '')}` : '');
   setHint(

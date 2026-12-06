@@ -28,6 +28,7 @@ import {
 } from '../shared/creditCard';
 import { assertUserId, ensureAppSettings, exportFullSnapshot } from './sync';
 import { serializeNetWorthBreakdown } from '../shared/netWorthCustom';
+import { shouldSkipRecurringForTrial } from '../shared/subscriptionRadar';
 
 /**
  * Calendar date of `date` in the app time zone. v1.8.13: uses Intl.DateTimeFormat with APP_TIMEZONE (env var,
@@ -182,6 +183,8 @@ export async function runMonthlyRecurringD1(
       ledger_id?: string | null;
       /** v1.13.1 (migration 0022); absent before the migration = the 1st */
       post_day?: number | null;
+      /** v2.41.0 (migration 0036); optional free trial end date YYYY-MM-DD */
+      trial_end_date?: string | null;
     }>();
 
   let insertedCount = 0;
@@ -194,6 +197,7 @@ export async function runMonthlyRecurringD1(
       item.type &&
       item.amount > 0 &&
       shouldPostRecurringItem(item.cycle, item.billing_spec, year, month) &&
+      !shouldSkipRecurringForTrial(item.trial_end_date, resolveRecurringEntryDate(yearMonth, item.post_day)) &&
       (!opts.itemsCreatedBeforeYmd ||
         getTaiwanDateParts(new Date(String((item as { created_at?: string }).created_at || '1970-01-01T00:00:00.000Z'))).ymd <
           opts.itemsCreatedBeforeYmd)

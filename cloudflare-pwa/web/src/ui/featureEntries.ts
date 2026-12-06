@@ -119,6 +119,43 @@ export const FEATURE_ENTRIES = [
     },
   },
   {
+    id: 'yearly_wrapped',
+    label: '年度回顧長圖',
+    classic: { tab: 'overview', elementId: 'overviewYearlyWrappedBtn' },
+    simple: {
+      kind: 'more',
+      group: 'planning',
+      color: '#1b6b58',
+      icon: '<rect x="4" y="2" width="16" height="20" rx="3"/><path d="M8 7h8M8 12h5M8 17h8"/>',
+      outcome: { kind: 'modal' },
+    },
+  },
+  {
+    id: 'projects',
+    label: '專案與旅遊標籤',
+    classic: { tab: 'overview', elementId: 'overviewProjectsCard' },
+    simple: {
+      kind: 'more',
+      group: 'planning',
+      color: '#0D9488',
+      icon: '<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/>',
+      hintId: 'moreProjectsHint',
+      outcome: { kind: 'modal' },
+    },
+  },
+  {
+    id: 'card_picker',
+    label: '刷卡選卡小幫手',
+    classic: { tab: 'assets', elementId: 'openCardPickerBtn' },
+    simple: {
+      kind: 'more',
+      group: 'planning',
+      color: '#7C3AED',
+      icon: '<rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/><path d="M7 15h4"/>',
+      outcome: { kind: 'modal' },
+    },
+  },
+  {
     id: 'assets',
     label: '資產負債',
     classic: { tab: 'assets', elementId: 'assetsHeroCard' },
@@ -165,6 +202,19 @@ export const FEATURE_ENTRIES = [
       icon: '<path d="M17 2.1l4 4-4 4"/><path d="M3 12.2v-2a4 4 0 0 1 4-4h12.8M7 21.9l-4-4 4-4"/><path d="M21 11.8v2a4 4 0 0 1-4 4H4.2"/>',
       hintId: 'moreRecurringHint',
       outcome: { kind: 'tab', tab: 'tools', elementId: 'subtab-recurring' },
+    },
+  },
+  {
+    id: 'subscription_radar',
+    label: '訂閱雷達',
+    classic: { tab: 'tools', elementId: 'subscriptionRadarCard' },
+    simple: {
+      kind: 'more',
+      group: 'automation',
+      color: '#E11D48',
+      icon: '<circle cx="12" cy="12" r="9"/><path d="M12 12l4-4"/><circle cx="12" cy="12" r="2"/>',
+      hintId: 'moreSubRadarHint',
+      outcome: { kind: 'tab', tab: 'tools', elementId: 'subscriptionRadarCard' },
     },
   },
   {
