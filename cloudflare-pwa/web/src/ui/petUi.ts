@@ -138,6 +138,8 @@ interface PetRuntime {
   /** 換新動作時遞增，舊的轉頭／跳躍迴圈看到就停 */
   motionToken: number;
   turnToken: number;
+  /** v2.38.1：每次換圖遞增；新圖解碼完才換框，期間又換了別張就作廢 */
+  showToken: number;
   timers: Set<number>;
   lookTimer: number | null;
   bubbleTimer: number | null;
@@ -262,25 +264,45 @@ function flyingSwords(run: PetRuntime): boolean {
 
 /* ------------------------------------------------------------------ 換圖 */
 
-/** 交叉淡入換圖：後面那張換成新圖後淡入、前面那張淡出 */
+/**
+ * 交叉淡入換圖：後面那張換成新圖後淡入、前面那張淡出。
+ * v2.38.1：圖框寬度（一般／1.5 倍／2.5 倍）和翻面要等新圖解碼完才一起換；
+ * 否則瀏覽器還顯示舊圖時框先變了，舊圖會被壓扁或拉寬（例如飛劍結束回待機時，
+ * 2.5 倍寬的圖被擠進一般寬度，看起來像轉到側面的一張紙片）。
+ */
 function showSprite(run: PetRuntime, sprite: PetSprite, fadeMs = FADE_MS): void {
   if (run.current === sprite) return;
   run.current = sprite;
   run.root.dataset.sprite = sprite;
-  run.sprite.classList.toggle('breathing', sprite === 'idle');
-  run.sprite.classList.toggle('mirrored', run.mirrored && !petSpriteHasDirection(sprite));
+  const token = ++run.showToken;
   const fade = reducedMotion() ? 0 : fadeMs;
   const next = run.front === 0 ? 1 : 0;
   const incoming = run.frames[next];
-  const outgoing = run.frames[run.front];
-  incoming.src = petSpriteUrl(sprite, skin);
-  incoming.classList.toggle('wide', petSpriteIsWide(sprite));
-  incoming.classList.toggle('xwide', petSpriteIsExtraWide(sprite));
-  incoming.style.transitionDuration = `${fade}ms`;
-  outgoing.style.transitionDuration = `${fade}ms`;
-  incoming.classList.add('on');
-  outgoing.classList.remove('on');
-  run.front = next;
+  const url = petSpriteUrl(sprite, skin);
+  const apply = () => {
+    if (rt !== run || token !== run.showToken) return;
+    const outgoing = run.frames[run.front];
+    run.sprite.classList.toggle('breathing', sprite === 'idle');
+    run.sprite.classList.toggle('mirrored', run.mirrored && !petSpriteHasDirection(sprite));
+    incoming.classList.toggle('wide', petSpriteIsWide(sprite));
+    incoming.classList.toggle('xwide', petSpriteIsExtraWide(sprite));
+    incoming.style.transitionDuration = `${fade}ms`;
+    outgoing.style.transitionDuration = `${fade}ms`;
+    incoming.classList.add('on');
+    outgoing.classList.remove('on');
+    run.front = next;
+  };
+  if (incoming.getAttribute('src') !== url) incoming.src = url;
+  if (incoming.complete && incoming.naturalWidth > 0) {
+    apply();
+    return;
+  }
+  const decoded = typeof incoming.decode === 'function' ? incoming.decode() : Promise.reject(new Error('no decode'));
+  decoded.then(apply, () => {
+    // decode() unsupported or failed: fall back to the load event (or give up on error)
+    if (incoming.complete) apply();
+    else incoming.addEventListener('load', apply, { once: true });
+  });
 }
 
 /** 轉頭：一格一格經過中間的角度 */
@@ -1240,6 +1262,7 @@ function mount(intro?: string): void {
     busyUntil: 0,
     motionToken: 0,
     turnToken: 0,
+    showToken: 0,
     timers: new Set(),
     lookTimer: null,
     bubbleTimer: null,
