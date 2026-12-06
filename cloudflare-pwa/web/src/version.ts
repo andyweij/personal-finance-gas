@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.36.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.37.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0035';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0035';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.37.0：AI 記帳的連動帳戶更好控制。句子裡說「現金」「不連動」「不扣款」時不連動帳戶；沒提到付款方式時，跟記帳表單目前選的一樣（選「不連動」就不連動）。預覽卡上可直接點選要連動的帳戶或信用卡再記帳。不需要資料庫遷移。',
+
   'v2.36.0：金額欄位旁新增「⇄」換算按鈕，可輸入其他幣別的金額，依設定匯率或實際成交匯率換算後帶入，並可把換算資訊加到備註。適用記一筆、活存存入／轉出、帳戶互轉、信用卡、分期、拆帳、目標與股票交易等表單。帳戶互轉換幣時會顯示實際成交匯率與設定匯率的差距。不需要資料庫遷移。',
 
   'v2.35.0：新增「現金與活存」頁，可從資產頁的「查看全部」或簡潔版的「現金與活存」進入。可查看各幣別合計、每個帳戶的本月存入與支出、未來 30 天最低餘額，點帳戶可看逐筆往來紀錄、每筆之後的餘額和預計扣款。不需要資料庫遷移。',

@@ -10,6 +10,7 @@ import type {
   AiQuickEntryImage,
   AiRawEntry,
 } from '../../../shared/aiQuickEntry';
+import { resolveAiDefaultAccount } from '../../../shared/aiQuickEntry';
 import type { HealthStats } from '../../../shared/aiHealthCheck';
 import type { PetTalkRequest } from '../../../shared/aiPetTalk';
 import type { AiRawLedgerQuery } from '../../../shared/aiLedgerQuery';
@@ -121,6 +122,9 @@ export function buildAiFormContext(ctx: UiContext): AiFormContext {
       accounts: accounts.map((a): AiAccountRef => ({ name: a.name, kind: a.kind })),
     },
     accounts,
-    defaultAccountId: savings.defaultAccountId ?? null,
+    // v2.37.0: 沒提到付款方式時，跟記帳表單目前選的連動帳戶一樣（含「不連動」）
+    defaultAccountId: resolveAiDefaultAccount(
+      ctx.state.logLinkedAccountId, ctx.state.logLinkedAccountTouched, accounts, savings.defaultAccountId ?? null
+    ),
   };
 }

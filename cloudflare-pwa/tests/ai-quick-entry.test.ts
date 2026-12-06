@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CASHFLOW_TYPES } from '../shared/constants';
 import {
   AI_IMAGE_MAX_BASE64,
+  AI_NO_ACCOUNT,
+  resolveAiDefaultAccount,
   buildQuickEntrySystemPrompt,
   normalizeAiDrafts,
   parseGeminiEntries,
@@ -71,6 +73,43 @@ describe('normalizeAiDrafts', () => {
     const amb = normalizeAiDrafts([{ date: '2026-12-04', type: '日常花費', category: '餐飲', itemName: 'x', amount: 1, currency: 'TWD', account: '卡' }], opts)[0];
     expect(amb.linkedAccountId).toBe('acc-1');
     expect(amb.warnings[0]).toMatch(/找不到帳戶/);
+  });
+});
+
+describe('linked account choice (v2.37.0)', () => {
+  const base = { date: '2026-12-04', type: CASHFLOW_TYPES.DAILY_EXPENSE, category: '餐飲', itemName: '早餐', amount: 80, currency: 'TWD' };
+
+  it('does not link an account when the AI says cash / no account', () => {
+    for (const account of [AI_NO_ACCOUNT, '現金', '付現', '不扣款']) {
+      const [d] = normalizeAiDrafts([{ ...base, account }], opts);
+      expect(d.linkedAccountId, account).toBeNull();
+      expect(d.warnings, account).toEqual([]);
+    }
+  });
+
+  it('prefers a real account named 現金 over the no-account meaning', () => {
+    const withCash = [...accounts, { id: 'cash-1', name: '現金', kind: '活存' as const }];
+    const [d] = normalizeAiDrafts([{ ...base, account: '現金' }], { ...opts, accounts: withCash });
+    expect(d.linkedAccountId).toBe('cash-1');
+  });
+
+  it('uses the default (the entry form choice) when no payment method was mentioned, including no account', () => {
+    expect(normalizeAiDrafts([{ ...base, account: null }], opts)[0].linkedAccountId).toBe('acc-1');
+    expect(normalizeAiDrafts([{ ...base, account: null }], { ...opts, defaultAccountId: null })[0].linkedAccountId).toBeNull();
+  });
+
+  it('follows the entry form only after the user picked something there', () => {
+    expect(resolveAiDefaultAccount(null, false, accounts, 'acc-1')).toBe('acc-1');
+    expect(resolveAiDefaultAccount(null, true, accounts, 'acc-1')).toBeNull();
+    expect(resolveAiDefaultAccount('card-1', true, accounts, 'acc-1')).toBe('card-1');
+    // an account from another ledger falls back to this ledger's default
+    expect(resolveAiDefaultAccount('other-ledger-acc', true, accounts, 'acc-1')).toBe('acc-1');
+  });
+
+  it('tells the AI how to say no account', () => {
+    const prompt = buildQuickEntrySystemPrompt({ today: '2026-12-04', categoriesByType: cats, accounts: [] });
+    expect(prompt).toContain(`填「${AI_NO_ACCOUNT}」`);
+    expect(prompt).toContain('現金');
   });
 });
 

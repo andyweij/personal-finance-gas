@@ -12,7 +12,7 @@
  * - v2.16.0 入口：簡潔版首頁有「✨ 說一句話記帳／📷」列，小平安選單有「AI 記帳」「拍收據記帳」；
  *   伺服器開了 AI 但這個帳號還沒設定金鑰時，首頁與記帳表單上方顯示一次「去設定」提示（可關閉）。
  */
-import { normalizeAiDrafts, AI_TEXT_MAX, type AiDraft } from '../../../shared/aiQuickEntry';
+import { normalizeAiDrafts, AI_SPLIT_CARD_WARNING, AI_TEXT_MAX, type AiDraft, type AiDraftAccount } from '../../../shared/aiQuickEntry';
 import { formatCurrencyRaw } from '../../../shared/currency';
 import { attachManualWarranty, saveWarrantyMemo } from './warrantyEntry';
 import type { Editor } from './aiWarrantyUi';
@@ -444,6 +444,8 @@ export function initAiQuickEntry(ctx: UiContext): void {
   form.insertBefore(tipSlot, box);
 
   let drafts: AiDraft[] = [];
+  /** 解析當下帳本的活存與信用卡（預覽卡上換連動帳戶用） */
+  let draftAccounts: AiDraftAccount[] = [];
   const warrantyEditors = new WeakMap<AiDraft, Editor>();
   let draftScope: { engine: UiContext['engine']; ledgerId: string } | undefined;
   const currentScope = () => ({ engine: ctx.engine, ledgerId: ctx.state.activeLedgerId });
@@ -542,6 +544,7 @@ export function initAiQuickEntry(ctx: UiContext): void {
         return;
       }
       draftScope = scope;
+      draftAccounts = fc.accounts;
       drafts = normalizeAiDrafts(res.entries, {
         today: fc.request.today,
         categoriesByType: fc.request.categoriesByType,
@@ -586,6 +589,34 @@ export function initAiQuickEntry(ctx: UiContext): void {
     return snap.assetItems.find((a) => a.id === id)?.itemName || '';
   };
 
+  function renderAccountChips(d: AiDraft): HTMLElement | null {
+    // 拆帳只能從活存扣款，信用卡不列出
+    const options = draftAccounts.filter((a) => !d.split || a.kind === '活存');
+    if (!options.length) return null;
+    const row = div('ai-draft-accounts');
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', `「${d.itemName}」的連動帳戶`);
+    const choices: Array<{ id: string | null; label: string }> = [
+      ...options.map((a) => ({ id: a.id, label: a.kind === '信用卡' ? `💳 ${a.name}` : a.name })),
+      { id: null, label: '不連動' },
+    ];
+    // 拆帳選到信用卡時實際不會連動（存檔只取活存），顯示為「不連動」
+    const current = options.some((a) => a.id === d.linkedAccountId) ? d.linkedAccountId : null;
+    for (const choice of choices) {
+      const active = current === choice.id;
+      const chip = button(choice.label, 'chip-btn sm' + (active ? ' active' : ''), () => {
+        if (busy || current === choice.id) return;
+        d.linkedAccountId = choice.id;
+        if (d.split) d.warnings = d.warnings.filter((w) => w !== AI_SPLIT_CARD_WARNING);
+        renderList();
+      });
+      chip.setAttribute('aria-pressed', String(active));
+      chip.dataset.accountChoice = choice.id ?? 'none';
+      row.appendChild(chip);
+    }
+    return row;
+  }
+
   function renderList(): void {
     list.innerHTML = '';
     renderThumb();
@@ -601,8 +632,11 @@ export function initAiQuickEntry(ctx: UiContext): void {
       mid.appendChild(div('ai-draft-amount tnum', formatCurrencyRaw(d.amount, d.currency, ctx.state.masked)));
       card.appendChild(top);
       card.appendChild(mid);
-      const meta = [accountName(d.linkedAccountId), d.note].filter(Boolean).join('・');
+      // v2.37.0: 有帳戶可選時，在預覽卡上直接選連動帳戶；沒有帳戶時照舊只顯示名稱
+      const accountChips = renderAccountChips(d);
+      const meta = [accountChips ? '' : accountName(d.linkedAccountId), d.note].filter(Boolean).join('・');
       if (meta) card.appendChild(div('ai-draft-meta muted', meta));
+      if (accountChips) card.appendChild(accountChips);
       if (d.split) {
         const money = (n: number) => formatCurrencyRaw(n, d.currency, ctx.state.masked);
         const others = d.split.participants.map((p) => `${p.name} ${money(p.amount)}`);
