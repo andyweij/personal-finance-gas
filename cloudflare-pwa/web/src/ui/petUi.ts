@@ -1283,6 +1283,8 @@ function mount(intro?: string): void {
   };
   rt = run;
   root.dataset.sprite = 'idle';
+  // v2.38.1: lets CSS place things per partner (陳平安 sits upright, so his z float beside his head)
+  root.dataset.skin = skin;
   restorePosition(run);
 
   const own = { signal: abort.signal };

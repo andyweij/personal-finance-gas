@@ -3663,6 +3663,9 @@ body.memo-sheet-open { overflow: hidden; }
 .pet-zzz { position: absolute; left: 58px; top: 10px; width: 34px; height: 44px; pointer-events: none; }
 /* 趴著時頭在右邊；翻面時在左邊 */
 .pet-buddy:has(.pet-sprite.mirrored) .pet-zzz { left: -22px; }
+/* v2.38.1: 陳平安是坐直打坐，頭在正上方：z 從右耳旁飄起，翻面也不換邊（打坐姿勢左右對稱） */
+.pet-buddy[data-skin="chen"] .pet-zzz,
+.pet-buddy[data-skin="chen"]:has(.pet-sprite.mirrored) .pet-zzz { left: 52px; top: -10px; }
 .pet-zzz span {
   position: absolute; left: 0; bottom: 0; font-weight: 800; font-family: ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
   color: var(--primary); opacity: 0;
