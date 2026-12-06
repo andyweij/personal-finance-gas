@@ -39,6 +39,15 @@ describe('#專案標籤：擷取邊界條件', () => {
     expect(extractProjectTags('訂單 #1024 參考 https://a.com#top color:#fff 顏色 #fff 和 #a1b2c3')).toEqual([]);
     expect(extractProjectTags('#2026東京行 吃拉麵 #Tokyo #tokyo (#露營)')).toEqual(['2026東京行', 'Tokyo', '露營']);
     expect(extractProjectTags('備註，#新家裝潢；尾端 #婚禮！')).toEqual(['新家裝潢', '婚禮']);
+    expect(extractProjectTags('#000 #cccccc #A1B2C3')).toEqual([]);
+  });
+
+  it('恰好由 a–f 組成的英文單字不被誤判為色碼，且長度以 code point 計算', () => {
+    expect(extractProjectTags('#bad 心情 #facade 工程 #decade')).toEqual(['bad', 'facade', 'decade']);
+    const emojiTag = '🎉'.repeat(20);
+    expect(extractProjectTags(`派對 #${emojiTag}`)).toEqual([emojiTag]);
+    expect(validateProjectBudgetsInput([{ tag: emojiTag, budgetTwd: 1000, archived: false, note: '' }])).toHaveLength(1);
+    expect(validateProjectBudgetsInput([{ tag: 'facade', budgetTwd: 1000, archived: false, note: '' }])).toHaveLength(1);
   });
 
   it('伺服器驗證拒絕純數字、色碼與超量專案', () => {

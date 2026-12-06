@@ -98,23 +98,6 @@ export function isEmptyCategoryBudgets(map: CategoryBudgetsMap | null | undefine
   return !map || Object.keys(map).length === 0;
 }
 
-/** 自訂分類改名時，同步搬移對應的子預算鍵（目標若已存在則保留較新的或覆蓋為原上限） */
-export function renameCategoryInBudgets(
-  budgets: CategoryBudgetsMap | null | undefined,
-  oldName: string,
-  newName: string
-): CategoryBudgetsMap {
-  const normalized = normalizeCategoryBudgets(budgets);
-  const from = oldName.trim();
-  const to = newName.trim().slice(0, MAX_CATEGORY_BUDGET_KEY_LEN);
-  if (!from || !to || from === to || !(from in normalized)) return normalized;
-  const next: CategoryBudgetsMap = { ...normalized };
-  const limit = next[from];
-  delete next[from];
-  if (!(to in next)) next[to] = limit;
-  return next;
-}
-
 /** 找出已設定子預算但目前不在可用分類清單中的孤兒分類 */
 export function getMissingBudgetCategories(
   budgets: CategoryBudgetsMap | null | undefined,

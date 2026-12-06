@@ -19,6 +19,26 @@ export const MAX_PROJECT_BUDGET_JSON_BYTES = 16_384;
 const PROJECT_TAG_REGEX = /(?:^|[\s,，、;；(（\[【])#([^\s#.,，、;；!！?？)）\]】]{1,30})/gu;
 const PURE_DIGITS_RE = /^\d+$/;
 const HEX_COLOR_RE = /^[0-9a-f]{3}$|^[0-9a-f]{6}$/i;
+const SINGLE_CHAR_REPEAT_RE = /^(.)\1*$/i;
+
+/**
+ * 只排除「看起來像色碼」的標籤：符合 3／6 碼十六進位，且含數字（#a1b2c3、#000）或為同一字母重複（#fff、#cccccc）。
+ * 純英文單字恰好由 a–f 組成者（#bad、#facade、#decade）仍視為合法標籤。
+ */
+function isHexColorLike(tag: string): boolean {
+  if (!HEX_COLOR_RE.test(tag)) return false;
+  return /\d/.test(tag) || SINGLE_CHAR_REPEAT_RE.test(tag);
+}
+
+/** 以 Unicode code point 計算長度（與擷取正規式 `u` 旗標的 {1,30} 一致，避免 emoji 等代理對被算成 2 字） */
+function codePointLength(text: string): number {
+  return [...text].length;
+}
+
+function sliceCodePoints(text: string, max: number): string {
+  const chars = [...text];
+  return chars.length > max ? chars.slice(0, max).join('') : text;
+}
 
 function utf8ByteLength(text: string): number {
   return new TextEncoder().encode(text).byteLength;
@@ -30,10 +50,10 @@ export function normalizeProjectTagKey(tag: string): string {
 
 export function isValidProjectTag(tag: string): boolean {
   const clean = String(tag || '').trim().replace(/^#+/, '');
-  if (!clean || clean.length > MAX_PROJECT_TAG_LEN) return false;
+  if (!clean || codePointLength(clean) > MAX_PROJECT_TAG_LEN) return false;
   if (/[\s#.,，、;；!！?？()（）[\]【】]/.test(clean)) return false;
   if (PURE_DIGITS_RE.test(clean)) return false;
-  if (HEX_COLOR_RE.test(clean)) return false;
+  if (isHexColorLike(clean)) return false;
   return true;
 }
 
@@ -53,7 +73,7 @@ export function extractProjectTags(note: string | null | undefined): string[] {
   let match: RegExpExecArray | null;
   while ((match = PROJECT_TAG_REGEX.exec(text)) !== null) {
     const raw = match[1];
-    if (!raw || PURE_DIGITS_RE.test(raw) || HEX_COLOR_RE.test(raw)) continue;
+    if (!raw || PURE_DIGITS_RE.test(raw) || isHexColorLike(raw)) continue;
     const key = raw.normalize('NFC').toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -84,7 +104,7 @@ export function normalizeProjectBudgets(raw: unknown): ProjectBudgetConfig[] {
   for (const item of list) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     const o = item as Record<string, unknown>;
-    const tag = String(o.tag || '').trim().replace(/^#+/, '').slice(0, MAX_PROJECT_TAG_LEN);
+    const tag = sliceCodePoints(String(o.tag || '').trim().replace(/^#+/, ''), MAX_PROJECT_TAG_LEN);
     if (!isValidProjectTag(tag)) continue;
     const key = normalizeProjectTagKey(tag);
     if (seen.has(key)) continue;

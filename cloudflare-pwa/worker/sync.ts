@@ -4782,9 +4782,11 @@ export async function importFullSnapshot(
   const hasBankColsImport =
     validatedAssets.some((a) => a.v.bankCode || a.v.bankAccountNo || a.v.tdStartDate) &&
     (await hasAssetBankColumns(db));
-  const hasCardPerksColImport =
-    validatedAssets.some((a) => a.v.cardPerks && a.v.cardPerks.length > 0) &&
-    (await hasAssetCardPerksColumn(db));
+  const backupHasCardPerks = validatedAssets.some((a) => a.v.cardPerks && a.v.cardPerks.length > 0);
+  const hasCardPerksColImport = backupHasCardPerks && (await hasAssetCardPerksColumn(db));
+  if (backupHasCardPerks && !hasCardPerksColImport) {
+    throw new Error('伺服器資料庫尚未完成升級（缺少「信用卡回饋規則」欄位），請先執行 0036 資料庫遷移後再匯入備份。');
+  }
   const hasCfInstColsImport = hasInstallmentsTable || (await hasCashflowInstallmentColumns(db));
   // v2.5.0: 對應攤提 only when migration 0028 is applied; without it a linked entry fails the import loudly
   const hasCfSinkColImport = await hasCashflowSinkingColumn(db);
@@ -4819,9 +4821,11 @@ export async function importFullSnapshot(
   if (!recurringPostDayCol && validatedRecurring.some((r) => r.v.postDay !== 1)) {
     throw new Error('伺服器資料庫尚未完成升級（缺少「入帳日」欄位），請先執行資料庫遷移後再匯入備份。');
   }
-  const hasRecurringTrialColImport =
-    validatedRecurring.some((r) => r.v.trialEndDate !== null) &&
-    (await hasRecurringTrialColumn(db));
+  const backupHasTrialDates = validatedRecurring.some((r) => r.v.trialEndDate !== null);
+  const hasRecurringTrialColImport = backupHasTrialDates && (await hasRecurringTrialColumn(db));
+  if (backupHasTrialDates && !hasRecurringTrialColImport) {
+    throw new Error('伺服器資料庫尚未完成升級（缺少「免費試用到期日」欄位），請先執行 0036 資料庫遷移後再匯入備份。');
+  }
   const recurringRange = chunkedEntity(
     'recurring_items',
     'id',

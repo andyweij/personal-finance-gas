@@ -4,7 +4,12 @@
 import { describe, expect, it } from 'vitest';
 import { CASHFLOW_TYPES } from '../shared/constants';
 import { collectSubscriptionTrialAlerts, readBillAlertHistory } from '../shared/pushNotifications';
-import { buildSubscriptionRadar, shouldSkipRecurringForTrial } from '../shared/subscriptionRadar';
+import {
+  buildSubscriptionRadar,
+  findFirstChargeAfterTrial,
+  isTrialConversionCharge,
+  shouldSkipRecurringForTrial,
+} from '../shared/subscriptionRadar';
 import type { RecurringItem } from '../shared/types';
 import { runMonthlyRecurringD1 } from '../worker/automation';
 import { exportFullSnapshot, processSyncRequest } from '../worker/sync';
@@ -129,5 +134,22 @@ describe('免費試用推播提醒（pushNotifications.ts）', () => {
     }
     const hist = readBillAlertHistory(JSON.stringify({ 'trial:r1:2026-12-09:-3': '2026-12-06' }), '2026-12-06');
     expect(hist.has('trial:r1:2026-12-09:-3')).toBe(true);
+  });
+});
+
+describe('試用轉正首扣：只標記第一筆', () => {
+  it('只有試用期滿後的第一筆扣款標記為首扣，之後各期不再標記', () => {
+    const item = mkRec({ cycle: '月繳', postDay: 20, trialEndDate: '2026-10-15' });
+    expect(findFirstChargeAfterTrial(item)).toBe('2026-10-20');
+    expect(isTrialConversionCharge(item, '2026-10-20')).toBe(true);
+    expect(isTrialConversionCharge(item, '2026-11-20')).toBe(false);
+    expect(isTrialConversionCharge(item, '2026-12-20')).toBe(false);
+
+    const earlyPost = mkRec({ cycle: '月繳', postDay: 5, trialEndDate: '2026-10-15' });
+    expect(findFirstChargeAfterTrial(earlyPost)).toBe('2026-11-05');
+
+    const radar = buildSubscriptionRadar([item], { usdTwdRate: 32 }, '2026-12-10');
+    expect(radar.upcoming14Days).toHaveLength(1);
+    expect(radar.upcoming14Days[0]).toMatchObject({ date: '2026-12-20', isTrialConversion: false });
   });
 });

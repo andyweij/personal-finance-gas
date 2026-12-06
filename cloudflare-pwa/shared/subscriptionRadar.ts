@@ -65,6 +65,36 @@ export function shouldSkipRecurringForTrial(
   return entryDateYmd < end;
 }
 
+/**
+ * 試用期滿後的「首次」正式扣款日（只有這一筆才算試用轉正首扣）。
+ * 從 trialEndDate 所在月份起往後最多掃描 24 個月；未設定試用或找不到時回傳 null。
+ */
+export function findFirstChargeAfterTrial(
+  item: Pick<RecurringItem, 'cycle' | 'billingSpec' | 'postDay' | 'trialEndDate'>
+): string | null {
+  const end = String(item.trialEndDate || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) return null;
+  const [startY, startM] = end.split('-').map(Number);
+  for (let offset = 0; offset < 24; offset++) {
+    const idx = startY * 12 + (startM - 1) + offset;
+    const y = Math.floor(idx / 12);
+    const m = (idx % 12) + 1;
+    if (!shouldPostRecurringItem(item.cycle, item.billingSpec, y, m)) continue;
+    const entryDate = resolveRecurringEntryDate(`${y}-${String(m).padStart(2, '0')}`, item.postDay);
+    if (entryDate >= end) return entryDate;
+  }
+  return null;
+}
+
+/** 判斷某期扣款是否為試用期滿後的首次正式扣款 */
+export function isTrialConversionCharge(
+  item: Pick<RecurringItem, 'cycle' | 'billingSpec' | 'postDay' | 'trialEndDate'>,
+  entryDateYmd: string
+): boolean {
+  if (!item.trialEndDate) return false;
+  return findFirstChargeAfterTrial(item) === entryDateYmd;
+}
+
 /** 找出某固定收支在 [todayYmd, horizonEndYmd] 內最近一次預計扣款日（尊重試用期） */
 export function findNextRecurringChargeInWindow(
   item: RecurringItem,
@@ -88,7 +118,7 @@ export function findNextRecurringChargeInWindow(
     if (entryDate >= todayYmd && entryDate <= endYmd) {
       return {
         date: entryDate,
-        isTrialConversion: Boolean(item.trialEndDate && entryDate >= item.trialEndDate),
+        isTrialConversion: isTrialConversionCharge(item, entryDate),
       };
     }
   }

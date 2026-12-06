@@ -162,7 +162,9 @@ function renderSubscriptionRadarCard(ctx: UiContext): void {
         showToast(`已停用「${t.item.itemName}」`, 'success');
         ctx.scheduleSync();
       });
-      actions.appendChild(keepBtn);
+      // 試用期間內清除 trialEndDate 會解除「試用期內不入帳」保護，導致試用期內被記扣款；
+      // 因此「轉正式」只在試用已到期後顯示（期間內要續訂不需任何操作，期滿後會自動入帳）。
+      if (t.daysLeft <= 0) actions.appendChild(keepBtn);
       actions.appendChild(cancelBtn);
 
       row.appendChild(info);

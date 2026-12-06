@@ -300,17 +300,21 @@ export function computeCardRuleUsage(
   const usedByRuleId = new Map<string, number>();
   for (const r of rules) usedByRuleId.set(r.id, 0);
 
+  const rangeOf = (rule: CardPerkRule) =>
+    rule.periodMode === 'statement' ? { start: win.unbilledStart, end: win.unbilledEnd } : cal;
+  const inRange = (rule: CardPerkRule, ymd: string) => {
+    const range = rangeOf(rule);
+    return ymd >= range.start && ymd <= range.end;
+  };
+  const baseRule = rules.filter(isBasePerkRule).sort((a, b) => b.ratePct - a.ratePct)[0] || null;
+
   if (rules.length > 0) {
-    for (const log of logs) {
-      if (log.deletedAt) continue;
-      if (log.linkedAccountId !== card.id) continue;
-      if (!isCashFlowConsumption(log.type)) continue;
+    const cardLogs = logs
+      .filter((log) => !log.deletedAt && log.linkedAccountId === card.id && isCashFlowConsumption(log.type))
+      .sort((a, b) => a.date.localeCompare(b.date) || String(a.createdAt).localeCompare(String(b.createdAt)));
+    for (const log of cardLogs) {
       const matched = pickBestMatchingRule(rules, log.category, log.itemName, log.note);
       if (!matched) continue;
-      const range = matched.periodMode === 'statement'
-        ? { start: win.unbilledStart, end: win.unbilledEnd }
-        : cal;
-      if (log.date < range.start || log.date > range.end) continue;
       const logCurr = String(log.currency || 'TWD').toUpperCase();
       const amountInCardCurr =
         logCurr === cardCurr
@@ -318,14 +322,26 @@ export function computeCardRuleUsage(
           : cardFx > 0
             ? Number(log.twdAmount || 0) / cardFx
             : Number(log.twdAmount || 0);
-      usedByRuleId.set(matched.id, (usedByRuleId.get(matched.id) || 0) + amountInCardCurr);
+      if (!(amountInCardCurr > 0)) continue;
+
+      // 不在對應規則的計算期間內：不影響任何額度
+      let overflow = 0;
+      if (inRange(matched, log.date)) {
+        const cap = computeRuleSpendCap(matched);
+        const used = usedByRuleId.get(matched.id) || 0;
+        // 特定通路規則超過封頂的部分，實際只享保底回饋，需改計入保底規則的已用額度
+        const take = cap === null || isBasePerkRule(matched) ? amountInCardCurr : Math.min(amountInCardCurr, Math.max(0, cap - used));
+        usedByRuleId.set(matched.id, used + take);
+        overflow = amountInCardCurr - take;
+      }
+      if (overflow > 0 && baseRule && baseRule.id !== matched.id && inRange(baseRule, log.date)) {
+        usedByRuleId.set(baseRule.id, (usedByRuleId.get(baseRule.id) || 0) + overflow);
+      }
     }
   }
 
   const ruleStatuses: CardRuleUsageStatus[] = rules.map((rule) => {
-    const range = rule.periodMode === 'statement'
-      ? { start: win.unbilledStart, end: win.unbilledEnd }
-      : cal;
+    const range = rangeOf(rule);
     const usedSpendNative = roundTo(usedByRuleId.get(rule.id) || 0, dec);
     const spendCapNative = computeRuleSpendCap(rule);
     const remainingSpendNative = spendCapNative !== null ? roundTo(Math.max(0, spendCapNative - usedSpendNative), dec) : null;
@@ -435,7 +451,15 @@ export function recommendCreditCards(
     }
 
     const bonusRate = activeStatus.rule.ratePct;
-    const fallbackRate = activeStatus === baseStatus ? 0 : baseRate;
+    const usesFallback = activeStatus !== baseStatus && baseStatus !== null;
+    // 保底規則本身若有封頂，退回保底的金額也只能享有其剩餘額度
+    const baseRemaining = usesFallback ? baseStatus.remainingSpendNative : null;
+    const fallbackRate = usesFallback && (baseRemaining === null || baseRemaining > 0) ? baseRate : 0;
+    const fallbackReward = (amount: number): number => {
+      if (!usesFallback || amount <= 0) return 0;
+      const eligible = baseRemaining === null ? amount : Math.min(amount, Math.max(0, baseRemaining));
+      return eligible * (baseRate / 100);
+    };
     const rem = activeStatus.remainingSpendNative;
     const cap = activeStatus.spendCapNative;
     let effectiveRatePct = bonusRate;
@@ -447,10 +471,10 @@ export function recommendCreditCards(
       // 無上限
       rewardCardCurr = amountInCardCurr * (bonusRate / 100);
     } else if (rem <= 0) {
-      // 本期已滿額，全額退回保底
+      // 本期已滿額，全額退回保底（受保底剩餘額度限制）
       cappedOut = true;
-      effectiveRatePct = fallbackRate;
-      rewardCardCurr = amountInCardCurr * (fallbackRate / 100);
+      rewardCardCurr = fallbackReward(amountInCardCurr);
+      effectiveRatePct = amountInCardCurr > 0 ? (rewardCardCurr / amountInCardCurr) * 100 : fallbackRate;
     } else if (amountInCardCurr <= 0) {
       // 尚未輸入金額時，以剩餘額度仍可用顯示加碼率
       effectiveRatePct = bonusRate;
@@ -461,8 +485,8 @@ export function recommendCreditCards(
       // 部分超額：混合計算
       const excess = amountInCardCurr - rem;
       willExceedCapBy = roundTo(excess, dec);
-      rewardCardCurr = rem * (bonusRate / 100) + excess * (fallbackRate / 100);
-      effectiveRatePct = amountInCardCurr > 0 ? roundTo((rewardCardCurr / amountInCardCurr) * 100, 2) : bonusRate;
+      rewardCardCurr = rem * (bonusRate / 100) + fallbackReward(excess);
+      effectiveRatePct = (rewardCardCurr / amountInCardCurr) * 100;
     }
 
     const estimatedRewardTwd = roundTo(rewardCardCurr * cardFx, 1);

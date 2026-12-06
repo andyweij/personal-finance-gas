@@ -15,7 +15,7 @@ import {
   resolveRecurringEntryDate, shouldPostRecurringItem,
 } from './recurring';
 import { getSinkingProgress } from './sinkingProgress';
-import { shouldSkipRecurringForTrial } from './subscriptionRadar';
+import { isTrialConversionCharge, shouldSkipRecurringForTrial } from './subscriptionRadar';
 import type {
   AssetItem, CashFlowLog, InstallmentPlan, RecurringItem, SavingsAccountSummary, SavingsAdjustment, SinkingFundItem,
 } from './types';
@@ -202,7 +202,7 @@ export function buildUpcomingObligations(input: ForecastInput, todayYmd: string,
     if (cards.has(linkedId)) {
       if (!isIncome) addCardCharge(linkedId, date, item.amount, currency, mergedLoanTitle);
     } else {
-      const isTrialConversion = Boolean(item.trialEndDate && date >= item.trialEndDate);
+      const isTrialConversion = isTrialConversionCharge(item, date);
       add({
         date, direction: isIncome ? 'in' : 'out', sourceKind: 'recurring', sourceId: item.id,
         title: item.itemName, amountNative: item.amount, currency, accountId: accountIds.has(linkedId) ? linkedId : null,

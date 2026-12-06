@@ -7,7 +7,6 @@ import {
   getMissingBudgetCategories,
   MAX_CATEGORY_BUDGETS,
   normalizeCategoryBudgets,
-  renameCategoryInBudgets,
   validateCategoryBudgetsInput,
 } from '../shared/categoryBudget';
 import { CASHFLOW_TYPES } from '../shared/constants';
@@ -54,9 +53,7 @@ describe('分類子預算：驗證與正規化', () => {
     expect(() => validateCategoryBudgetsInput({ ['a'.repeat(31)]: 1000 })).toThrow();
   });
 
-  it('分類改名與不存在分類偵測', () => {
-    const renamed = renameCategoryInBudgets({ '外食': 6000, '娛樂': 3000 }, '外食', '餐飲');
-    expect(renamed).toEqual({ '餐飲': 6000, '娛樂': 3000 });
+  it('不存在分類偵測', () => {
     expect(getMissingBudgetCategories({ '餐飲': 6000, '已刪分類': 2000 }, new Set(['餐飲']))).toEqual(['已刪分類']);
   });
 });

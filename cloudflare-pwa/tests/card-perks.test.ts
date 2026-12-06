@@ -133,6 +133,35 @@ describe('刷卡選卡小幫手：上限反推與週期切分', () => {
     expect(tieRecs[0].daysToDue).toBeGreaterThan(tieRecs[1].daysToDue);
   });
 
+  it('特定通路超過封頂的部分改計入保底規則額度，且退回保底時受保底剩餘額度限制', () => {
+    const card = mkCard('cC', '雙上限卡', 31, 15, [
+      { id: 'c1', label: '網購', ratePct: 5, matchCategories: ['購物'], matchKeywords: [], capMode: 'spend', capAmount: 5000, periodMode: 'calendar_month' },
+      { id: 'c0', label: '保底', ratePct: 1, matchCategories: [], matchKeywords: [], capMode: 'spend', capAmount: 10000, periodMode: 'calendar_month' },
+    ]);
+    // 網購刷 20,000：5,000 享 5%，其餘 15,000 只享保底 -> 保底額度 10,000 已用完
+    const logs = [mkLog('cC', '2026-12-02', '購物', '筆電', 20000)];
+    const usage = computeCardRuleUsage(card, logs, '2026-12-06', { usdTwdRate: 32 });
+    expect(usage.rules[0]).toMatchObject({ usedSpendNative: 5000, remainingSpendNative: 0, isCappedOut: true });
+    expect(usage.rules[1]).toMatchObject({ usedSpendNative: 15000, remainingSpendNative: 0, isCappedOut: true });
+
+    const recs = recommendCreditCards(
+      { category: '購物', itemName: '耳機', note: '', amountNative: 1000, currency: 'TWD', dateYmd: '2026-12-06' },
+      [card],
+      logs,
+      { usdTwdRate: 32 }
+    );
+    expect(recs[0]).toMatchObject({ cappedOut: true, estimatedRewardTwd: 0, effectiveRatePct: 0 });
+
+    // 保底尚餘 300：退回保底只有 300 享 1%
+    const partial = recommendCreditCards(
+      { category: '購物', itemName: '耳機', note: '', amountNative: 1000, currency: 'TWD', dateYmd: '2026-12-06' },
+      [card],
+      [mkLog('cC', '2026-12-02', '購物', '筆電', 5000), mkLog('cC', '2026-12-03', '日用', '雜貨', 9700)],
+      { usdTwdRate: 32 }
+    );
+    expect(partial[0]).toMatchObject({ cappedOut: true, estimatedRewardTwd: 3, effectiveRatePct: 0.3 });
+  });
+
   it('驗證規則上限、非信用卡清除 cardPerks，並通過 0036 D1 同步 round-trip', async () => {
     expect(validateCardPerksInput([{ id: '1', label: '保底', ratePct: 1, matchCategories: [], matchKeywords: [], capMode: 'none', capAmount: null, periodMode: 'statement' }], false)).toBeNull();
     const tooMany = Array.from({ length: 16 }, (_, i) => ({
