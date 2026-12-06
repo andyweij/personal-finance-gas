@@ -797,6 +797,15 @@ function fallAsleep(run: PetRuntime): void {
       let n = 0;
       const tick = () => {
         if (!still()) return;
+        // v2.38.2: pause the snow loop while the app is in the background or locked; pick up on the same frame when it is back
+        if (document.hidden) {
+          document.addEventListener('visibilitychange', tick, { once: true, signal: run.abort.signal });
+          return;
+        }
+        if (isConcealed()) {
+          later(run, 1000, tick);
+          return;
+        }
         setPose(run, petSnowFrame(n++), n === 1 ? 320 : 60);
         later(run, PET_SNOW_FRAME_MS, tick);
       };
