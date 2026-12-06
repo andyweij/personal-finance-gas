@@ -190,7 +190,6 @@ export const GEMINI_QUICK_ENTRY_SCHEMA = {
   properties: {
     entries: {
       type: 'ARRAY',
-      maxItems: AI_MAX_ENTRIES,
       items: {
         type: 'OBJECT',
         properties: {
@@ -205,7 +204,6 @@ export const GEMINI_QUICK_ENTRY_SCHEMA = {
           splitWith: {
             type: 'ARRAY',
             nullable: true,
-            maxItems: AI_MAX_SPLIT_PEOPLE,
             items: {
               type: 'OBJECT',
               properties: { name: { type: 'STRING' }, amount: { type: 'NUMBER', nullable: true } },
@@ -221,10 +219,8 @@ export const GEMINI_QUICK_ENTRY_SCHEMA = {
               modelOrSpec: { type: 'STRING' },
               warrantyMonths: { type: 'INTEGER', nullable: true },
               serialOrOrderNo: { type: 'STRING' },
-              checklistItems: { type: 'ARRAY', maxItems: 12, items: { type: 'STRING' } },
+              checklistItems: { type: 'ARRAY', items: { type: 'STRING' } },
             },
-            // 全部選填時 Gemini 偶爾會不停輸出到上限；要填就整組填（沒有的填空字串／null／空陣列）
-            required: ['title', 'modelOrSpec', 'warrantyMonths', 'serialOrOrderNo', 'checklistItems'],
           },
         },
         required: ['date', 'type', 'category', 'itemName', 'amount', 'currency'],

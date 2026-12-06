@@ -178,8 +178,13 @@ export async function addAiTokens(db: D1Database, userId: string, day: string, t
 
 /* ------------------------------------------------------------------ Gemini */
 
+type GeminiErrorBody = { error?: { status?: string; message?: string } };
+
 async function geminiError(res: Response): Promise<AiError> {
-  const body = (await res.json().catch(() => ({}))) as { error?: { status?: string; message?: string } };
+  return geminiErrorFrom(res, (await res.json().catch(() => ({}))) as GeminiErrorBody);
+}
+
+function geminiErrorFrom(res: Response, body: GeminiErrorBody): AiError {
   const status = body.error?.status || '';
   const message = body.error?.message || '';
   if (res.status === 400 && /API_KEY_INVALID|API key not valid/i.test(`${status} ${message}`)) {
@@ -212,6 +217,22 @@ export interface GeminiJsonResult {
   tokens: number;
 }
 
+function geminiErrorSummary(body: GeminiErrorBody): string {
+  return `${body.error?.status || ''} ${body.error?.message || ''}`.trim().slice(0, 300);
+}
+
+/**
+ * 這些短的結構化任務不需要長時間思考：
+ * - 2.5 Flash 可以完全關掉（thinkingBudget 0）
+ * - Gemini 3 系列不能關，改用最低的 thinkingLevel；預設會想很久，AI 記帳因此超過 30 秒
+ * 其他模型維持預設。
+ */
+export function geminiThinkingConfig(model: string): Record<string, unknown> | null {
+  if (/^gemini-2\.5-flash/.test(model)) return { thinkingBudget: 0 };
+  if (/^gemini-3/.test(model)) return { thinkingLevel: 'low' };
+  return null;
+}
+
 /** One structured-JSON call to Gemini (the shared part of every AI feature). */
 export async function geminiGenerateJson(
   apiKey: string,
@@ -237,19 +258,29 @@ export async function geminiGenerateJson(
       responseSchema: opts.schema,
       temperature: opts.temperature ?? 0.1,
       maxOutputTokens: opts.maxOutputTokens ?? 4096,
-      // 2.5 Flash thinks before answering by default; these short structured tasks do not need it (faster, fewer tokens).
-      // Other models keep their default (some cannot turn thinking off).
-      ...(/^gemini-2\.5-flash/.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
-    },
+    } as Record<string, unknown>,
   };
-  let res: Response;
-  try {
-    res = await fetchImpl(`${GEMINI_BASE}/models/${encodeURIComponent(model)}:generateContent`, {
+  const thinkingConfig = geminiThinkingConfig(model);
+  if (thinkingConfig) body.generationConfig.thinkingConfig = thinkingConfig;
+  const send = () =>
+    fetchImpl(`${GEMINI_BASE}/models/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
+  let res: Response;
+  try {
+    res = await send();
+    if (res.status === 400 && thinkingConfig) {
+      // 模型不接受這組思考設定時，拿掉設定重送一次（模型名稱是使用者自己填的，新模型的參數可能不同）
+      const errBody = (await res.clone().json().catch(() => ({}))) as GeminiErrorBody;
+      if (/thinking/i.test(errBody.error?.message || '')) {
+        log({ outcome: 'retry_without_thinking_config', error: geminiErrorSummary(errBody) });
+        delete body.generationConfig.thinkingConfig;
+        res = await send();
+      }
+    }
   } catch (err) {
     // 逾時與連不上是兩回事：以前都顯示「逾時」，看不出原因
     const name = err instanceof Error ? err.name : '';
@@ -261,8 +292,10 @@ export async function geminiGenerateJson(
     throw new AiError('連不上 Gemini，請稍後再試。', 502);
   }
   if (!res.ok) {
-    log({ outcome: 'http_error', status: res.status });
-    throw await geminiError(res);
+    const errBody = (await res.json().catch(() => ({}))) as GeminiErrorBody;
+    // Gemini 的錯誤說明（例如回傳格式不被接受）只描述請求本身，不含使用者內容；截斷後記下來
+    log({ outcome: 'http_error', status: res.status, error: geminiErrorSummary(errBody) });
+    throw geminiErrorFrom(res, errBody);
   }
   const data = (await res.json().catch(() => ({}))) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> }; finishReason?: string }>;
@@ -309,8 +342,6 @@ export async function geminiQuickEntry(
       schema: GEMINI_QUICK_ENTRY_SCHEMA,
       timeoutMs: req.image ? 45_000 : 30_000,
       label: req.image ? 'quick-entry-photo' : 'quick-entry',
-      // 10 筆草稿加保固備忘遠低於 2048 token；上限低一點，萬一模型重複輸出也會早點停下
-      maxOutputTokens: 2048,
     },
     fetchImpl
   );
