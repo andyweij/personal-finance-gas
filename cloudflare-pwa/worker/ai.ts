@@ -271,7 +271,8 @@ export async function geminiGenerateJson(
   let thinkingIndex = 0;
   if (thinkingOptions.length) body.generationConfig.thinkingConfig = thinkingOptions[0];
   const send = () =>
-    fetchImpl(`${GEMINI_BASE}/models/${encodeURIComponent(model)}:generateContent`, {
+    // 串流：逾時時也能知道 Gemini 是遲遲沒開始回應，還是一直輸出停不下來
+    fetchImpl(`${GEMINI_BASE}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify(body),
@@ -310,25 +311,167 @@ export async function geminiGenerateJson(
     log({ outcome: 'http_error', status: res.status, error: geminiErrorSummary(errBody) });
     throw geminiErrorFrom(res, errBody);
   }
-  const data = (await res.json().catch(() => ({}))) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> }; finishReason?: string }>;
-    promptFeedback?: { blockReason?: string };
-    usageMetadata?: {
-      totalTokenCount?: number; promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number;
-    };
-  };
-  const finishReason = data.candidates?.[0]?.finishReason || '';
-  const usage = data.usageMetadata || {};
+  let stream: GeminiStreamResult;
+  try {
+    stream = await readGeminiStream(res, startedAt);
+  } catch (err) {
+    if (err instanceof GeminiStreamError) {
+      const { stats } = err;
+      const progress = { firstChunkMs: stats.firstChunkMs, chunks: stats.chunks, chars: stats.chars, outputTokens: stats.outputTokens };
+      if (err.reason === 'runaway') {
+        log({ outcome: 'runaway', thinking: body.generationConfig.thinkingConfig ?? null, ...progress });
+        throw new AiError('AI 回應異常（一直輸出停不下來），請再試一次或換一張照片。', 502);
+      }
+      if (err.reason === 'timeout') {
+        log({ outcome: 'timeout', thinking: body.generationConfig.thinkingConfig ?? null, ...progress });
+        throw new AiError(
+          stats.firstChunkMs === null
+            ? `Gemini 超過 ${Math.round(timeoutMs / 1000)} 秒沒有回應，請稍後再試。`
+            : `Gemini 回應太慢（超過 ${Math.round(timeoutMs / 1000)} 秒還沒完成），請稍後再試。`,
+          502
+        );
+      }
+      log({ outcome: 'network_error', error: 'stream', ...progress });
+      throw new AiError('和 Gemini 的連線中斷了，請稍後再試。', 502);
+    }
+    throw err;
+  }
+  const { finishReason, usage, text, blockReason, stats } = stream;
   log({
-    outcome: 'ok', thinking: body.generationConfig.thinkingConfig ?? null, finishReason, promptTokens: usage.promptTokenCount ?? null,
+    outcome: 'ok', thinking: body.generationConfig.thinkingConfig ?? null, finishReason,
+    firstChunkMs: stats.firstChunkMs, chunks: stats.chunks, promptTokens: usage.promptTokenCount ?? null,
     outputTokens: usage.candidatesTokenCount ?? null, thoughtsTokens: usage.thoughtsTokenCount ?? null,
   });
-  if (data.promptFeedback?.blockReason) throw new AiError('Gemini 拒絕處理這段內容，請換個說法。', 400);
+  if (blockReason) throw new AiError('Gemini 拒絕處理這段內容，請換個說法。', 400);
   // 輸出被截斷時 JSON 不完整：明確告知，而不是顯示「格式無法解讀」
   if (finishReason === 'MAX_TOKENS') throw new AiError('AI 回應太長被截斷了，請再試一次或把內容拆短一點。', 502);
-  const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
   if (!text) throw new AiError('Gemini 沒有回傳內容，請再試一次。', 502);
-  return { text, tokens: Number(data.usageMetadata?.totalTokenCount) || 0 };
+  return { text, tokens: Number(usage.totalTokenCount) || 0 };
+}
+
+/* ---------------------------------------------------------------- 串流解析 */
+
+/** 輸出超過這麼多字（或結尾連續空白太長）就當成停不下來，提早中止 */
+export const GEMINI_RUNAWAY_CHARS = 40_000;
+const GEMINI_RUNAWAY_WHITESPACE = 2_000;
+
+interface GeminiUsage {
+  totalTokenCount?: number; promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number;
+}
+
+interface GeminiStreamStats {
+  /** 收到第一段資料的時間（從開始呼叫起算），沒收到為 null */
+  firstChunkMs: number | null;
+  chunks: number;
+  chars: number;
+  outputTokens: number | null;
+}
+
+interface GeminiStreamResult {
+  text: string;
+  finishReason: string;
+  usage: GeminiUsage;
+  blockReason: string;
+  stats: GeminiStreamStats;
+}
+
+class GeminiStreamError extends Error {
+  constructor(readonly reason: 'timeout' | 'runaway' | 'network', readonly stats: GeminiStreamStats) {
+    super(reason);
+  }
+}
+
+type GeminiChunk = {
+  candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> }; finishReason?: string }>;
+  promptFeedback?: { blockReason?: string };
+  usageMetadata?: GeminiUsage;
+};
+
+/** 讀 `streamGenerateContent?alt=sse` 的回應：每個事件是一行 `data: {...}`，內容是一段 GenerateContentResponse。 */
+async function readGeminiStream(res: Response, startedAt: number): Promise<GeminiStreamResult> {
+  const stats: GeminiStreamStats = { firstChunkMs: null, chunks: 0, chars: 0, outputTokens: null };
+  let text = '';
+  let finishReason = '';
+  let blockReason = '';
+  let usage: GeminiUsage = {};
+  const handle = (payload: string) => {
+    let chunk: GeminiChunk;
+    try {
+      chunk = JSON.parse(payload) as GeminiChunk;
+    } catch {
+      return;
+    }
+    handleChunk(chunk);
+  };
+  const handleChunk = (chunk: GeminiChunk) => {
+    stats.chunks += 1;
+    if (stats.firstChunkMs === null) stats.firstChunkMs = Date.now() - startedAt;
+    if (chunk.promptFeedback?.blockReason) blockReason = chunk.promptFeedback.blockReason;
+    if (chunk.usageMetadata) {
+      usage = chunk.usageMetadata;
+      stats.outputTokens = usage.candidatesTokenCount ?? stats.outputTokens;
+    }
+    const candidate = chunk.candidates?.[0];
+    if (candidate?.finishReason) finishReason = candidate.finishReason;
+    for (const part of candidate?.content?.parts || []) {
+      if (!part.thought && part.text) text += part.text;
+    }
+    stats.chars = text.length;
+  };
+
+  /** 不是 SSE（沒有 `data:` 行）時，當成整包 JSON：一段回應，或沒帶 alt=sse 時的回應陣列 */
+  const handleWhole = (raw: string) => {
+    try {
+      const data = JSON.parse(raw) as GeminiChunk | GeminiChunk[];
+      for (const chunk of Array.isArray(data) ? data : [data]) handleChunk(chunk);
+    } catch {
+      // 無法解讀：留給呼叫端回報「沒有回傳內容」
+    }
+  };
+  if (!res.body) {
+    handleWhole(await res.text().catch(() => ''));
+    return { text, finishReason, usage, blockReason, stats };
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let raw = '';
+  const flushEvents = (final: boolean) => {
+    const events = buffer.split(/\r?\n\r?\n/);
+    buffer = final ? '' : events.pop() || '';
+    for (const event of events) {
+      const data = event
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).trimStart())
+        .join('\n');
+      if (data) handle(data);
+    }
+  };
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const piece = decoder.decode(value, { stream: true });
+      buffer += piece;
+      if (!stats.chunks) raw += piece;
+      flushEvents(false);
+      if (text.length > GEMINI_RUNAWAY_CHARS || new RegExp(`\\s{${GEMINI_RUNAWAY_WHITESPACE},}$`).test(text.slice(-GEMINI_RUNAWAY_WHITESPACE - 1))) {
+        await reader.cancel().catch(() => undefined);
+        throw new GeminiStreamError('runaway', stats);
+      }
+    }
+    const tail = decoder.decode();
+    buffer += tail;
+    if (!stats.chunks) raw += tail;
+    flushEvents(true);
+    if (!stats.chunks && raw.trim()) handleWhole(raw.trim());
+  } catch (err) {
+    if (err instanceof GeminiStreamError) throw err;
+    const name = err instanceof Error ? err.name : '';
+    throw new GeminiStreamError(name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : 'network', stats);
+  }
+  return { text, finishReason, usage, blockReason, stats };
 }
 
 export interface QuickEntryResult {

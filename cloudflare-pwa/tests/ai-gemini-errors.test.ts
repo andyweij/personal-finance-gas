@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GEMINI_QUICK_ENTRY_SCHEMA } from '../shared/aiQuickEntry';
 import type { AiQuickEntryRequest } from '../shared/aiQuickEntry';
-import { geminiGenerateJson, geminiQuickEntry, geminiThinkingConfigs } from '../worker/ai';
+import { GEMINI_RUNAWAY_CHARS, geminiGenerateJson, geminiQuickEntry, geminiThinkingConfigs } from '../worker/ai';
 
 const req: AiQuickEntryRequest = { text: '早餐80', context: { today: '2026-12-06', categoriesByType: {}, accounts: [] } };
 const opts = { system: 's', parts: [{ text: '早餐80' }], schema: {}, label: 'test' };
@@ -134,5 +134,67 @@ describe('photo quick entry', () => {
     expect(config!.thinkingConfig).toEqual({ thinkingLevel: 'minimal' });
     expect(timeout).toHaveBeenCalledWith(60_000);
     expect(logs.join()).toContain('"label":"quick-entry-photo"');
+  });
+});
+
+describe('streaming', () => {
+  const enc = new TextEncoder();
+  const sse = (chunk: unknown) => `data: ${JSON.stringify(chunk)}\n\n`;
+  /** pieces 依序送出；hang 為 true 時送完不結束，直到請求被中止 */
+  const streamFetch = (pieces: string[], hang = false) =>
+    (async (_url: string, init: RequestInit) => {
+      const signal = init.signal!;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const p of pieces) controller.enqueue(enc.encode(p));
+          if (!hang) controller.close();
+          else signal.addEventListener('abort', () => controller.error(signal.reason));
+        },
+      });
+      return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+    }) as unknown as typeof fetch;
+  const parsedLog = () => JSON.parse(logs.find((l) => l.startsWith('[ai]'))!.slice('[ai] '.length));
+
+  it('joins text from several events, skips thought parts, and records when the first chunk arrived', async () => {
+    const pieces = [
+      sse({ candidates: [{ content: { parts: [{ text: 'thinking…', thought: true }] } }] }),
+      sse({ candidates: [{ content: { parts: [{ text: '{"entries":' }] } }] }),
+      sse({ candidates: [{ content: { parts: [{ text: '[]}' }] }, finishReason: 'STOP' }], usageMetadata: { totalTokenCount: 12, candidatesTokenCount: 5 } }),
+    ];
+    // split one event across two reads
+    const joined = pieces.join('');
+    const r = await geminiGenerateJson('k', 'gemini-3.5-flash', opts, streamFetch([joined.slice(0, 50), joined.slice(50)]));
+    expect(r).toEqual({ text: '{"entries":[]}', tokens: 12 });
+    expect(parsedLog()).toMatchObject({ outcome: 'ok', finishReason: 'STOP', chunks: 3, outputTokens: 5 });
+    expect(typeof parsedLog().firstChunkMs).toBe('number');
+  });
+
+  it('says Gemini never answered when nothing arrived before the limit', async () => {
+    await expect(geminiGenerateJson('k', 'gemini-3.5-flash', { ...opts, timeoutMs: 50 }, streamFetch([], true)))
+      .rejects.toThrow('超過 0 秒沒有回應');
+    expect(parsedLog()).toMatchObject({ outcome: 'timeout', firstChunkMs: null, chunks: 0, chars: 0 });
+  });
+
+  it('says Gemini was too slow when it started but did not finish, and logs how far it got', async () => {
+    const pieces = [sse({ candidates: [{ content: { parts: [{ text: '{"entries":[' }] } }] })];
+    await expect(geminiGenerateJson('k', 'gemini-3.5-flash', { ...opts, timeoutMs: 50 }, streamFetch(pieces, true)))
+      .rejects.toThrow('回應太慢');
+    expect(parsedLog()).toMatchObject({ outcome: 'timeout', chunks: 1, chars: 12 });
+    expect(parsedLog().firstChunkMs).not.toBeNull();
+  });
+
+  it('stops early when the output turns into endless whitespace', async () => {
+    const pieces = [
+      sse({ candidates: [{ content: { parts: [{ text: '{"entries":[' }] } }] }),
+      sse({ candidates: [{ content: { parts: [{ text: ' '.repeat(2500) }] } }] }),
+    ];
+    await expect(geminiGenerateJson('k', 'gemini-3.5-flash', opts, streamFetch(pieces, true))).rejects.toThrow('停不下來');
+    expect(parsedLog()).toMatchObject({ outcome: 'runaway', chunks: 2 });
+    expect(logs.join()).not.toContain('entries');
+  });
+
+  it('stops early when the output grows far beyond any real answer', async () => {
+    const pieces = [sse({ candidates: [{ content: { parts: [{ text: 'x'.repeat(GEMINI_RUNAWAY_CHARS + 1) }] } }] })];
+    await expect(geminiGenerateJson('k', 'gemini-3.5-flash', opts, streamFetch(pieces, true))).rejects.toThrow('停不下來');
   });
 });
