@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GEMINI_QUICK_ENTRY_SCHEMA } from '../shared/aiQuickEntry';
 import type { AiQuickEntryRequest } from '../shared/aiQuickEntry';
-import { geminiGenerateJson, geminiQuickEntry, geminiThinkingConfig } from '../worker/ai';
+import { geminiGenerateJson, geminiQuickEntry, geminiThinkingConfigs } from '../worker/ai';
 
 const req: AiQuickEntryRequest = { text: '早餐80', context: { today: '2026-12-06', categoriesByType: {}, accounts: [] } };
 const opts = { system: 's', parts: [{ text: '早餐80' }], schema: {}, label: 'test' };
@@ -74,26 +74,38 @@ describe('quick entry request', () => {
 
 describe('thinking settings', () => {
   it('turns thinking off on 2.5 Flash and lowers it on Gemini 3 models', () => {
-    expect(geminiThinkingConfig('gemini-2.5-flash')).toEqual({ thinkingBudget: 0 });
-    expect(geminiThinkingConfig('gemini-3.5-flash')).toEqual({ thinkingLevel: 'low' });
-    expect(geminiThinkingConfig('gemini-2.5-pro')).toBeNull();
+    expect(geminiThinkingConfigs('gemini-2.5-flash')).toEqual([{ thinkingBudget: 0 }]);
+    expect(geminiThinkingConfigs('gemini-3.5-flash')).toEqual([{ thinkingLevel: 'low' }]);
+    expect(geminiThinkingConfigs('gemini-3.5-flash', 'minimal')).toEqual([{ thinkingLevel: 'minimal' }, { thinkingLevel: 'low' }]);
+    expect(geminiThinkingConfigs('gemini-2.5-pro')).toEqual([]);
   });
 
-  it('retries once without the thinking setting when the model rejects it', async () => {
-    const sent: Array<Record<string, unknown>> = [];
-    const f = (async (_url: string, init: RequestInit) => {
-      const body = JSON.parse(String(init.body));
-      sent.push(body.generationConfig);
-      if (body.generationConfig.thinkingConfig) {
-        return new Response(JSON.stringify({ error: { status: 'INVALID_ARGUMENT', message: 'Unknown name "thinkingLevel" at generation_config.thinking_config' } }), { status: 400 });
+  const rejecting = (rejected: string[], sent: Array<Record<string, unknown>>) =>
+    (async (_url: string, init: RequestInit) => {
+      const config = JSON.parse(String(init.body)).generationConfig;
+      sent.push(config);
+      const level = config.thinkingConfig?.thinkingLevel;
+      if (level && rejected.includes(level)) {
+        return new Response(JSON.stringify({ error: { status: 'INVALID_ARGUMENT', message: `thinking_level ${level} is not supported for this model` } }), { status: 400 });
       }
       return okBody('{"ok":true}');
     }) as unknown as typeof fetch;
-    const r = await geminiGenerateJson('k', 'gemini-3.5-flash', opts, f);
+
+  it('falls back from minimal to low when the model does not support minimal', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const r = await geminiGenerateJson('k', 'gemini-3.5-flash', { ...opts, thinking: 'minimal' }, rejecting(['minimal'], sent));
     expect(r.text).toBe('{"ok":true}');
-    expect(sent).toHaveLength(2);
-    expect(sent[0].thinkingConfig).toEqual({ thinkingLevel: 'low' });
-    expect(sent[1].thinkingConfig).toBeUndefined();
+    expect(sent.map((c) => c.thinkingConfig)).toEqual([{ thinkingLevel: 'minimal' }, { thinkingLevel: 'low' }]);
+    expect(logs.join()).toContain('retry_with_next_thinking_config');
+    expect(logs.join()).toContain('"thinking":{"thinkingLevel":"low"}');
+  });
+
+  it('drops the thinking setting when the model accepts none of them', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const r = await geminiGenerateJson('k', 'gemini-3.5-flash', { ...opts, thinking: 'minimal' }, rejecting(['minimal', 'low'], sent));
+    expect(r.text).toBe('{"ok":true}');
+    expect(sent).toHaveLength(3);
+    expect(sent[2].thinkingConfig).toBeUndefined();
     expect(logs.join()).toContain('retry_without_thinking_config');
   });
 
@@ -106,5 +118,21 @@ describe('thinking settings', () => {
     await expect(geminiGenerateJson('k', 'gemini-3.5-flash', opts, f)).rejects.toThrow('400');
     expect(calls).toBe(1);
     expect(logs.join()).toContain('INVALID_ARGUMENT Invalid JSON payload: response_schema');
+  });
+});
+
+describe('photo quick entry', () => {
+  it('uses minimal thinking and a 60-second limit', async () => {
+    let config: Record<string, unknown> | null = null;
+    const f = (async (_url: string, init: RequestInit) => {
+      config = JSON.parse(String(init.body)).generationConfig;
+      return okBody('{"entries":[]}');
+    }) as unknown as typeof fetch;
+    const photo: AiQuickEntryRequest = { ...req, text: '', image: { mimeType: 'image/jpeg', data: '/9j/AAAAAAAAAAAAAAAA' } };
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    await geminiQuickEntry('k', 'gemini-3.5-flash', photo, f);
+    expect(config!.thinkingConfig).toEqual({ thinkingLevel: 'minimal' });
+    expect(timeout).toHaveBeenCalledWith(60_000);
+    expect(logs.join()).toContain('"label":"quick-entry-photo"');
   });
 });

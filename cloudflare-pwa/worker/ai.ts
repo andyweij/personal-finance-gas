@@ -221,16 +221,21 @@ function geminiErrorSummary(body: GeminiErrorBody): string {
   return `${body.error?.status || ''} ${body.error?.message || ''}`.trim().slice(0, 300);
 }
 
+export type GeminiThinking = 'low' | 'minimal';
+
 /**
- * 這些短的結構化任務不需要長時間思考：
+ * 這些短的結構化任務不需要長時間思考。依序嘗試的思考設定（模型不接受前一個時換下一個，都不接受就不帶設定）：
  * - 2.5 Flash 可以完全關掉（thinkingBudget 0）
- * - Gemini 3 系列不能關，改用最低的 thinkingLevel；預設會想很久，AI 記帳因此超過 30 秒
+ * - Gemini 3 系列不能關：預設會想很久（AI 記帳因此超過 30 秒），改用 low；
+ *   `minimal` 更快（拍照記帳用），不支援 minimal 的模型退回 low
  * 其他模型維持預設。
  */
-export function geminiThinkingConfig(model: string): Record<string, unknown> | null {
-  if (/^gemini-2\.5-flash/.test(model)) return { thinkingBudget: 0 };
-  if (/^gemini-3/.test(model)) return { thinkingLevel: 'low' };
-  return null;
+export function geminiThinkingConfigs(model: string, thinking: GeminiThinking = 'low'): Array<Record<string, unknown>> {
+  if (/^gemini-2\.5-flash/.test(model)) return [{ thinkingBudget: 0 }];
+  if (/^gemini-3/.test(model)) {
+    return thinking === 'minimal' ? [{ thinkingLevel: 'minimal' }, { thinkingLevel: 'low' }] : [{ thinkingLevel: 'low' }];
+  }
+  return [];
 }
 
 /** One structured-JSON call to Gemini (the shared part of every AI feature). */
@@ -242,6 +247,8 @@ export async function geminiGenerateJson(
     /** 寫在 log 裡分辨是哪個功能（不含使用者內容） */
     label?: string;
     maxOutputTokens?: number;
+    /** 思考程度，預設 low（見 geminiThinkingConfigs） */
+    thinking?: GeminiThinking;
   },
   fetchImpl: typeof fetch = fetch
 ): Promise<GeminiJsonResult> {
@@ -260,8 +267,9 @@ export async function geminiGenerateJson(
       maxOutputTokens: opts.maxOutputTokens ?? 4096,
     } as Record<string, unknown>,
   };
-  const thinkingConfig = geminiThinkingConfig(model);
-  if (thinkingConfig) body.generationConfig.thinkingConfig = thinkingConfig;
+  const thinkingOptions = geminiThinkingConfigs(model, opts.thinking);
+  let thinkingIndex = 0;
+  if (thinkingOptions.length) body.generationConfig.thinkingConfig = thinkingOptions[0];
   const send = () =>
     fetchImpl(`${GEMINI_BASE}/models/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST',
@@ -272,14 +280,19 @@ export async function geminiGenerateJson(
   let res: Response;
   try {
     res = await send();
-    if (res.status === 400 && thinkingConfig) {
-      // 模型不接受這組思考設定時，拿掉設定重送一次（模型名稱是使用者自己填的，新模型的參數可能不同）
+    // 模型不接受這組思考設定時，換下一組重送；都不接受就拿掉設定（模型名稱是使用者自己填的，新模型的參數可能不同）
+    while (res.status === 400 && body.generationConfig.thinkingConfig) {
       const errBody = (await res.clone().json().catch(() => ({}))) as GeminiErrorBody;
-      if (/thinking/i.test(errBody.error?.message || '')) {
-        log({ outcome: 'retry_without_thinking_config', error: geminiErrorSummary(errBody) });
-        delete body.generationConfig.thinkingConfig;
-        res = await send();
-      }
+      if (!/thinking/i.test(errBody.error?.message || '')) break;
+      thinkingIndex += 1;
+      const next = thinkingOptions[thinkingIndex];
+      log({
+        outcome: next ? 'retry_with_next_thinking_config' : 'retry_without_thinking_config',
+        error: geminiErrorSummary(errBody),
+      });
+      if (next) body.generationConfig.thinkingConfig = next;
+      else delete body.generationConfig.thinkingConfig;
+      res = await send();
     }
   } catch (err) {
     // 逾時與連不上是兩回事：以前都顯示「逾時」，看不出原因
@@ -307,7 +320,7 @@ export async function geminiGenerateJson(
   const finishReason = data.candidates?.[0]?.finishReason || '';
   const usage = data.usageMetadata || {};
   log({
-    outcome: 'ok', finishReason, promptTokens: usage.promptTokenCount ?? null,
+    outcome: 'ok', thinking: body.generationConfig.thinkingConfig ?? null, finishReason, promptTokens: usage.promptTokenCount ?? null,
     outputTokens: usage.candidatesTokenCount ?? null, thoughtsTokens: usage.thoughtsTokenCount ?? null,
   });
   if (data.promptFeedback?.blockReason) throw new AiError('Gemini 拒絕處理這段內容，請換個說法。', 400);
@@ -340,8 +353,10 @@ export async function geminiQuickEntry(
         { text: req.text || '請依照圖片記帳。' },
       ],
       schema: GEMINI_QUICK_ENTRY_SCHEMA,
-      timeoutMs: req.image ? 45_000 : 30_000,
+      // 拍照記帳：讀收據較費時，等待上限 60 秒並用最低思考程度（等 Gemini 不算 Worker 的 CPU 時間）
+      timeoutMs: req.image ? 60_000 : 30_000,
       label: req.image ? 'quick-entry-photo' : 'quick-entry',
+      thinking: req.image ? 'minimal' : 'low',
     },
     fetchImpl
   );
