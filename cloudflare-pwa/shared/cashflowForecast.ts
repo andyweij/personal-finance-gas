@@ -15,6 +15,7 @@ import {
   resolveRecurringEntryDate, shouldPostRecurringItem,
 } from './recurring';
 import { getSinkingProgress } from './sinkingProgress';
+import { isTrialConversionCharge, shouldSkipRecurringForTrial } from './subscriptionRadar';
 import type {
   AssetItem, CashFlowLog, InstallmentPlan, RecurringItem, SavingsAccountSummary, SavingsAdjustment, SinkingFundItem,
 } from './types';
@@ -34,6 +35,8 @@ export interface UpcomingObligation {
   mergedLoanTitle?: string;
   /** The billed statement's due date has passed while it is still unpaid; dated today in the forecast. */
   overdue?: boolean;
+  /** v2.41.0: 免費試用結束後的首次正式扣款 */
+  isTrialConversion?: boolean;
 }
 
 export interface AccountLiquidityStatus {
@@ -81,7 +84,8 @@ function recurringOccurrences(
         item,
         date: resolveRecurringEntryDate(ym, item.postDay),
         alreadyPosted: postedKeys.has(buildRecurringItemMonthKey(item.id, ym)),
-      }));
+      }))
+      .filter(({ item, date }) => !shouldSkipRecurringForTrial(item.trialEndDate, date));
     const oldPosts = new Set(legacyPosts.filter((log) => log.yearMonth === ym));
     // Legacy entries can cover only one recurring item. Prefer the matching amount and currency.
     for (const exact of [true, false]) {
@@ -198,10 +202,12 @@ export function buildUpcomingObligations(input: ForecastInput, todayYmd: string,
     if (cards.has(linkedId)) {
       if (!isIncome) addCardCharge(linkedId, date, item.amount, currency, mergedLoanTitle);
     } else {
+      const isTrialConversion = isTrialConversionCharge(item, date);
       add({
         date, direction: isIncome ? 'in' : 'out', sourceKind: 'recurring', sourceId: item.id,
         title: item.itemName, amountNative: item.amount, currency, accountId: accountIds.has(linkedId) ? linkedId : null,
         isEstimate: false, ...(mergedLoanTitle ? { mergedLoanTitle } : {}),
+        ...(isTrialConversion ? { isTrialConversion: true } : {}),
       });
     }
   }

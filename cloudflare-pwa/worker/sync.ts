@@ -1,5 +1,8 @@
 import { normalizeRecurringPostDay } from '../shared/recurring';
 import { DEFAULT_BUDGET_SCOPE, isDefaultBudgetScope, normalizeBudgetScope } from '../shared/budget';
+import { isEmptyCategoryBudgets, normalizeCategoryBudgets, validateCategoryBudgetsInput } from '../shared/categoryBudget';
+import { normalizeProjectBudgets, validateProjectBudgetsInput } from '../shared/projectTags';
+import { normalizeCardPerks } from '../shared/cardPerks';
 import { MEMO_MAX_PER_USER, normalizeMemoColor, normalizeMemoLinks, normalizeMemoTags, validateMemoInput } from '../shared/memo';
 import { createEmptyCashSplitState, isEmptyCashSplitState, normalizeCashSplitState } from '../shared/cashSplit';
 import { parseNetWorthBreakdown, serializeNetWorthBreakdown } from '../shared/netWorthCustom';
@@ -142,6 +145,8 @@ export function mapAppSettingsRow(row: Record<string, unknown>): AppSettings {
     quickTemplates: normalizeQuickTemplates(row.quick_templates_json),
     budgetScope: normalizeBudgetScope(row.budget_scope_json),
     cashSplit: normalizeCashSplitState(row.cash_split_json),
+    categoryBudgets: normalizeCategoryBudgets(row.category_budgets_json),
+    projectBudgets: normalizeProjectBudgets(row.project_budgets_json),
     updatedAt: String(row.updated_at),
     version: Number(row.version ?? 1),
   };
@@ -414,6 +419,7 @@ export function mapRecurringRow(r: Record<string, unknown>): RecurringItem {
     cycle: String(r.cycle),
     billingSpec: String(r.billing_spec || ''),
     postDay: normalizeRecurringPostDay(r.post_day),
+    trialEndDate: r.trial_end_date ? String(r.trial_end_date) : null,
     status: String(r.status),
     note: String(r.note || ''),
     linkedAccountId: r.linked_account_id ? String(r.linked_account_id) : null,
@@ -593,6 +599,7 @@ export function mapAssetRow(r: Record<string, unknown>): AssetItem {
     tdStartDate: r.td_start_date ? String(r.td_start_date) : null,
     tdTermMonths:
       r.td_term_months !== null && r.td_term_months !== undefined ? Number(r.td_term_months) : null,
+    cardPerks: r.card_perks_json ? normalizeCardPerks(r.card_perks_json) : null,
     sortOrder: Number(r.sort_order ?? 0),
     ...(r.updated_by ? { updatedByUserId: String(r.updated_by) } : {}),
     createdAt: String(r.created_at),
@@ -941,6 +948,32 @@ async function hasAssetBankColumns(db: D1Database): Promise<boolean> {
 
 const ASSET_BANK_MIGRATION_ERROR =
   '伺服器資料庫尚未完成升級（缺少銀行帳號／定存欄位），請先執行 0035 資料庫遷移後再重試。';
+
+/** v2.41.0: whether migration 0036 (recurring_items.trial_end_date) has been applied */
+async function hasRecurringTrialColumn(db: D1Database): Promise<boolean> {
+  try {
+    await db.prepare('SELECT trial_end_date FROM recurring_items LIMIT 0').all();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const RECURRING_TRIAL_MIGRATION_ERROR =
+  '伺服器資料庫尚未完成升級（缺少「免費試用到期日」欄位），請先執行 0036 資料庫遷移後再重試。';
+
+/** v2.42.0: whether migration 0036 (asset_items.card_perks_json) has been applied */
+async function hasAssetCardPerksColumn(db: D1Database): Promise<boolean> {
+  try {
+    await db.prepare('SELECT card_perks_json FROM asset_items LIMIT 0').all();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const ASSET_CARD_PERKS_MIGRATION_ERROR =
+  '伺服器資料庫尚未完成升級（缺少「信用卡回饋規則」欄位），請先執行 0036 資料庫遷移後再重試。';
 
 async function hasAssetCreditCardColumns(db: D1Database): Promise<boolean> {
   try {
@@ -1425,6 +1458,15 @@ async function applySingleMutation(
       p.budgetScope !== undefined ? normalizeBudgetScope(p.budgetScope) : normalizeBudgetScope(existing.budgetScope);
     // v2.7.0: a client older than v2.7.0 does not send cashSplit — keep the stored calculator
     const cashSplit = normalizeCashSplitState(p.cashSplit !== undefined ? p.cashSplit : existing.cashSplit);
+    // v2.39.0–v2.40.0 (0036): categoryBudgets & projectBudgets with strict server-side validation
+    const categoryBudgets =
+      p.categoryBudgets !== undefined
+        ? runValidation(() => validateCategoryBudgetsInput(p.categoryBudgets))
+        : normalizeCategoryBudgets(existing.categoryBudgets);
+    const projectBudgets =
+      p.projectBudgets !== undefined
+        ? runValidation(() => validateProjectBudgetsInput(p.projectBudgets))
+        : normalizeProjectBudgets(existing.projectBudgets);
     const optionalSettingCols: Array<{
       col: string;
       hasNonDefaultPayload: boolean;
@@ -1475,6 +1517,18 @@ async function applySingleMutation(
         hasNonDefaultPayload: p.cashSplit !== undefined && !isEmptyCashSplitState(cashSplit),
         value: JSON.stringify(cashSplit),
         label: '現金分配計算機',
+      },
+      {
+        col: 'category_budgets_json',
+        hasNonDefaultPayload: p.categoryBudgets !== undefined && !isEmptyCategoryBudgets(categoryBudgets),
+        value: JSON.stringify(categoryBudgets),
+        label: '分類子預算',
+      },
+      {
+        col: 'project_budgets_json',
+        hasNonDefaultPayload: p.projectBudgets !== undefined && projectBudgets.length > 0,
+        value: JSON.stringify(projectBudgets),
+        label: '專案標籤預算',
       },
     ];
     const extraCols: string[] = [];
@@ -2170,6 +2224,10 @@ const ROW_ENTITY_HANDLERS: Readonly<Record<RowSyncEntity, RowEntityHandler>> = {
               : existing?.post_day !== undefined && existing?.post_day !== null
                 ? Number(existing.post_day)
                 : undefined,
+          trialEndDate:
+            p.trialEndDate !== undefined
+              ? (p.trialEndDate as string | null)
+              : ((existing?.trial_end_date as string | null) ?? null),
           status: String(p.status || '啟用'),
           note: String(p.note || ''),
           linkedAccountId: p.linkedAccountId ? String(p.linkedAccountId) : null,
@@ -2202,6 +2260,15 @@ const ROW_ENTITY_HANDLERS: Readonly<Record<RowSyncEntity, RowEntityHandler>> = {
       if (!postDayColumnKnown && v.postDay !== 1) {
         throw new RejectError(RECURRING_POST_DAY_MIGRATION_ERROR);
       }
+      // v2.41.0: trial_end_date (migration 0036)
+      const trialColumnKnown = existing
+        ? 'trial_end_date' in existing
+        : v.trialEndDate === null
+          ? false
+          : await hasRecurringTrialColumn(db);
+      if (!trialColumnKnown && v.trialEndDate !== null) {
+        throw new RejectError(RECURRING_TRIAL_MIGRATION_ERROR);
+      }
 
       const columns: ColumnAssignment[] = [
         { col: 'item_name', value: v.itemName },
@@ -2217,6 +2284,7 @@ const ROW_ENTITY_HANDLERS: Readonly<Record<RowSyncEntity, RowEntityHandler>> = {
         { col: 'ledger_id', value: v.ledgerId },
         { col: 'sort_order', value: v.sortOrder },
         ...(postDayColumnKnown ? [{ col: 'post_day', value: v.postDay }] : []),
+        ...(trialColumnKnown ? [{ col: 'trial_end_date', value: v.trialEndDate }] : []),
       ];
       return { columns, refs };
     },
@@ -2623,6 +2691,12 @@ const ROW_ENTITY_HANDLERS: Readonly<Record<RowSyncEntity, RowEntityHandler>> = {
             : existing?.td_start_date && existing?.td_term_months != null
               ? { tdStartDate: String(existing.td_start_date), tdTermMonths: Number(existing.td_term_months) }
               : { tdStartDate: null, tdTermMonths: null }),
+          cardPerks:
+            p.cardPerks !== undefined
+              ? (p.cardPerks as AssetItem['cardPerks'])
+              : existing?.card_perks_json
+                ? normalizeCardPerks(existing.card_perks_json)
+                : null,
           sortOrder:
             p.sortOrder !== undefined
               ? normalizeSortOrder(p.sortOrder, 0)
@@ -2717,6 +2791,15 @@ const ROW_ENTITY_HANDLERS: Readonly<Record<RowSyncEntity, RowEntityHandler>> = {
       if (!hasBankCols && hasBankValues) {
         throw new RejectError(ASSET_BANK_MIGRATION_ERROR);
       }
+      const hasCardPerksValue = Boolean(v.cardPerks && v.cardPerks.length > 0);
+      const hasCardPerksCol = existing
+        ? 'card_perks_json' in existing
+        : !hasCardPerksValue
+          ? false
+          : await hasAssetCardPerksColumn(db);
+      if (!hasCardPerksCol && hasCardPerksValue) {
+        throw new RejectError(ASSET_CARD_PERKS_MIGRATION_ERROR);
+      }
 
       const columns: ColumnAssignment[] = [
         { col: 'update_mode', value: v.updateMode },
@@ -2760,6 +2843,9 @@ const ROW_ENTITY_HANDLERS: Readonly<Record<RowSyncEntity, RowEntityHandler>> = {
               { col: 'td_start_date', value: v.tdStartDate },
               { col: 'td_term_months', value: v.tdTermMonths },
             ]
+          : []),
+        ...(hasCardPerksCol
+          ? [{ col: 'card_perks_json', value: v.cardPerks && v.cardPerks.length > 0 ? JSON.stringify(v.cardPerks) : null }]
           : []),
       ];
 
@@ -4547,6 +4633,12 @@ export async function importFullSnapshot(
     const cashSplit = normalizeCashSplitState(
       data.settings.cashSplit ?? (mode === 'replace' ? null : currentSettings.cashSplit)
     );
+    const categoryBudgets = validateCategoryBudgetsInput(
+      data.settings.categoryBudgets ?? (mode === 'replace' ? {} : currentSettings.categoryBudgets)
+    );
+    const projectBudgets = validateProjectBudgetsInput(
+      data.settings.projectBudgets ?? (mode === 'replace' ? [] : currentSettings.projectBudgets)
+    );
     const enabledCurrencies = normalizeEnabledCurrencies(
       data.settings.enabledCurrencies ?? (mode === 'replace' ? ['TWD', 'USD'] : currentSettings.enabledCurrencies)
     );
@@ -4613,6 +4705,18 @@ export async function importFullSnapshot(
         value: JSON.stringify(cashSplit),
         label: '現金分配計算機',
       },
+      {
+        col: 'category_budgets_json',
+        hasNonDefaultPayload: data.settings.categoryBudgets !== undefined && !isEmptyCategoryBudgets(categoryBudgets),
+        value: JSON.stringify(categoryBudgets),
+        label: '分類子預算',
+      },
+      {
+        col: 'project_budgets_json',
+        hasNonDefaultPayload: data.settings.projectBudgets !== undefined && projectBudgets.length > 0,
+        value: JSON.stringify(projectBudgets),
+        label: '專案標籤預算',
+      },
     ];
     const importExtraCols: string[] = [];
     const importExtraVals: unknown[] = [];
@@ -4678,6 +4782,11 @@ export async function importFullSnapshot(
   const hasBankColsImport =
     validatedAssets.some((a) => a.v.bankCode || a.v.bankAccountNo || a.v.tdStartDate) &&
     (await hasAssetBankColumns(db));
+  const backupHasCardPerks = validatedAssets.some((a) => a.v.cardPerks && a.v.cardPerks.length > 0);
+  const hasCardPerksColImport = backupHasCardPerks && (await hasAssetCardPerksColumn(db));
+  if (backupHasCardPerks && !hasCardPerksColImport) {
+    throw new Error('伺服器資料庫尚未完成升級（缺少「信用卡回饋規則」欄位），請先執行 0036 資料庫遷移後再匯入備份。');
+  }
   const hasCfInstColsImport = hasInstallmentsTable || (await hasCashflowInstallmentColumns(db));
   // v2.5.0: 對應攤提 only when migration 0028 is applied; without it a linked entry fails the import loudly
   const hasCfSinkColImport = await hasCashflowSinkingColumn(db);
@@ -4712,6 +4821,11 @@ export async function importFullSnapshot(
   if (!recurringPostDayCol && validatedRecurring.some((r) => r.v.postDay !== 1)) {
     throw new Error('伺服器資料庫尚未完成升級（缺少「入帳日」欄位），請先執行資料庫遷移後再匯入備份。');
   }
+  const backupHasTrialDates = validatedRecurring.some((r) => r.v.trialEndDate !== null);
+  const hasRecurringTrialColImport = backupHasTrialDates && (await hasRecurringTrialColumn(db));
+  if (backupHasTrialDates && !hasRecurringTrialColImport) {
+    throw new Error('伺服器資料庫尚未完成升級（缺少「免費試用到期日」欄位），請先執行 0036 資料庫遷移後再匯入備份。');
+  }
   const recurringRange = chunkedEntity(
     'recurring_items',
     'id',
@@ -4719,11 +4833,13 @@ export async function importFullSnapshot(
       'id', 'item_name', 'category', 'type', 'amount', 'currency', 'cycle', 'billing_spec',
       'status', 'note', 'linked_account_id', 'ledger_id', 'sort_order', 'created_at', 'updated_at',
       ...(recurringPostDayCol ? ['post_day'] : []),
+      ...(hasRecurringTrialColImport ? ['trial_end_date'] : []),
     ],
     validatedRecurring.map(({ id, v, createdAt }) => [
       id, v.itemName, v.category, v.type, v.amount, v.currency, v.cycle, v.billingSpec, v.status, v.note,
       v.linkedAccountId, v.ledgerId, v.sortOrder, createdAt, nowIso,
       ...(recurringPostDayCol ? [v.postDay] : []),
+      ...(hasRecurringTrialColImport ? [v.trialEndDate] : []),
     ])
   );
 
@@ -4756,6 +4872,7 @@ export async function importFullSnapshot(
       'exclude_from_net_worth', 'created_at', 'updated_at',
       ...(hasCcColsImport ? ['is_credit_card', 'credit_billing_day', 'credit_due_day', 'credit_limit'] : []),
       ...(hasBankColsImport ? ['bank_code', 'bank_account_no', 'td_start_date', 'td_term_months'] : []),
+      ...(hasCardPerksColImport ? ['card_perks_json'] : []),
     ],
     validatedAssets.map(({ id, v, priceUpdatedAt, createdAt }) => [
       id, v.updateMode, v.majorType, v.subCategory, v.liquidity, v.itemName, v.ticker, v.quantityOrAmount, v.currency,
@@ -4765,6 +4882,7 @@ export async function importFullSnapshot(
       v.ledgerId, v.excludeFromNetWorth ? 1 : 0, createdAt, nowIso,
       ...(hasCcColsImport ? [v.isCreditCard ? 1 : 0, v.creditBillingDay, v.creditDueDay, v.creditLimit] : []),
       ...(hasBankColsImport ? [v.bankCode, v.bankAccountNo, v.tdStartDate, v.tdTermMonths] : []),
+      ...(hasCardPerksColImport ? [v.cardPerks && v.cardPerks.length > 0 ? JSON.stringify(v.cardPerks) : null] : []),
     ])
   );
 

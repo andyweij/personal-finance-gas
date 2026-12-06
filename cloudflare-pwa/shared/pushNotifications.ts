@@ -1,7 +1,7 @@
 import { addDaysYmd } from './dates';
 import type { UpcomingObligation } from './cashflowForecast';
 import { TIME_DEPOSIT_DUE_SOON_DAYS, timeDepositStatus } from './timeDeposit';
-import type { AssetItem } from './types';
+import type { AssetItem, RecurringItem } from './types';
 
 /**
  * v2.13.0: 推播通知的規則（前後端共用、不碰 DOM 或資料庫）。
@@ -174,6 +174,32 @@ export function collectTimeDepositAlerts(
   return alerts;
 }
 
+/**
+ * v2.41.0: 免費試用到期提醒：到期前 3 天與前 1 天各一次。金額不進通知文字。
+ */
+export function collectSubscriptionTrialAlerts(
+  recurringItems: Array<Pick<RecurringItem, 'id' | 'itemName' | 'status' | 'deletedAt' | 'trialEndDate'>>,
+  today: string
+): BillAlert[] {
+  const alerts: BillAlert[] = [];
+  for (const item of recurringItems) {
+    if (item.deletedAt || item.status !== '啟用' || !item.trialEndDate) continue;
+    const endDate = String(item.trialEndDate).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(endDate)) continue;
+    const daysLeft = Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+    if (daysLeft !== 3 && daysLeft !== 1) continue;
+    const name = lockScreenName(String(item.itemName || ''), '訂閱項目');
+    const key = `trial:${item.id}:${endDate}:-${daysLeft}`;
+    const title = daysLeft === 1 ? '免費試用明天到期' : '免費試用即將到期';
+    const body =
+      daysLeft === 1
+        ? `${name}免費試用明天結束，今天是取消不扣款的最後一天`
+        : `${name}免費試用將在 3 天後結束，若不續訂記得提前取消喔`;
+    alerts.push({ key, payload: { title, body, tag: key, url: '/' } });
+  }
+  return alerts;
+}
+
 /** Discard stale or malformed entries before reading or persisting a device's delivery history. */
 export function readBillAlertHistory(raw: string | undefined, today: string): Map<string, string> {
   const earliest = addDaysYmd(today, -45);
@@ -181,7 +207,7 @@ export function readBillAlertHistory(raw: string | undefined, today: string): Ma
     const value: unknown = JSON.parse(raw || '{}');
     if (!value || typeof value !== 'object' || Array.isArray(value)) return new Map();
     return new Map(Object.entries(value).filter(([key, date]) =>
-      /^(cc|sink|rec|td):/.test(key) && typeof date === 'string'
+      /^(cc|sink|rec|td|trial):/.test(key) && typeof date === 'string'
       && /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= earliest && date <= today
     ));
   } catch {

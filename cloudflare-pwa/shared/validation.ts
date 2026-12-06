@@ -27,6 +27,7 @@ import {
 } from './constants';
 import type {
   AssetItem,
+  CardPerkRule,
   CustomCategoriesMap,
   FinancialGoalType,
   InstallmentPlanStatus,
@@ -38,6 +39,7 @@ import type {
   SplitReceivableStatus,
   StockTransactionType,
 } from './types';
+import { validateCardPerksInput } from './cardPerks';
 import {
   DEFAULT_ENABLED_CURRENCIES,
   isSupportedCurrency,
@@ -583,6 +585,7 @@ export interface RecurringInputPayload {
   billingSpec?: string;
   /** v1.13.1: day of month (1-31) the auto-posted entry is dated; omitted = 1 */
   postDay?: number | string | null;
+  trialEndDate?: string | null;
   status?: string;
   note?: string;
   linkedAccountId?: string | null;
@@ -620,6 +623,14 @@ export function validateRecurringInput(payload: RecurringInputPayload) {
     postDay = n;
   }
 
+  // v2.41.0 (0036): optional free trial end date (YYYY-MM-DD)
+  let trialEndDate: string | null = null;
+  if (payload.trialEndDate !== undefined && payload.trialEndDate !== null && String(payload.trialEndDate).trim() !== '') {
+    const s = String(payload.trialEndDate).trim();
+    parseLocalDate(s);
+    trialEndDate = s;
+  }
+
   return {
     itemName,
     category,
@@ -629,6 +640,7 @@ export function validateRecurringInput(payload: RecurringInputPayload) {
     cycle,
     billingSpec,
     postDay,
+    trialEndDate,
     status,
     note,
     linkedAccountId,
@@ -730,6 +742,7 @@ export interface AssetInputPayload {
   bankAccountNo?: string | null;
   tdStartDate?: string | null;
   tdTermMonths?: number | string | null;
+  cardPerks?: CardPerkRule[] | string | null;
   sortOrder?: number;
   /** True only when user explicitly modified unitPrice or previousClose in UI; allows overriding server-owned auto-updated quotes. */
   manualPriceOverride?: boolean;
@@ -1114,6 +1127,8 @@ export function validateAssetInput(payload: AssetInputPayload) {
     }
   }
 
+  const cardPerks = validateCardPerksInput(payload.cardPerks, isCreditCard);
+
   return {
     updateMode,
     majorType,
@@ -1147,6 +1162,7 @@ export function validateAssetInput(payload: AssetInputPayload) {
     bankAccountNo,
     tdStartDate,
     tdTermMonths,
+    cardPerks,
     sortOrder,
   };
 }

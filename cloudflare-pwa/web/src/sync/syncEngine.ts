@@ -2,6 +2,8 @@ import { matchStockScreenshotHoldings, type StockScreenshotMarket } from '../../
 import { normalizeRecurringPostDay } from '../../../shared/recurring';
 import { getCashFlowEditPolicy, type CashFlowEditableField } from '../../../shared/cashflowEdit';
 import { normalizeBudgetScope } from '../../../shared/budget';
+import { validateCategoryBudgetsInput } from '../../../shared/categoryBudget';
+import { validateProjectBudgetsInput } from '../../../shared/projectTags';
 import { normalizeCashSplitState, type CashSplitState } from '../../../shared/cashSplit';
 import { compareMemos, memoDisplayTitle, validateMemoInput } from '../../../shared/memo';
 import { mergeTaskToggles } from '../../../shared/memoMarkdown';
@@ -1605,6 +1607,66 @@ export class SyncEngine {
     return normalized;
   }
 
+  /** v2.39.0 (0036): 儲存分類子預算（信封上限） */
+  async saveCategoryBudgets(
+    categoryBudgets: import('../../../shared/types').CategoryBudgetsMap
+  ): Promise<import('../../../shared/types').CategoryBudgetsMap> {
+    const validated = validateCategoryBudgetsInput(categoryBudgets);
+    const nowIso = new Date().toISOString();
+    const baseVersion = this.snapshot.settings.version;
+    const nextSettings: AppSettings = {
+      ...this.snapshot.settings,
+      categoryBudgets: validated,
+      updatedAt: nowIso,
+    };
+    const nextSnapshot: FinanceSnapshot = {
+      ...this.snapshot,
+      settings: nextSettings,
+    };
+    await this.commitAndMaybeSync(nextSnapshot, [
+      {
+        mutationId: crypto.randomUUID(),
+        entity: 'settings',
+        op: 'upsert',
+        recordId: '1',
+        clientTimestamp: nowIso,
+        ...(baseVersion !== undefined ? { baseVersion } : {}),
+        payload: { ...nextSettings },
+      },
+    ]);
+    return validated;
+  }
+
+  /** v2.40.0 (0036): 儲存 #專案標籤 預算與封存設定 */
+  async saveProjectBudgets(
+    projectBudgets: import('../../../shared/types').ProjectBudgetConfig[]
+  ): Promise<import('../../../shared/types').ProjectBudgetConfig[]> {
+    const validated = validateProjectBudgetsInput(projectBudgets);
+    const nowIso = new Date().toISOString();
+    const baseVersion = this.snapshot.settings.version;
+    const nextSettings: AppSettings = {
+      ...this.snapshot.settings,
+      projectBudgets: validated,
+      updatedAt: nowIso,
+    };
+    const nextSnapshot: FinanceSnapshot = {
+      ...this.snapshot,
+      settings: nextSettings,
+    };
+    await this.commitAndMaybeSync(nextSnapshot, [
+      {
+        mutationId: crypto.randomUUID(),
+        entity: 'settings',
+        op: 'upsert',
+        recordId: '1',
+        clientTimestamp: nowIso,
+        ...(baseVersion !== undefined ? { baseVersion } : {}),
+        payload: { ...nextSettings },
+      },
+    ]);
+    return validated;
+  }
+
   async saveRecurring(payload: RecurringInputPayload & { id?: string }): Promise<RecurringItem> {
     const nowIso = new Date().toISOString();
     const id = payload.id || crypto.randomUUID();
@@ -1613,6 +1675,7 @@ export class SyncEngine {
     const v = validateRecurringInput({
       ...payload,
       postDay: payload.postDay !== undefined && payload.postDay !== null ? payload.postDay : existing?.postDay,
+      trialEndDate: payload.trialEndDate !== undefined ? payload.trialEndDate : existing?.trialEndDate ?? null,
     });
     const sortOrder =
       payload.sortOrder !== undefined
@@ -3277,6 +3340,8 @@ export class SyncEngine {
           : existing?.excludeFromNetWorth ?? false,
       // v2.34.0: 銀行帳號／定存欄位未傳入時保留既有值；不適用的帳戶清為 null
       ...mergeAssetBankFields(payload, v, existing),
+      // v2.42.0: 信用卡回饋規則未傳入時保留既有值；非信用卡清為 null
+      cardPerks: v.isCreditCard ? (payload.cardPerks !== undefined ? v.cardPerks : existing?.cardPerks ?? null) : null,
       priceUpdatedAt: resolvedPriceUpdatedAt,
       balanceAnchorDate,
       balanceAnchorAt,

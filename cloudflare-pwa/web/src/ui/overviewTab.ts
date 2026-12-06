@@ -10,6 +10,8 @@ import {
   filterCashFlowsByLedgerScope,
 } from '../../../shared/calculations';
 import { el, fmtMoney, fmtPct } from './helpers';
+import { renderCategoryBudgetManager } from './categoryBudgetUi';
+import { renderOverviewProjectsCard } from './projectTagsUi';
 import { renderAiHealthCard } from './aiHealthCard';
 import { renderFinancialGoalsCard } from './goalsUi';
 import { getActiveLedgers, renderLedgerSwitcherBar } from './ledgerUi';
@@ -201,9 +203,13 @@ export function renderOverviewTab(ctx: UiContext): void {
   el<HTMLInputElement>('budgetInput').value = String(snap.settings.monthlyDailyBudget);
   el<HTMLInputElement>('emergencyInput').value = String(snap.settings.emergencyTargetMonths);
   renderBudgetScopeForm(ctx);
+  renderCategoryBudgetManager(ctx);
 
   const goalsCard = document.getElementById('overviewGoalsCard');
   if (goalsCard) renderFinancialGoalsCard(ctx, goalsCard);
+
+  const projectsCard = document.getElementById('overviewProjectsCard');
+  if (projectsCard) renderOverviewProjectsCard(ctx, projectsCard, scope);
 
   renderTrendChart(ctx);
   // v2.19.0: AI 月度健檢（跟著選的月份與帳本範圍）

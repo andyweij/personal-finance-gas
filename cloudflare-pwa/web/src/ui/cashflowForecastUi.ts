@@ -93,7 +93,7 @@ export function renderCashflowForecast(
     detail.className = 'muted';
     const source = item.installment ? '未綁卡分期' : SOURCE_LABELS[item.sourceKind];
     detail.textContent = masked ? accountName || '' :
-      [source, accountName, item.overdue && '已過繳款日未繳', item.isEstimate && '估計', item.mergedLoanTitle && `已合併貸款「${item.mergedLoanTitle}」`]
+      [source, accountName, item.isTrialConversion && '🎁 試用期滿首扣', item.overdue && '已過繳款日未繳', item.isEstimate && '估計', item.mergedLoanTitle && `已合併貸款「${item.mergedLoanTitle}」`]
         .filter(Boolean).join(' · ');
     summary.appendChild(detail);
     row.appendChild(summary);

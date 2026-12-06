@@ -6,6 +6,7 @@ import { openAccountTransferModal } from './assetEntries';
  * 數字的算法與記帳分頁的預算卡相同（aggregatePeriodMetrics + 當月在期間內的攤提）。
  */
 import { renderHomeMemos } from './memoWidgets';
+import { renderCategoryBudgetBars } from './categoryBudgetUi';
 import { computeBudgetUsage, describeBudgetUsage } from '../../../shared/budget';
 import { ALL_CASHFLOW_TYPES, DEFAULT_LEDGER_ID } from '../../../shared/constants';
 import { remainingDaysInMonth, todayInTimeZone } from '../../../shared/dates';
@@ -122,6 +123,17 @@ export function renderHomeTab(ctx: UiContext): void {
   }
 
   renderHomeExpenseCategories(ctx, monthLogs);
+  const homeCatBudgets = document.getElementById('homeCategoryBudgets');
+  if (isDefaultLedger) {
+    renderCategoryBudgetBars(ctx, homeCatBudgets, monthLogs, {
+      sinkingItems: snap.sinkingItems,
+      useSinkingCoverage: true,
+      onlyAlerting: true,
+      maxItems: 4,
+    });
+  } else if (homeCatBudgets) {
+    homeCatBudgets.hidden = true;
+  }
   renderHomeMemos(ctx);
 
   const recent = monthLogs

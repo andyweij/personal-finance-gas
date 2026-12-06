@@ -17,6 +17,7 @@ import {
   getSinkingSchedule,
   getEffectiveLedgerId,
 } from '../../../shared/calculations';
+import { buildSubscriptionRadar } from '../../../shared/subscriptionRadar';
 import type { RecurringItem, SinkingFundItem } from '../../../shared/types';
 import { normalizeEnabledCurrencies } from '../../../shared/validation';
 import {
@@ -75,6 +76,129 @@ export function getActiveSinkingItems(ctx: UiContext): SinkingFundItem[] {
     .sort(compareBySortOrder);
 }
 
+function renderSubscriptionRadarCard(ctx: UiContext): void {
+  const host = document.getElementById('subscriptionRadarCard');
+  if (!host) return;
+  const snap = ctx.engine.getSnapshot();
+  const masked = ctx.state.masked;
+  const today = todayInTimeZone();
+  const radar = buildSubscriptionRadar(snap.recurringItems, snap.settings, today, ctx.state.recurringLedgerScope || 'all');
+
+  host.innerHTML = '';
+  const head = document.createElement('div');
+  head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px';
+  const title = document.createElement('div');
+  title.style.cssText = 'font-size:14px;font-weight:700';
+  title.textContent = '📡 訂閱雷達';
+  const badge = document.createElement('span');
+  badge.className = 'muted tnum';
+  badge.style.fontSize = '11px';
+  badge.textContent = `${radar.activeCount} 項啟用訂閱`;
+  head.appendChild(title);
+  head.appendChild(badge);
+  host.appendChild(head);
+
+  const metrics = document.createElement('div');
+  metrics.className = 'sub-radar-metrics';
+  const mBox = document.createElement('div');
+  mBox.className = 'sub-radar-tile';
+  mBox.innerHTML = `<span class="muted">每月折合</span><strong class="tnum">${fmtMoney(radar.monthlyTotalTwd, masked)}</strong>`;
+  const yBox = document.createElement('div');
+  yBox.className = 'sub-radar-tile';
+  yBox.innerHTML = `<span class="muted">年化總成本</span><strong class="tnum">${fmtMoney(radar.annualTotalTwd, masked)}</strong>`;
+  metrics.appendChild(mBox);
+  metrics.appendChild(yBox);
+  host.appendChild(metrics);
+
+  if (radar.fxBuckets.length > 0) {
+    const fxRow = document.createElement('div');
+    fxRow.className = 'muted tnum';
+    fxRow.style.cssText = 'font-size:11px;margin-top:8px;line-height:1.5';
+    const parts = radar.fxBuckets.map((b) => `${b.currency} ${b.monthlyNative.toLocaleString('zh-TW')}/月`);
+    fxRow.textContent = masked
+      ? `外幣訂閱占比 ${radar.fxSharePct}%`
+      : `外幣訂閱：${parts.join('、')}（占 ${radar.fxSharePct}%；匯率 ±5% 年影響 ±${fmtMoney(radar.fxSensitivity5PctTwd, false)}）`;
+    host.appendChild(fxRow);
+  }
+
+  if (radar.trials.length > 0) {
+    const trialWrap = document.createElement('div');
+    trialWrap.className = 'sub-trial-list';
+    for (const t of radar.trials) {
+      const row = document.createElement('div');
+      row.className = `sub-trial-row is-${t.status}`;
+      const info = document.createElement('div');
+      const name = document.createElement('div');
+      name.style.fontWeight = '700';
+      name.style.fontSize = '13px';
+      name.textContent = `🎁 ${t.item.itemName}`;
+      const sub = document.createElement('div');
+      sub.className = 'muted tnum';
+      sub.style.fontSize = '11px';
+      sub.textContent =
+        t.daysLeft <= 0
+          ? `⚠️ 免費試用已到期（${t.trialEndDate}）`
+          : `試用到期 ${t.trialEndDate}（剩 ${t.daysLeft} 天）· 期滿月均 ${fmtMoney(t.monthlyTwd, masked)}`;
+      info.appendChild(name);
+      info.appendChild(sub);
+
+      const actions = document.createElement('div');
+      actions.style.cssText = 'display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap';
+      const keepBtn = document.createElement('button');
+      keepBtn.type = 'button';
+      keepBtn.className = 'btn btn-tinted btn-sm';
+      keepBtn.textContent = '轉正式';
+      keepBtn.addEventListener('click', async () => {
+        await ctx.engine.saveRecurring({ ...t.item, trialEndDate: null });
+        showToast(`「${t.item.itemName}」已轉為正式訂閱`, 'success');
+        ctx.scheduleSync();
+      });
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'btn btn-outline btn-sm';
+      cancelBtn.textContent = '已退訂';
+      cancelBtn.addEventListener('click', async () => {
+        await ctx.engine.saveRecurring({ ...t.item, status: '停用', trialEndDate: null });
+        showToast(`已停用「${t.item.itemName}」`, 'success');
+        ctx.scheduleSync();
+      });
+      // 試用期間內清除 trialEndDate 會解除「試用期內不入帳」保護，導致試用期內被記扣款；
+      // 因此「轉正式」只在試用已到期後顯示（期間內要續訂不需任何操作，期滿後會自動入帳）。
+      if (t.daysLeft <= 0) actions.appendChild(keepBtn);
+      actions.appendChild(cancelBtn);
+
+      row.appendChild(info);
+      row.appendChild(actions);
+      trialWrap.appendChild(row);
+    }
+    host.appendChild(trialWrap);
+  }
+
+  if (radar.upcoming14Days.length > 0) {
+    const upWrap = document.createElement('div');
+    upWrap.style.cssText = 'margin-top:8px;padding-top:8px;border-top:0.5px solid var(--sep)';
+    const upTitle = document.createElement('div');
+    upTitle.className = 'muted';
+    upTitle.style.cssText = 'font-size:11px;font-weight:600;margin-bottom:4px';
+    upTitle.textContent = `近期 14 天預計扣款（${radar.upcoming14Days.length} 筆）`;
+    upWrap.appendChild(upTitle);
+    for (const u of radar.upcoming14Days.slice(0, 5)) {
+      const line = document.createElement('div');
+      line.className = 'tnum';
+      line.style.cssText = 'display:flex;justify-content:space-between;font-size:12px;padding:2px 0';
+      const l = document.createElement('span');
+      l.textContent = `${u.date.slice(5)} ${u.item.itemName}${u.isTrialConversion ? '（試用首扣）' : ''}`;
+      const r = document.createElement('span');
+      r.className = 'muted';
+      r.textContent = fmtRaw(u.amountNative, u.currency, masked);
+      line.appendChild(l);
+      line.appendChild(r);
+      upWrap.appendChild(line);
+    }
+    host.appendChild(upWrap);
+  }
+}
+
 export function renderConfigTab(ctx: UiContext): void {
   const snap = ctx.engine.getSnapshot();
   const rate = snap.settings;
@@ -103,6 +227,8 @@ export function renderConfigTab(ctx: UiContext): void {
       recLedgerBar.style.display = 'none';
     }
   }
+
+  renderSubscriptionRadarCard(ctx);
 
   const recList = el('recurringList');
   recList.innerHTML = '';
@@ -335,6 +461,16 @@ export function openRecurringModal(ctx: UiContext, existing: RecurringItem | nul
     )
   );
 
+  // v2.41.0: 免費試用到期日（試用結束前不自動扣帳，到期前 3 天與 1 天推播提醒）
+  const trialField = makeInputField(
+    '🎁 免費試用到期日（選填；結束前不自動入帳，前 3 天／1 天推播）',
+    'recTrialEndDate',
+    'date',
+    existing?.trialEndDate || '',
+    ''
+  );
+  form.appendChild(trialField);
+
   // Linked savings account selector (scoped to selected ledger)
   const linkWrap = document.createElement('div');
   linkWrap.className = 'field';
@@ -416,6 +552,7 @@ export function openRecurringModal(ctx: UiContext, existing: RecurringItem | nul
         cycle: el<HTMLSelectElement>('recCycle').value,
         billingSpec: el<HTMLInputElement>('recSpec').value.trim(),
         postDay: el<HTMLInputElement>('recPostDay').value.trim(),
+        trialEndDate: el<HTMLInputElement>('recTrialEndDate').value.trim() || null,
         status: el<HTMLSelectElement>('recStatus').value,
         linkedAccountId: el<HTMLSelectElement>('recLinkedAccount').value || null,
         ledgerId: el<HTMLSelectElement>('recLedger').value || DEFAULT_LEDGER_ID,

@@ -116,6 +116,7 @@
       <div class="home-stats" id="homeStats"></div>
       <button type="button" class="btn btn-outline" id="homeAffordabilityBtn">🤔 買前問問</button>
       <div class="card compact" id="homeExpenseCategories" hidden></div>
+      <div class="card compact cat-env-list" id="homeCategoryBudgets" hidden></div>
       <div class="home-memos" id="homeMemoBlock"></div>
       <div class="section-heading">
         <span>最近交易</span>
@@ -175,6 +176,7 @@
           <span id="usagePctText">使用率：--%</span>
           <span id="quickFreeCashText">自由現金流：--</span>
         </div>
+        <div class="cat-env-list" id="logCategoryBudgets" hidden style="margin-top:10px"></div>
       </div>
 
       <div class="forecast-warnings" id="logForecastWarnings" hidden></div>
@@ -251,6 +253,7 @@
 
         <label class="section-label">分類</label>
         <div class="chip-group" id="categoryChips"></div>
+        <div class="muted tnum" id="logCategoryBudgetHint" style="display:none;font-size:11px;margin:-4px 0 8px"></div>
 
         <div class="row-2">
           <div class="field" style="margin-bottom:0">
@@ -271,7 +274,8 @@
 
         <div class="field qa-advanced" style="margin-top:12px">
           <label class="section-label" for="noteInput">備註（選填）</label>
-          <input id="noteInput" type="text" placeholder="例如：Apple Pay、中信卡、所得稅" maxlength="200" />
+          <input id="noteInput" type="text" placeholder="例如：Apple Pay、中信卡、#2026東京行" maxlength="200" />
+          <div class="note-tag-chips" id="noteTagChips" hidden></div>
         </div>
 
         <!-- v2.5.0: 「稅金與大額」對應哪一筆攤提 -->
@@ -287,6 +291,7 @@
             <span class="muted" style="font-size:11px">活存即時加減 · 刷卡計入未繳帳單</span>
           </div>
           <div class="chip-group" id="logSavingsChips" style="margin-bottom:8px"></div>
+          <div class="card-recommend-bar" id="cardRecommendBar" hidden></div>
           <div class="savings-preview tnum" id="savingsDeltaPreview" style="display:none"></div>
         </div>
 
@@ -467,6 +472,7 @@
         <span class="month-label" id="overviewMonthLabel">--</span>
         <button type="button" class="btn btn-outline btn-sm" id="nextMonthBtn">下月</button>
         <button type="button" class="btn btn-outline btn-sm" id="overviewMonthlyWrappedBtn">🖼️ 月度回顧卡</button>
+        <button type="button" class="btn btn-outline btn-sm" id="overviewYearlyWrappedBtn">✨ 年度回顧</button>
       </div>
 
       <div class="seg-bar">
@@ -510,6 +516,7 @@
       </div>
 
       <div class="card" id="overviewGoalsCard"></div>
+      <div class="card" id="overviewProjectsCard"></div>
 
       <form class="card" id="budgetForm">
         <div class="card-header">
@@ -554,6 +561,8 @@
           <div class="muted budget-scope-hint" id="budgetScopeHint"></div>
           <button type="button" class="btn btn-tinted btn-sm" id="budgetScopeAddBtn" style="display:none"></button>
         </fieldset>
+        <!-- v2.39.0 分類子預算（信封上限） -->
+        <div class="cat-budget-section" id="categoryBudgetSection"></div>
         <button type="submit" class="btn btn-primary btn-block" style="margin-top:14px">儲存預算設定</button>
       </form>
     </section>
@@ -658,6 +667,9 @@
 
       <details class="asset-section" id="assetCardsSection" open>
         <summary class="asset-section-heading"><span>信用卡與分期</span><span class="asset-section-description muted"></span></summary>
+        <div style="display:flex;justify-content:flex-end;margin-bottom:8px">
+          <button type="button" class="btn btn-outline btn-sm" id="openCardPickerBtn">🃏 選卡小幫手</button>
+        </div>
         <div class="card" id="assetsCreditCardsCard"></div>
       </details>
 
@@ -839,6 +851,7 @@
 
       <div id="subtab-recurring" style="display:flex;flex-direction:column;gap:12px">
         <div class="ledger-bar" id="recurringLedgerBar"></div>
+        <div class="card compact" id="subscriptionRadarCard"></div>
         <div class="card compact">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
             <div>

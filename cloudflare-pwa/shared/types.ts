@@ -13,6 +13,32 @@ export interface RebalanceTargetRule {
 
 export type CustomCategoriesMap = Record<string, string[]>;
 
+/** v2.39.0 (0036): 各消費分類的每月軟預算上限（TWD 正整數） */
+export type CategoryBudgetsMap = Record<string, number>;
+
+/** v2.40.0 (0036): 跨分類 #專案標籤 預算設定 */
+export interface ProjectBudgetConfig {
+  tag: string;
+  budgetTwd: number | null;
+  archived: boolean;
+  note: string;
+}
+
+/** v2.42.0 (0036): 信用卡回饋規則 */
+export type CardPerkCapMode = 'none' | 'spend' | 'reward';
+export type CardPerkPeriodMode = 'statement' | 'calendar_month';
+
+export interface CardPerkRule {
+  id: string;
+  label: string;
+  ratePct: number;
+  matchCategories: string[];
+  matchKeywords: string[];
+  capMode: CardPerkCapMode;
+  capAmount: number | null;
+  periodMode: CardPerkPeriodMode;
+}
+
 export interface QuickEntryTemplate {
   id: string;
   label: string;
@@ -44,6 +70,10 @@ export interface AppSettings {
   budgetScope?: BudgetScope;
   /** v2.7.0 (0029): 現金分配計算機；未設定 = 空白 */
   cashSplit?: CashSplitState;
+  /** v2.39.0 (0036): 分類子預算（信封上限，TWD）；未設定 = 空物件 */
+  categoryBudgets?: CategoryBudgetsMap;
+  /** v2.40.0 (0036): #專案標籤 預算與封存設定；未設定 = 空陣列 */
+  projectBudgets?: ProjectBudgetConfig[];
   updatedAt: string;
   version?: number;
 }
@@ -173,6 +203,8 @@ export interface RecurringItem {
   billingSpec: string;
   /** v1.13.1: day of month (1-31) the auto-posted entry is dated; a missing day = 1, clamped to the month's end */
   postDay?: number;
+  /** v2.41.0 (0036): 免費試用到期日 YYYY-MM-DD；null／未設定 = 正式項目 */
+  trialEndDate?: string | null;
   status: string;
   note: string;
   linkedAccountId?: string | null;
@@ -263,6 +295,8 @@ export interface AssetItem {
   tdStartDate?: string | null;
   /** v2.34.0 (0035): 定存期數（月），1–120；與 tdStartDate 須同時有值 */
   tdTermMonths?: number | null;
+  /** v2.42.0 (0036): 信用卡回饋規則（僅 isCreditCard=true 有效）；null = 未設定 */
+  cardPerks?: CardPerkRule[] | null;
   sortOrder?: number;
   updatedByUserId?: string | null;
   updatedByName?: string | null;
