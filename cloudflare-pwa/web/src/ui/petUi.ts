@@ -97,7 +97,8 @@ const SCROLL_SHOW_DELAY_MS = 700;
 /** 轉頭時每一格停多久、換圖淡入多久 */
 const TURN_STEP_MS = 55;
 const FADE_MS = 110;
-const TURN_FADE_MS = 70;
+// v2.38.1: shorter than TURN_STEP_MS so each head-turn frame is fully shown before the next one starts
+const TURN_FADE_MS = 50;
 /** 閒逛時每一跳 */
 const HOP_MS = 460;
 const HOP_STRIDE_PX = 46;
@@ -138,6 +139,8 @@ interface PetRuntime {
   /** 換新動作時遞增，舊的轉頭／跳躍迴圈看到就停 */
   motionToken: number;
   turnToken: number;
+  /** v2.38.1：每次換圖遞增；新圖解碼完才換框，期間又換了別張就作廢 */
+  showToken: number;
   timers: Set<number>;
   lookTimer: number | null;
   bubbleTimer: number | null;
@@ -262,25 +265,57 @@ function flyingSwords(run: PetRuntime): boolean {
 
 /* ------------------------------------------------------------------ 換圖 */
 
-/** 交叉淡入換圖：後面那張換成新圖後淡入、前面那張淡出 */
+/**
+ * 交叉淡入換圖：後面那張換成新圖後淡入、前面那張淡出。
+ * v2.38.1：圖框寬度（一般／1.5 倍／2.5 倍）和翻面要等新圖解碼完才一起換；
+ * 否則瀏覽器還顯示舊圖時框先變了，舊圖會被壓扁或拉寬（例如飛劍結束回待機時，
+ * 2.5 倍寬的圖被擠進一般寬度，看起來像轉到側面的一張紙片）。
+ * v2.38.1：不再「一張淡入、一張同時淡出」——兩張都半透明的那一刻疊起來只剩約 75% 不透明，
+ * 逐格動畫（靜雪打坐每 125ms 一格）就會一直閃。改成新圖疊在上面淡入，舊圖在下面保持不透明，
+ * 等淡入結束才收掉（transition-delay）。
+ */
 function showSprite(run: PetRuntime, sprite: PetSprite, fadeMs = FADE_MS): void {
   if (run.current === sprite) return;
   run.current = sprite;
   run.root.dataset.sprite = sprite;
-  run.sprite.classList.toggle('breathing', sprite === 'idle');
-  run.sprite.classList.toggle('mirrored', run.mirrored && !petSpriteHasDirection(sprite));
+  const token = ++run.showToken;
   const fade = reducedMotion() ? 0 : fadeMs;
   const next = run.front === 0 ? 1 : 0;
   const incoming = run.frames[next];
-  const outgoing = run.frames[run.front];
-  incoming.src = petSpriteUrl(sprite, skin);
-  incoming.classList.toggle('wide', petSpriteIsWide(sprite));
-  incoming.classList.toggle('xwide', petSpriteIsExtraWide(sprite));
-  incoming.style.transitionDuration = `${fade}ms`;
-  outgoing.style.transitionDuration = `${fade}ms`;
-  incoming.classList.add('on');
-  outgoing.classList.remove('on');
-  run.front = next;
+  const url = petSpriteUrl(sprite, skin);
+  // 這張可能還墊在下面等著收掉：先立刻藏起來再換圖，免得新圖在錯的框裡露出來
+  incoming.style.transitionDelay = '0ms';
+  incoming.style.transitionDuration = '0ms';
+  incoming.classList.remove('on');
+  const apply = () => {
+    if (rt !== run || token !== run.showToken) return;
+    const outgoing = run.frames[run.front];
+    run.sprite.classList.toggle('breathing', sprite === 'idle');
+    run.sprite.classList.toggle('mirrored', run.mirrored && !petSpriteHasDirection(sprite));
+    incoming.classList.toggle('wide', petSpriteIsWide(sprite));
+    incoming.classList.toggle('xwide', petSpriteIsExtraWide(sprite));
+    incoming.style.zIndex = '2';
+    outgoing.style.zIndex = '1';
+    incoming.style.transitionDelay = '0ms';
+    incoming.style.transitionDuration = `${fade}ms`;
+    incoming.classList.add('on');
+    // 舊圖在下面墊著，等新圖完全淡入才一次收掉
+    outgoing.style.transitionDuration = '0ms';
+    outgoing.style.transitionDelay = `${fade}ms`;
+    outgoing.classList.remove('on');
+    run.front = next;
+  };
+  if (incoming.getAttribute('src') !== url) incoming.src = url;
+  if (incoming.complete && incoming.naturalWidth > 0) {
+    apply();
+    return;
+  }
+  const decoded = typeof incoming.decode === 'function' ? incoming.decode() : Promise.reject(new Error('no decode'));
+  decoded.then(apply, () => {
+    // decode() unsupported or failed: fall back to the load event (or give up on error)
+    if (incoming.complete) apply();
+    else incoming.addEventListener('load', apply, { once: true });
+  });
 }
 
 /** 轉頭：一格一格經過中間的角度 */
@@ -1240,6 +1275,7 @@ function mount(intro?: string): void {
     busyUntil: 0,
     motionToken: 0,
     turnToken: 0,
+    showToken: 0,
     timers: new Set(),
     lookTimer: null,
     bubbleTimer: null,
@@ -1260,6 +1296,8 @@ function mount(intro?: string): void {
   };
   rt = run;
   root.dataset.sprite = 'idle';
+  // v2.38.1: lets CSS place things per partner (陳平安 sits upright, so his z float beside his head)
+  root.dataset.skin = skin;
   restorePosition(run);
 
   const own = { signal: abort.signal };
