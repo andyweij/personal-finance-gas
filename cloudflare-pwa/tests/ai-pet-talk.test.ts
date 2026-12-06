@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   PET_TALK_CACHE_MS,
   buildPetTalkSystemPrompt,
+  CHEN_PINGAN_SAYINGS,
+  PET_TALK_LINE_MAX,
+  chenSayingsForMood,
+  pickChenSaying,
   buildPetTalkUserText,
   computePetTalkStats,
   isPetTalkCacheFresh,
@@ -92,6 +96,11 @@ describe('pet AI talk (v2.23.0)', () => {
     expect(strict).toContain('柴犬');
     expect(strict).toContain('不能羞辱');
     expect(buildPetTalkSystemPrompt({ style: 'gentle', petName: '小平安', breed: '巴哥犬' })).toContain('溫柔誇誇');
+    // v2.38.0: a non-dog partner is not told to bark
+    const human = buildPetTalkSystemPrompt({ style: 'gentle', petName: '陳平安', breed: 'Q 版少年' });
+    expect(human).not.toContain('可以偶爾用「汪」');
+    expect(human).not.toContain('小狗');
+    expect(buildPetTalkSystemPrompt({ style: 'gentle', petName: '栗栗', breed: '柴犬' })).toContain('可以偶爾用「汪」');
   });
 
   it('parses and cleans AI lines', () => {
@@ -136,5 +145,33 @@ describe('pet AI talk (v2.23.0)', () => {
     }
     expect(petEntryMessage('expense', 'sad', 'strict')).toContain('不能再花');
     expect(petEntryMessage('expense', 'sad')).toContain('超支');
+  });
+});
+
+describe('陳平安 sayings (v2.38.0)', () => {
+  it('every saying is short, has no digits, and every mood has a few to choose from', () => {
+    for (const s of CHEN_PINGAN_SAYINGS) {
+      expect([...s.text].length, s.text).toBeLessThanOrEqual(PET_TALK_LINE_MAX);
+      expect(s.text).not.toMatch(/[0-9０-９]/);
+      expect(s.text).not.toContain('汪');
+      expect(pickPetTalkLine([s.text], true, 0)).toBe(s.text);
+    }
+    for (const mood of ['happy', 'worried', 'sad', 'neutral'] as const) {
+      expect(chenSayingsForMood(mood).length, mood).toBeGreaterThanOrEqual(5);
+      expect(chenSayingsForMood(mood).map((s) => s.text)).toContain(pickChenSaying(mood, 0.999));
+    }
+  });
+
+  it('only 陳平安 gets the sayings in the prompt, filtered by the current mood', () => {
+    const sad = buildPetTalkSystemPrompt({ style: 'gentle', petName: '陳平安', breed: 'Q 版少年', stats: { mood: 'sad' } });
+    expect(sad).toContain('語錄規則');
+    expect(sad).toContain('知錯能改');
+    expect(sad).not.toContain('晚上睡得也安穩'); // a happy-only saying
+    expect(sad).toContain('一字不改');
+    expect(sad).toContain('【劍來・陳平安】道理已經想明白了');
+    expect(sad).not.toContain('遇事不決'); // worried / neutral only
+    const noMood = buildPetTalkSystemPrompt({ style: 'strict', petName: '陳平安', breed: 'Q 版少年' });
+    for (const s of CHEN_PINGAN_SAYINGS) expect(noMood).toContain(s.text);
+    expect(buildPetTalkSystemPrompt({ style: 'gentle', petName: '栗栗', breed: '柴犬', stats: { mood: 'sad' } })).not.toContain('語錄');
   });
 });

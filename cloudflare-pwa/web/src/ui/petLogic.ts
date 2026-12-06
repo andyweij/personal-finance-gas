@@ -10,7 +10,7 @@ export const PET_NAME = '小平安';
  * v2.20.0：可以選擇要哪一隻夥伴。每隻都有一整套同檔名、同尺寸、同腳底基準的圖，
  * 放在各自的資料夾（巴哥犬留在原本的 /pet/，柴犬在 /pet/shiba/）。
  */
-export type PetSkin = 'pug' | 'shiba';
+export type PetSkin = 'pug' | 'shiba' | 'chen';
 /**
  * v2.20.0：多格動作片段（取自總表裡巴哥犬沒有的列）。有這些圖的夥伴，揮手、托下巴、原地跳、
  * 左右閒逛會逐格播放，閒著時也多了眨眼、東張西望；沒有的夥伴維持原本的單張圖。
@@ -23,11 +23,23 @@ export const PET_CLIP_LENGTHS = {
   jump: 5,
   'run-right': 8,
   'run-left': 8,
+  // v2.38.0：陳平安專屬（Q 版人偶素材包）：左右抱拳馬步練拳、打坐、靜雪打坐
+  'practice-left': 12,
+  'practice-right': 12,
+  meditate: 4,
+  'meditate-snow': 64,
+  // 初一、十五兩把飛劍從身側飛出、繞著他轉（72 格、12 FPS）
+  swords: 72,
 } as const;
 export type PetClip = keyof typeof PET_CLIP_LENGTHS;
-type FrameNo = '01' | '02' | '03' | '04' | '05' | '06' | '07' | '08';
-export type PetClipSprite = `${PetClip}-${FrameNo}`;
-export const PET_CLIPS = Object.keys(PET_CLIP_LENGTHS) as PetClip[];
+type Digit = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
+export type PetClipSprite = `${PetClip}-${Digit}${Digit}`;
+/** 柴犬那套多格動作（取自栗栗的總表） */
+export const PET_CLIPS: PetClip[] = ['idle', 'wait', 'review', 'wave', 'jump', 'run-right', 'run-left'];
+/** v2.38.0：陳平安有的多格動作（沒有 wait / review / jump / run，那些維持單張圖） */
+export const PET_CHEN_CLIPS: PetClip[] = ['idle', 'wave', 'practice-left', 'practice-right', 'meditate', 'meditate-snow', 'swords'];
+/** 這些片段太長，不在換上場時預載，要用到前（例如開始打瞌睡時）才載 */
+export const PET_LAZY_CLIPS: ReadonlySet<PetClip> = new Set<PetClip>(['meditate-snow', 'swords']);
 
 export function petClipFrames(clip: PetClip): PetClipSprite[] {
   return Array.from({ length: PET_CLIP_LENGTHS[clip] }, (_, i) => `${clip}-${String(i + 1).padStart(2, '0')}` as PetClipSprite);
@@ -41,10 +53,13 @@ export interface PetSkinInfo {
   dir: string;
   /** 這隻夥伴有哪些多格動作片段 */
   clips: readonly PetClip[];
+  /** v2.38.0：不是小狗（台詞不說「汪」） */
+  human?: boolean;
 }
 export const PET_SKINS: readonly PetSkinInfo[] = [
   { id: 'pug', name: PET_NAME, breed: '巴哥犬', dir: '/pet/', clips: [] },
   { id: 'shiba', name: '栗栗', breed: '柴犬', dir: '/pet/shiba/', clips: PET_CLIPS },
+  { id: 'chen', name: '陳平安', breed: 'Q 版少年', dir: '/pet/chen/', clips: PET_CHEN_CLIPS, human: true },
 ];
 export const PET_SKIN_STORAGE_KEY = 'finance_pet_skin';
 export const DEFAULT_PET_SKIN: PetSkin = 'pug';
@@ -95,10 +110,18 @@ export const PET_POSES: PetPose[] = ['idle', 'waving', 'jumping', 'review', 'sle
 
 /** 橫向的圖畫在 1.5 倍寬的畫布上（247×202，高度與腳底基準相同），顯示時往左右各多出 25% */
 export const PET_WIDE_SPRITES: ReadonlySet<PetSprite> = new Set<PetSprite>(['sleep-lying', 'hop-left', 'hop-right']);
+/** v2.38.0：靜雪打坐連同飄雪畫在寬畫布上 */
+export function petSpriteIsWide(sprite: PetSprite): boolean {
+  return PET_WIDE_SPRITES.has(sprite) || sprite.startsWith('meditate-snow-');
+}
+/** v2.38.0：雙飛劍繞圈畫在 2.5 倍寬的畫布上（413×202），左右各超出 75% */
+export function petSpriteIsExtraWide(sprite: PetSprite): boolean {
+  return sprite.startsWith('swords-');
+}
 
 /** 有方向的圖不能左右翻面（視線圖、側身跳） */
 export function petSpriteHasDirection(sprite: PetSprite): boolean {
-  return sprite.startsWith('look-') || sprite.startsWith('hop-') || sprite.startsWith('run-');
+  return sprite.startsWith('look-') || sprite.startsWith('hop-') || sprite.startsWith('run-') || sprite.startsWith('practice-');
 }
 
 /** 往 dx 方向跳時空中用哪一張 */
@@ -124,9 +147,14 @@ export function petSkinHasClip(skin: PetSkin, clip: PetClip): boolean {
   return petSkinInfo(skin).clips.includes(clip);
 }
 
-/** 這隻夥伴所有要預載的圖（共用的一套 + 牠有的多格片段） */
+/** 這隻夥伴所有的圖（共用的一套 + 牠有的多格片段） */
 export function petSkinSprites(skin: PetSkin): PetSprite[] {
   return [...PET_ALL_SPRITES, ...petSkinInfo(skin).clips.flatMap((c) => petClipFrames(c))];
+}
+
+/** 換上場時要預載的圖（不含 PET_LAZY_CLIPS 那些長片段） */
+export function petSkinPreloadSprites(skin: PetSkin): PetSprite[] {
+  return [...PET_ALL_SPRITES, ...petSkinInfo(skin).clips.filter((c) => !PET_LAZY_CLIPS.has(c)).flatMap((c) => petClipFrames(c))];
 }
 
 /** 逐格動作的播放順序：每一項是 [圖, 停留毫秒] */
@@ -150,6 +178,46 @@ export function petIdleFidgetSequence(): PetFrameSequence {
 /** 等待：東張西望、歪頭 */
 export function petWaitSequence(): PetFrameSequence {
   return [['wait-01', 360], ['wait-02', 420], ['wait-03', 420], ['wait-04', 700], ['wait-05', 380], ['wait-06', 360]];
+}
+
+/**
+ * v2.38.0：陳平安的抱拳馬步練拳（站定 → 抱拳敬禮 → 下沉 → 蹲馬步 → 出拳 → 收式站定），
+ * 每格時間照素材包的 timings.json。左右兩套前兩格相同（正面敬禮），轉向後才不同。
+ */
+export const PET_PRACTICE_TIMINGS = [360, 160, 720, 150, 170, 220, 165, 230, 235, 160, 180, 350] as const;
+export function petPracticeSequence(side: 'left' | 'right'): PetFrameSequence {
+  return PET_PRACTICE_TIMINGS.map((ms, i) => [`practice-${side}-${String(i + 1).padStart(2, '0')}` as PetClipSprite, ms]);
+}
+
+/** 打坐：4 格緩慢呼吸，重複 rounds 輪 */
+export function petMeditateSequence(rounds = 3): PetFrameSequence {
+  const one = petClipFrames('meditate').map((f) => [f, 430] as [PetSprite, number]);
+  return Array.from({ length: rounds }, () => one).flat();
+}
+
+/** 雙飛劍：初一、十五從身側飛出再繞圈，一輪 6 秒（12 FPS） */
+export const PET_SWORDS_FRAME_MS = 83;
+export function petSwordsSequence(): PetFrameSequence {
+  return petClipFrames('swords').map((f) => [f, PET_SWORDS_FRAME_MS] as [PetSprite, number]);
+}
+
+/** 靜雪打坐（睡著時循環）：第 n 格，每格 125ms */
+export const PET_SNOW_FRAME_MS = 125;
+export function petSnowFrame(n: number): PetClipSprite {
+  const len = PET_CLIP_LENGTHS['meditate-snow'];
+  const i = ((Math.floor(n) % len) + len) % len;
+  return `meditate-snow-${String(i + 1).padStart(2, '0')}` as PetClipSprite;
+}
+
+/** v2.38.0：人形夥伴說內建台詞時，把小狗的「汪」拿掉 */
+export function petVoice(text: string, skin: PetSkin): string {
+  if (!petSkinInfo(skin).human) return text;
+  const out = text
+    .replace(/，汪！/g, '！')
+    .replace(/汪！/g, '嘿！')
+    .replace(/汪/g, '')
+    .trim();
+  return out || '嘿！';
 }
 
 /** 原地跳每一刻用哪一格：蹲 → 蹬 → 空中 → 落地 → 站穩（p 是這一跳的進度 0～1） */

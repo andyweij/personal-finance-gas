@@ -15,6 +15,14 @@ import {
   petClipFrames,
   petSkinHasClip,
   petSkinSprites,
+  petSkinPreloadSprites,
+  petPracticeSequence,
+  petMeditateSequence,
+  petSnowFrame,
+  petSpriteIsWide,
+  petSpriteIsExtraWide,
+  petSwordsSequence,
+  petVoice,
   petSpriteHasDirection,
   petWaveSequence,
   petReviewSequence,
@@ -151,6 +159,72 @@ describe('sprite files', () => {
     expect(petSpriteUrl('idle')).toBe('/pet/idle.webp');
     expect(petSpriteUrl('idle', 'pug')).toBe('/pet/idle.webp');
     expect(petSpriteUrl('look-090', 'shiba')).toBe('/pet/shiba/look-090.webp');
+    expect(petSpriteUrl('look-090', 'chen')).toBe('/pet/chen/look-090.webp');
+  });
+});
+
+describe('陳平安 (v2.38.0)', () => {
+  it('ships idle / wave plus practice, meditate and snow clips, but not the shiba-only ones', () => {
+    for (const c of ['idle', 'wave', 'practice-left', 'practice-right', 'meditate', 'meditate-snow'] as const) {
+      expect(petSkinHasClip('chen', c), c).toBe(true);
+    }
+    for (const c of ['wait', 'review', 'jump', 'run-left', 'run-right'] as const) expect(petSkinHasClip('chen', c), c).toBe(false);
+    expect(petSkinHasClip('shiba', 'practice-left')).toBe(false);
+    expect(petSkinSprites('chen').length).toBe(PET_ALL_SPRITES.length + 6 + 4 + 12 + 12 + 4 + 64 + 72);
+  });
+
+  it('does not preload the long snow clip up front', () => {
+    const pre = petSkinPreloadSprites('chen');
+    expect(pre.some((s) => s.startsWith('meditate-snow-') || s.startsWith('swords-'))).toBe(false);
+    expect(pre).toContain('practice-left-12');
+    expect(petSkinPreloadSprites('shiba')).toEqual(petSkinSprites('shiba'));
+  });
+
+  it('practice follows the asset timings on each side and never flips', () => {
+    const left = petPracticeSequence('left');
+    expect(left).toHaveLength(12);
+    expect(left[0]).toEqual(['practice-left-01', 360]);
+    expect(left[2]).toEqual(['practice-left-03', 720]);
+    expect(petPracticeSequence('right')[11]).toEqual(['practice-right-12', 350]);
+    expect(petSpriteHasDirection('practice-right-08')).toBe(true);
+    const chen = new Set(petSkinSprites('chen'));
+    for (const seq of [left, petPracticeSequence('right'), petMeditateSequence(2), petWaveSequence(), petIdleFidgetSequence()]) {
+      for (const [frame] of seq) expect(chen.has(frame), frame).toBe(true);
+    }
+  });
+
+  it('loops the snow frames and draws them wide', () => {
+    expect(petSnowFrame(0)).toBe('meditate-snow-01');
+    expect(petSnowFrame(63)).toBe('meditate-snow-64');
+    expect(petSnowFrame(64)).toBe('meditate-snow-01');
+    expect(petSpriteIsWide('meditate-snow-10')).toBe(true);
+    expect(petSpriteIsWide('meditate-01')).toBe(false);
+    expect(petSpriteIsWide('hop-left')).toBe(true);
+  });
+
+  it('flies 初一 and 十五 around him for one 6-second round on the extra-wide canvas', () => {
+    const seq = petSwordsSequence();
+    expect(seq).toHaveLength(72);
+    expect(seq[0][0]).toBe('swords-01');
+    expect(seq[71][0]).toBe('swords-72');
+    expect(seq.reduce((t, [, ms]) => t + ms, 0)).toBeGreaterThan(5800);
+    expect(petSpriteIsExtraWide('swords-30')).toBe(true);
+    expect(petSpriteIsWide('swords-30')).toBe(false);
+    expect(petSpriteIsExtraWide('idle')).toBe(false);
+  });
+
+  it('drops the dog bark from built-in lines only for 陳平安', () => {
+    expect(petVoice('汪！', 'chen')).toBe('嘿！');
+    expect(petVoice('這個月不准再亂買了，汪！', 'chen')).toBe('這個月不准再亂買了！');
+    expect(petVoice('汪！帳記了沒？', 'chen')).toBe('嘿！帳記了沒？');
+    expect(petVoice('汪！', 'shiba')).toBe('汪！');
+    for (let i = 0; i < 10; i++) {
+      for (const mood of ['happy', 'worried', 'sad', 'neutral'] as const) {
+        for (const style of ['gentle', 'strict'] as const) {
+          expect(petVoice(petTapMessage(mood, 50, false, i / 10, '陳平安', style), 'chen')).not.toContain('汪');
+        }
+      }
+    }
   });
 });
 

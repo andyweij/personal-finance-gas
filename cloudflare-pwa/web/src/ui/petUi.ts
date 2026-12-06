@@ -18,6 +18,7 @@
  * 只用換圖、inline style 與 Web Animations，不需要放寬 CSP；系統開了「減少動態效果」時不跳、不走，只換表情。
  */
 import { computeBudgetUsage } from '../../../shared/budget';
+import { pickChenSaying } from '../../../shared/aiPetTalk';
 import {
   aggregatePeriodMetrics,
   computeSinkingReserveForMonth,
@@ -28,7 +29,16 @@ import { todayInTimeZone } from '../../../shared/dates';
 import { resolveActiveLedger } from './ledgerUi';
 import {
   PET_WORK_FRAMES,
-  PET_WIDE_SPRITES,
+  PET_SNOW_FRAME_MS,
+  petClipFrames,
+  petMeditateSequence,
+  petPracticeSequence,
+  petSkinPreloadSprites,
+  petSnowFrame,
+  petSpriteIsWide,
+  petSpriteIsExtraWide,
+  petSwordsSequence,
+  petVoice,
   isIncomeType,
   isPetDrag,
   lookFrameForOffset,
@@ -50,7 +60,6 @@ import {
   petTurnPath,
   readPetEnabled,
   readPetSkin,
-  petSkinSprites,
   petSkinHasClip,
   petWaveSequence,
   petReviewSequence,
@@ -206,7 +215,7 @@ function safeStorage(): Storage | null {
 function preloadSprites(): void {
   if (preloadedSkin === skin) return;
   preloadedSkin = skin;
-  for (const s of petSkinSprites(skin)) {
+  for (const s of petSkinPreloadSprites(skin)) {
     const img = new Image();
     img.decoding = 'async';
     img.src = petSpriteUrl(s, skin);
@@ -214,6 +223,42 @@ function preloadSprites(): void {
 }
 
 const hasClip = (clip: PetClip): boolean => petSkinHasClip(skin, clip);
+
+/** v2.38.0：長片段（靜雪打坐）要用到前才載 */
+const clipLoads = new Map<string, Promise<void>>();
+/** 開始載入一段長片段；回傳全部載完（或有失敗）時完成的 Promise */
+function preloadClip(clip: PetClip): Promise<void> {
+  const key = `${skin}/${clip}`;
+  const known = clipLoads.get(key);
+  if (known) return known;
+  if (!hasClip(clip)) return Promise.resolve();
+  const load = Promise.all(
+    petClipFrames(clip).map(
+      (f) =>
+        new Promise<void>((resolve) => {
+          const img = new Image();
+          img.decoding = 'async';
+          img.onload = img.onerror = () => resolve();
+          img.src = petSpriteUrl(f, skin);
+        })
+    )
+  ).then(() => undefined);
+  clipLoads.set(key, load);
+  return load;
+}
+const loadedClips = new Set<string>();
+
+/** v2.38.0：初一、十五飛出來繞圈。圖還沒載完時這次先載、不播（下次閒著再播） */
+function flyingSwords(run: PetRuntime): boolean {
+  if (!hasClip('swords') || reducedMotion()) return false;
+  const key = `${skin}/swords`;
+  if (!loadedClips.has(key)) {
+    void preloadClip('swords').then(() => loadedClips.add(key));
+    return false;
+  }
+  void playSequence(run, petSwordsSequence(), 0);
+  return true;
+}
 
 /* ------------------------------------------------------------------ 換圖 */
 
@@ -229,7 +274,8 @@ function showSprite(run: PetRuntime, sprite: PetSprite, fadeMs = FADE_MS): void 
   const incoming = run.frames[next];
   const outgoing = run.frames[run.front];
   incoming.src = petSpriteUrl(sprite, skin);
-  incoming.classList.toggle('wide', PET_WIDE_SPRITES.has(sprite));
+  incoming.classList.toggle('wide', petSpriteIsWide(sprite));
+  incoming.classList.toggle('xwide', petSpriteIsExtraWide(sprite));
   incoming.style.transitionDuration = `${fade}ms`;
   outgoing.style.transitionDuration = `${fade}ms`;
   incoming.classList.add('on');
@@ -680,6 +726,9 @@ function fallAsleep(run: PetRuntime): void {
   hideBubble(run);
   const token = ++run.motionToken;
   const still = () => rt === run && run.sleeping && token === run.motionToken;
+  // v2.38.0：陳平安閉眼打坐後，在飄雪裡靜坐（逐格循環），不趴下
+  const snow = hasClip('meditate-snow');
+  if (snow) preloadClip('meditate-snow');
   void turnTo(run, 'look-180');
   const nod = (at: number) =>
     later(run, at, () => {
@@ -701,6 +750,25 @@ function fallAsleep(run: PetRuntime): void {
     if (!still()) return;
     setPose(run, 'sleep', 380);
   });
+  if (snow) {
+    later(run, 3500, () => {
+      if (!still()) return;
+      run.sprite.classList.add('sleeping');
+      run.root.classList.add('asleep');
+      if (reducedMotion()) {
+        setPose(run, 'sleep-lying', 320);
+        return;
+      }
+      let n = 0;
+      const tick = () => {
+        if (!still()) return;
+        setPose(run, petSnowFrame(n++), n === 1 ? 320 : 60);
+        later(run, PET_SNOW_FRAME_MS, tick);
+      };
+      tick();
+    });
+    return;
+  }
   // …then it lies down: sink a little, swap to the lying sprite, settle
   later(run, 3500, () => {
     if (!still()) return;
@@ -772,6 +840,13 @@ function idleAction(run: PetRuntime): void {
   // v2.20.0: partners with the extra frames also blink / look around on the spot
   if (hasClip('idle')) actions.push([12, () => void playSequence(run, petIdleFidgetSequence())]);
   if (hasClip('wait')) actions.push([9, () => void playSequence(run, petWaitSequence())]);
+  // v2.38.0: 陳平安 practises a horse-stance punch (either side) or sits down to meditate for a moment
+  if (hasClip('practice-left')) actions.push([5, () => void playSequence(run, petPracticeSequence('left'))]);
+  if (hasClip('practice-right')) actions.push([5, () => void playSequence(run, petPracticeSequence('right'))]);
+  if (hasClip('meditate')) actions.push([5, () => void playSequence(run, petMeditateSequence())]);
+  if (hasClip('swords')) actions.push([6, () => {
+    if (!flyingSwords(run)) glance(run);
+  }]);
   const total = actions.reduce((sum, [w]) => sum + w, 0);
   let pick = Math.random() * total;
   for (const [w, act] of actions) {
@@ -826,8 +901,12 @@ function onTap(run: PetRuntime): void {
   const style = getPetTalkStyle();
   // v2.23.0: 有 AI 台詞時大多說 AI 的，偶爾穿插內建台詞
   const aiLine = actions?.aiLine?.({ mood, usagePct: pct, masked, petName: info.name, breed: info.breed, style }) ?? null;
-  const message =
-    aiLine && Math.random() < 0.75 ? aiLine : petTapMessage(mood, pct, masked, Math.random(), info.name, style);
+  // v2.38.0: 陳平安的內建台詞一半以上從他的語錄挑（語錄不含數字，隱藏金額時也能說）
+  const builtIn =
+    skin === 'chen' && Math.random() < 0.6
+      ? pickChenSaying(mood, Math.random())
+      : petVoice(petTapMessage(mood, pct, masked, Math.random(), info.name, style), skin);
+  const message = aiLine && Math.random() < 0.75 ? aiLine : builtIn;
   if (run.task) {
     // still working: just say what it is doing
     say(run, petTaskMessage(run.task === 'stocks' ? 'stocks' : 'sync', 'busy'));
@@ -1199,6 +1278,8 @@ function mount(intro?: string): void {
 
   if (!run.wasConcealed) later(run, intro ? 450 : 900, () => (intro ? wave(run, intro) : greet(run)));
   scheduleIdle(run);
+  // v2.38.0: load the flying-sword frames in the background once things have settled, so they are ready for the next idle turn
+  if (hasClip('swords')) later(run, 15_000, () => void preloadClip('swords').then(() => loadedClips.add(`${skin}/swords`)));
 }
 
 function unmount(): void {
@@ -1299,9 +1380,11 @@ export function petOnEntrySaved(type: string): void {
   const income = isIncomeType(type);
   // let the quick-add sheet close first so the reaction is visible
   later(run, 350, () => {
-    if (income) jump(run, 40);
-    else if (mood === 'sad') void droop(run);
+    // v2.38.0: 陳平安收到收入時放出初一、十五繞一圈慶祝（圖還沒載好就照舊跳一下）
+    if (income) {
+      if (!flyingSwords(run)) jump(run, 40);
+    } else if (mood === 'sad') void droop(run);
     else jump(run, 16);
-    say(run, petEntryMessage(income ? 'income' : 'expense', mood, getPetTalkStyle()));
+    say(run, petVoice(petEntryMessage(income ? 'income' : 'expense', mood, getPetTalkStyle()), skin));
   });
 }

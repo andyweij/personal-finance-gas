@@ -913,15 +913,15 @@ export function openSecurityModal(ctx: UiContext): void {
   petCard.style.cssText = 'padding:12px 13px;border-radius:12px;background:var(--surface-alt);margin-bottom:14px';
   const petTitle = document.createElement('div');
   petTitle.style.cssText = 'font-size:13px;font-weight:700;margin-bottom:3px';
-  petTitle.textContent = '小狗夥伴（只套用在這台裝置）';
+  petTitle.textContent = 'App 夥伴（只套用在這台裝置）';
   const petSub = document.createElement('div');
   petSub.className = 'muted';
   petSub.style.cssText = 'font-size:11px;margin-bottom:10px';
-  petSub.textContent = '在畫面上走來走去的小狗：會看向你點的地方，點牠會跳一下，按住可以拖到任何地方，心情跟著本月預算。';
+  petSub.textContent = '在畫面上走來走去的小夥伴（小狗或 Q 版少年陳平安）：會看向你點的地方，點一下會跳，按住可以拖到任何地方，心情跟著本月預算。';
   const petSeg = document.createElement('div');
   petSeg.className = 'mini-seg';
   petSeg.setAttribute('role', 'radiogroup');
-  petSeg.setAttribute('aria-label', '小狗夥伴');
+  petSeg.setAttribute('aria-label', 'App 夥伴');
   const skinSeg = document.createElement('div');
   skinSeg.className = 'mini-seg pet-skin-seg';
   skinSeg.setAttribute('role', 'radiogroup');
