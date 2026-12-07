@@ -4,6 +4,9 @@ import { normalizeTheme, type ThemePreference } from './themeLogic';
 import {
   applyWallpaperAdjustments, CUSTOM_STICKER_SLOTS_KEY, MEDIA_REVISION_KEY, readWallpaperConfig,
 } from './themeMediaPrefs';
+import {
+  computeCanvasDrawParams, computeCropOutputSize, type CropGeometry, type CropTransform,
+} from './imageCropLogic';
 
 const MEDIA_DB_NAME = 'finance-appearance';
 const MEDIA_STORE = 'media';
@@ -11,7 +14,7 @@ export const LOCK_WALLPAPER = 'theme_wallpaper_lock';
 export const APP_WALLPAPER = 'theme_wallpaper_app';
 export function stickerKey(tab: StickerTab): string { return `theme_custom_sticker_${tab}`; }
 
-const MAX_IMAGE_FILE = 15 * 1024 * 1024;
+export const MAX_IMAGE_FILE = 15 * 1024 * 1024;
 const MAX_STICKER_BYTES = 60_000;
 const MAX_BACKUP_BYTES = 512_000;
 
@@ -65,6 +68,52 @@ export async function encodeThemeImage(canvas: HTMLCanvasElement, kind: 'wallpap
   if (preferred?.type === 'image/webp') return preferred;
   if (sticker) return preferred?.type === 'image/png' ? preferred : encodeImage(canvas, 'image/png');
   return encodeImage(canvas, 'image/jpeg', 0.82 - retry * 0.06);
+}
+
+export async function compressCroppedImage(
+  image: HTMLImageElement,
+  kind: 'wallpaper' | 'sticker',
+  geo: CropGeometry,
+  transform: CropTransform,
+  stickerLimit = MAX_STICKER_BYTES,
+): Promise<Blob> {
+  const canvas = document.createElement('canvas');
+  try {
+    const sticker = kind === 'sticker';
+    let maxEdge = sticker ? 128 : 1440;
+    const context = canvas.getContext('2d', { alpha: sticker });
+    if (!context) throw new Error('這台裝置無法處理圖片');
+    for (let retry = 0; retry <= 3; retry++) {
+      const [outW, outH] = sticker
+        ? [128, 128]
+        : computeCropOutputSize(geo.frameWidth, geo.frameHeight, maxEdge);
+      const draw = computeCanvasDrawParams(
+        { ...geo, imageWidth: image.naturalWidth, imageHeight: image.naturalHeight },
+        transform,
+        outW,
+        outH,
+      );
+      canvas.width = outW;
+      canvas.height = outH;
+      if (sticker) {
+        context.clearRect(0, 0, outW, outH);
+      } else {
+        context.fillStyle = '#000';
+        context.fillRect(0, 0, outW, outH);
+      }
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(image, draw.sx, draw.sy, draw.sw, draw.sh, draw.dx, draw.dy, draw.dw, draw.dh);
+      const blob = await encodeThemeImage(canvas, kind, retry);
+      const target = sticker ? (blob.type === 'image/png' ? 30_000 : 20_000) : 250_000;
+      const cap = sticker ? stickerLimit : 600_000;
+      if (blob.size <= cap && (blob.size < target || retry === 3)) return blob;
+      maxEdge = Math.floor(maxEdge * 0.8);
+    }
+    throw new Error('圖片壓縮後仍過大，請換一張試試');
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
 }
 
 export async function compressImage(file: Blob, kind: 'wallpaper' | 'sticker', stickerLimit = MAX_STICKER_BYTES): Promise<Blob> {
