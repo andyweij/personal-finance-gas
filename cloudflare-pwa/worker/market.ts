@@ -534,145 +534,286 @@ export interface TwseMisCircuit {
   consecutiveEmpty: number;
   /** tickers that skipped MIS because the breaker was open */
   skipped: number;
+  /** v2.44.0: Apps Script relay for MIS (null/undefined = call mis.twse.com.tw directly) */
+  proxy?: TwseMisProxyConfig | null;
+  /** v2.44.0: per-ticker results of prefetchTwseMisQuotes, keyed by stock code */
+  prefetched?: Map<string, TwseMisLookup>;
 }
 
 /** Consecutive empty-msgArray responses (from different tickers) that trip the breaker. */
 export const TWSE_MIS_EMPTY_TRIP_COUNT = 2;
 
-export function createTwseMisCircuit(): TwseMisCircuit {
-  return { open: false, reason: null, consecutiveEmpty: 0, skipped: 0 };
+export function createTwseMisCircuit(proxy?: TwseMisProxyConfig | null): TwseMisCircuit {
+  return { open: false, reason: null, consecutiveEmpty: 0, skipped: 0, ...(proxy ? { proxy } : {}) };
+}
+
+interface TwseMisEntry {
+  /** stock code (e.g. "2330"); present in MIS responses, used to split a batched response per ticker */
+  c?: string;
+  ex?: string;
+  z?: string;
+  y?: string;
+  b?: string;
+  a?: string;
+  o?: string;
+  t?: string;
+  v?: string;
+  ip?: string;
+}
+
+type TwseMisMiss = { quote: null; reason: string; sourceDown: boolean };
+
+/**
+ * v2.44.0: optional relay for TWSE MIS. mis.twse.com.tw rejects requests coming from Cloudflare Workers (HTTP 520
+ * in production, regardless of headers or cookies), so MIS requests can be sent through a Google Apps Script web app
+ * (scripts/twse-mis-proxy.gs) that fetches MIS from Google's network and returns the same JSON.
+ * Configured with the Worker secrets TWSE_MIS_PROXY_URL and TWSE_MIS_PROXY_KEY.
+ */
+export interface TwseMisProxyConfig {
+  url: string;
+  key: string;
+}
+
+/** Most ex_ch entries sent to the relay in one request (the relay accepts up to 60). */
+export const TWSE_MIS_PROXY_BATCH_SIZE = 50;
+
+/** Returns the relay config only when both secrets are set and the URL is a script.google.com https URL. */
+export function resolveTwseMisProxy(env: {
+  TWSE_MIS_PROXY_URL?: string;
+  TWSE_MIS_PROXY_KEY?: string;
+}): TwseMisProxyConfig | null {
+  const url = String(env.TWSE_MIS_PROXY_URL || '').trim();
+  const key = String(env.TWSE_MIS_PROXY_KEY || '').trim();
+  if (!url || !key) return null;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:' || u.hostname !== 'script.google.com') return null;
+  } catch {
+    return null;
+  }
+  return { url, key };
+}
+
+function buildTwseMisExCh(code: string, preferredExchange: 'tse' | 'otc' | undefined): string[] {
+  return preferredExchange === 'tse'
+    ? [`tse_${code}.tw`]
+    : preferredExchange === 'otc'
+      ? [`otc_${code}.tw`]
+      : [`tse_${code}.tw`, `otc_${code}.tw`];
+}
+
+/** The request URL contains the relay key — never log it. */
+function buildTwseMisUrl(exCh: string, proxy?: TwseMisProxyConfig | null): string {
+  if (proxy) {
+    const sep = proxy.url.includes('?') ? '&' : '?';
+    return `${proxy.url}${sep}key=${encodeURIComponent(proxy.key)}&ex_ch=${encodeURIComponent(exCh)}`;
+  }
+  return `https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(exCh)}&json=1&delay=0`;
+}
+
+/** One MIS request (direct or through the relay). Returns the raw entries, or a miss with its reason. */
+async function fetchTwseMisEntries(
+  exChList: string[],
+  fetchImpl: FetchLike,
+  proxy?: TwseMisProxyConfig | null
+): Promise<{ entries: TwseMisEntry[] } | TwseMisMiss> {
+  const prefix = proxy ? 'proxy_' : '';
+  try {
+    const res = await fetchImpl(buildTwseMisUrl(exChList.join('|'), proxy), {
+      headers: { Accept: 'application/json', 'User-Agent': MARKET_USER_AGENT },
+    });
+    if (!res.ok) return { quote: null, reason: `${prefix}http_${res.status}`, sourceDown: true };
+    let json: { ok?: boolean; error?: string; rtcode?: string; rtmessage?: string; msgArray?: TwseMisEntry[] };
+    try {
+      json = await res.json();
+    } catch {
+      return { quote: null, reason: `${prefix}invalid_json`, sourceDown: true };
+    }
+    // Apps Script cannot set HTTP status codes: the relay reports its own errors as { ok: false, error }
+    if (json?.ok === false) {
+      const err = String(json.error || 'error').replace(/[^a-z0-9_]/gi, '').slice(0, 40) || 'error';
+      return { quote: null, reason: `proxy_${err}`, sourceDown: true };
+    }
+    const entries = Array.isArray(json?.msgArray) ? json.msgArray : [];
+    if (!entries.length) {
+      const rt = [json?.rtcode, json?.rtmessage].filter(Boolean).map(String).join(' ').slice(0, 60);
+      return { quote: null, reason: rt ? `${prefix}empty_msgArray(rtcode=${rt})` : `${prefix}empty_msgArray`, sourceDown: false };
+    }
+    return { entries };
+  } catch (err) {
+    const name = err instanceof Error ? err.name || 'Error' : 'Error';
+    return { quote: null, reason: `${prefix}network_error(${name})`, sourceDown: true };
+  }
+}
+
+/** Picks a live price from the MIS entries of ONE ticker (tse and/or otc). */
+function evaluateTwseMisEntries(entries: TwseMisEntry[]): TwseMisLookup {
+  const skips: string[] = [];
+  for (const entry of entries) {
+    // F2: Skip delayed open/close auction snapshots (ip='4' 暫緩收盤, ip='5' 暫緩開盤) -> fall back to Yahoo
+    const ipStr = typeof entry?.ip === 'string' ? entry.ip.trim() : '';
+    if (ipStr === '4' || ipStr === '5') {
+      skips.push(`delayed_auction(ip=${ipStr})`);
+      continue;
+    }
+
+    // F2: Skip pre-market trial matching before 09:00:00 (speculative bid/ask) -> fall back to Yahoo
+    const tStr = typeof entry?.t === 'string' ? entry.t.trim() : '';
+    const hasValidTime = /^\d{2}:\d{2}:\d{2}$/.test(tStr);
+    if (hasValidTime && tStr < '09:00:00') {
+      skips.push('pre_market');
+      continue;
+    }
+
+    const yNum = Number(entry?.y);
+    const validY = Number.isFinite(yNum) && yNum > 0 ? roundStockPrice(yNum) : null;
+
+    // 1. Latest trade price z
+    const zNum = entry?.z && entry.z !== '-' ? Number(entry.z) : NaN;
+    const validZ = Number.isFinite(zNum) && zNum > 0 ? roundStockPrice(zNum) : null;
+
+    // Opening price o
+    const oNum = entry?.o && entry.o !== '-' ? Number(entry.o) : NaN;
+    const validO = Number.isFinite(oNum) && oNum > 0 ? roundStockPrice(oNum) : null;
+
+    // F3: Check cumulative daily volume v when neither z nor o traded today
+    const rawV = entry?.v !== undefined && entry.v !== null ? String(entry.v).trim() : undefined;
+    const isZeroVolume =
+      rawV !== undefined &&
+      (rawV === '-' || rawV === '' || (Number.isFinite(Number(rawV)) && Number(rawV) === 0));
+
+    if (validZ === null && isZeroVolume && validO === null) {
+      // Confirmed post-close zero-volume trading day: flat close at previousClose y (0% change)
+      if (hasValidTime && tStr >= '13:30:00' && validY !== null) {
+        return {
+          quote: {
+            price: validY,
+            previousClose: validY,
+          },
+        };
+      }
+      // Intraday with zero trades so far: do not fabricate a price from resting quotes -> let Yahoo take over
+      skips.push('zero_volume_intraday');
+      continue;
+    }
+
+    let price: number | null = validZ;
+
+    // F2/F3: From the closing call auction (13:25) onwards, resting bid/ask are trial or leftover quotes, not
+    // traded prices. Without a trade price, let Yahoo (daily close) take over instead of writing a midpoint.
+    if (price === null && hasValidTime && tStr >= '13:25:00') {
+      skips.push('closing_auction_no_trade');
+      continue;
+    }
+
+    // 2. When z === '-' (e.g., 5s snapshot without trade), try best bid/ask (b / a)
+    if (price === null) {
+      const bestBid = parseFirstMisBookPrice(entry?.b);
+      const bestAsk = parseFirstMisBookPrice(entry?.a);
+      if (bestBid !== null && bestAsk !== null) {
+        price = roundStockPrice((bestBid + bestAsk) / 2);
+      } else {
+        price = bestBid ?? bestAsk;
+      }
+    }
+
+    // 3. Fallback to opening price o
+    if (price === null && validO !== null) {
+      price = validO;
+    }
+
+    // 4. Never fall back to previousClose y as live price — return null so Yahoo Finance takes over
+    if (price !== null && price > 0) {
+      return {
+        quote: {
+          price,
+          previousClose: validY,
+        },
+      };
+    }
+    skips.push('no_price');
+  }
+  return { quote: null, reason: [...new Set(skips)].join(',') || 'no_price', sourceDown: false };
 }
 
 async function fetchTwseMisQuote(
   code: string,
   preferredExchange: 'tse' | 'otc' | undefined,
-  fetchImpl: FetchLike
+  fetchImpl: FetchLike,
+  proxy?: TwseMisProxyConfig | null
 ): Promise<TwseMisLookup> {
-  const exCh =
-    preferredExchange === 'tse'
-      ? `tse_${code}.tw`
-      : preferredExchange === 'otc'
-        ? `otc_${code}.tw`
-        : `tse_${code}.tw|otc_${code}.tw`;
-  try {
-    const twseUrl = `https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${encodeURIComponent(exCh)}&json=1&delay=0`;
-    const res = await fetchImpl(twseUrl, {
-      headers: { Accept: 'application/json', 'User-Agent': MARKET_USER_AGENT },
-    });
-    if (!res.ok) return { quote: null, reason: `http_${res.status}`, sourceDown: true };
-    let json: {
-      rtcode?: string;
-      rtmessage?: string;
-      msgArray?: Array<{
-        z?: string;
-        y?: string;
-        b?: string;
-        a?: string;
-        o?: string;
-        t?: string;
-        v?: string;
-        ip?: string;
-      }>;
-    };
-    try {
-      json = await res.json();
-    } catch {
-      return { quote: null, reason: 'invalid_json', sourceDown: true };
+  const fetched = await fetchTwseMisEntries(buildTwseMisExCh(code, preferredExchange), fetchImpl, proxy);
+  if (!('entries' in fetched)) return fetched;
+  return evaluateTwseMisEntries(fetched.entries);
+}
+
+/**
+ * v2.44.0: look up every Taiwan ticker of one refresh in as few relay requests as possible and store the per-ticker
+ * results in `circuit.prefetched`; fetchStockQuote then uses them instead of one MIS request per holding.
+ * A source-level failure opens the circuit so the whole refresh goes straight to Yahoo Finance.
+ */
+export async function prefetchTwseMisQuotes(
+  tickers: Array<{ code: string; exchange?: 'tse' | 'otc' }>,
+  fetchImpl: FetchLike,
+  circuit: TwseMisCircuit,
+  opts?: { budget?: { remaining(): number } }
+): Promise<void> {
+  const byCode = new Map<string, Set<string>>();
+  for (const t of tickers) {
+    if (!TW_NUMERIC_CODE_RE.test(t.code)) continue;
+    const set = byCode.get(t.code) || new Set<string>();
+    for (const ex of buildTwseMisExCh(t.code, t.exchange)) set.add(ex);
+    byCode.set(t.code, set);
+  }
+  if (!byCode.size || circuit.open) return;
+  const prefetched = circuit.prefetched || new Map<string, TwseMisLookup>();
+  circuit.prefetched = prefetched;
+
+  // keep every code's ex_ch entries in the same chunk
+  const chunks: Array<{ codes: string[]; exCh: string[] }> = [];
+  let current = { codes: [] as string[], exCh: [] as string[] };
+  for (const [code, set] of byCode) {
+    if (current.exCh.length + set.size > TWSE_MIS_PROXY_BATCH_SIZE && current.codes.length) {
+      chunks.push(current);
+      current = { codes: [], exCh: [] };
     }
-    const entries = Array.isArray(json?.msgArray) ? json.msgArray : [];
-    if (!entries.length) {
-      const rt = [json?.rtcode, json?.rtmessage].filter(Boolean).map(String).join(' ').slice(0, 60);
-      return { quote: null, reason: rt ? `empty_msgArray(rtcode=${rt})` : 'empty_msgArray', sourceDown: false };
+    current.codes.push(code);
+    current.exCh.push(...set);
+  }
+  if (current.codes.length) chunks.push(current);
+
+  for (const chunk of chunks) {
+    // leave room for the Yahoo fallbacks; codes not prefetched fall back to a per-ticker MIS request
+    if (opts?.budget && opts.budget.remaining() < MAX_FETCHES_PER_QUOTE + 1) break;
+    const fetched = await fetchTwseMisEntries(chunk.exCh, fetchImpl, circuit.proxy);
+    if (!('entries' in fetched)) {
+      console.warn(
+        `[market] TWSE MIS batch for ${chunk.codes.length} ticker(s) failed (reason=${fetched.reason}); falling back to Yahoo Finance`
+      );
+      if (fetched.sourceDown || chunk.codes.length > 1) {
+        circuit.open = true;
+        circuit.reason = fetched.reason;
+        console.warn(
+          `[market] TWSE MIS disabled for the rest of this refresh (reason=${fetched.reason}); remaining Taiwan tickers use Yahoo Finance directly`
+        );
+        return;
+      }
+      prefetched.set(chunk.codes[0], fetched);
+      continue;
     }
-    const skips: string[] = [];
-    for (const entry of entries) {
-      // F2: Skip delayed open/close auction snapshots (ip='4' 暫緩收盤, ip='5' 暫緩開盤) -> fall back to Yahoo
-      const ipStr = typeof entry?.ip === 'string' ? entry.ip.trim() : '';
-      if (ipStr === '4' || ipStr === '5') {
-        skips.push(`delayed_auction(ip=${ipStr})`);
-        continue;
-      }
-
-      // F2: Skip pre-market trial matching before 09:00:00 (speculative bid/ask) -> fall back to Yahoo
-      const tStr = typeof entry?.t === 'string' ? entry.t.trim() : '';
-      const hasValidTime = /^\d{2}:\d{2}:\d{2}$/.test(tStr);
-      if (hasValidTime && tStr < '09:00:00') {
-        skips.push('pre_market');
-        continue;
-      }
-
-      const yNum = Number(entry?.y);
-      const validY = Number.isFinite(yNum) && yNum > 0 ? roundStockPrice(yNum) : null;
-
-      // 1. Latest trade price z
-      const zNum = entry?.z && entry.z !== '-' ? Number(entry.z) : NaN;
-      const validZ = Number.isFinite(zNum) && zNum > 0 ? roundStockPrice(zNum) : null;
-
-      // Opening price o
-      const oNum = entry?.o && entry.o !== '-' ? Number(entry.o) : NaN;
-      const validO = Number.isFinite(oNum) && oNum > 0 ? roundStockPrice(oNum) : null;
-
-      // F3: Check cumulative daily volume v when neither z nor o traded today
-      const rawV = entry?.v !== undefined && entry.v !== null ? String(entry.v).trim() : undefined;
-      const isZeroVolume =
-        rawV !== undefined &&
-        (rawV === '-' || rawV === '' || (Number.isFinite(Number(rawV)) && Number(rawV) === 0));
-
-      if (validZ === null && isZeroVolume && validO === null) {
-        // Confirmed post-close zero-volume trading day: flat close at previousClose y (0% change)
-        if (hasValidTime && tStr >= '13:30:00' && validY !== null) {
-          return {
-            quote: {
-              price: validY,
-              previousClose: validY,
-            },
-          };
-        }
-        // Intraday with zero trades so far: do not fabricate a price from resting quotes -> let Yahoo take over
-        skips.push('zero_volume_intraday');
-        continue;
-      }
-
-      let price: number | null = validZ;
-
-      // F2/F3: From the closing call auction (13:25) onwards, resting bid/ask are trial or leftover quotes, not
-      // traded prices. Without a trade price, let Yahoo (daily close) take over instead of writing a midpoint.
-      if (price === null && hasValidTime && tStr >= '13:25:00') {
-        skips.push('closing_auction_no_trade');
-        continue;
-      }
-
-      // 2. When z === '-' (e.g., 5s snapshot without trade), try best bid/ask (b / a)
-      if (price === null) {
-        const bestBid = parseFirstMisBookPrice(entry?.b);
-        const bestAsk = parseFirstMisBookPrice(entry?.a);
-        if (bestBid !== null && bestAsk !== null) {
-          price = roundStockPrice((bestBid + bestAsk) / 2);
-        } else {
-          price = bestBid ?? bestAsk;
-        }
-      }
-
-      // 3. Fallback to opening price o
-      if (price === null && validO !== null) {
-        price = validO;
-      }
-
-      // 4. Never fall back to previousClose y as live price — return null so Yahoo Finance takes over
-      if (price !== null && price > 0) {
-        return {
-          quote: {
-            price,
-            previousClose: validY,
-          },
-        };
-      }
-      skips.push('no_price');
+    const entriesByCode = new Map<string, TwseMisEntry[]>();
+    for (const entry of fetched.entries) {
+      const c = String(entry?.c || '').trim().toUpperCase();
+      if (!c) continue;
+      entriesByCode.set(c, [...(entriesByCode.get(c) || []), entry]);
     }
-    return { quote: null, reason: [...new Set(skips)].join(',') || 'no_price', sourceDown: false };
-  } catch (err) {
-    const name = err instanceof Error ? err.name || 'Error' : 'Error';
-    return { quote: null, reason: `network_error(${name})`, sourceDown: true };
+    for (const code of chunk.codes) {
+      const entries = entriesByCode.get(code);
+      prefetched.set(
+        code,
+        entries ? evaluateTwseMisEntries(entries) : { quote: null, reason: 'not_in_batch', sourceDown: false }
+      );
+    }
   }
 }
 
@@ -701,7 +842,8 @@ export async function fetchStockQuote(
       // v2.43.1: MIS already failed at the source in this refresh — go straight to Yahoo without another warning
       misCircuit.skipped += 1;
     } else {
-      const mis = await fetchTwseMisQuote(norm.code, norm.twseExchange, fetchImpl);
+      const prefetched = misCircuit?.prefetched?.get(norm.code);
+      const mis = prefetched ?? (await fetchTwseMisQuote(norm.code, norm.twseExchange, fetchImpl, misCircuit?.proxy));
       if (mis.quote !== null) {
         if (misCircuit) misCircuit.consecutiveEmpty = 0;
         return mis.quote;
@@ -810,6 +952,8 @@ export async function refreshMarketData(
     fetchBudget?: { remaining(): number };
     /** H6: stop before the next D1 write when the per-invocation D1 query budget is nearly used */
     shouldStop?: () => boolean;
+    /** v2.44.0: Apps Script relay for TWSE MIS (resolveTwseMisProxy(env)); null/undefined = direct MIS */
+    twseMisProxy?: TwseMisProxyConfig | null;
   }
 ): Promise<{
   usdTwdRate: number;
@@ -941,7 +1085,18 @@ export async function refreshMarketData(
   // Deduplicate quote lookups across users/holdings/watchlist using canonical market:symbol key
   const quoteCache = new Map<string, StockQuoteResult | null>();
   // v2.43.1: one MIS circuit breaker per refresh invocation
-  const misCircuit = createTwseMisCircuit();
+  const misCircuit = createTwseMisCircuit(opts?.twseMisProxy);
+  // v2.44.0: with the Apps Script relay, look up all Taiwan tickers of this refresh in one batched request
+  if (misCircuit.proxy) {
+    const twTickers: Array<{ code: string; exchange?: 'tse' | 'otc' }> = [];
+    for (const item of autoAssets.results) {
+      if (assetIdFilter && !assetIdFilter.has(item.id)) continue;
+      const norm = normalizeMarketTicker(item.ticker, { subCategory: item.sub_category, currency: item.currency });
+      if (!norm || norm.market !== 'TW' || marketScope === 'us') continue;
+      twTickers.push({ code: norm.code, ...(norm.twseExchange ? { exchange: norm.twseExchange } : {}) });
+    }
+    await prefetchTwseMisQuotes(twTickers, fetchImpl, misCircuit, { budget: opts?.fetchBudget });
+  }
   const updatedTickers: Array<{ id: string; ticker: string; price: number; previousClose?: number }> = [];
   const failedTickers: string[] = [];
   let deferredCount = 0;

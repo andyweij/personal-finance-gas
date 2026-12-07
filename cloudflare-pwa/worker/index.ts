@@ -62,7 +62,7 @@ import {
   validateRecurringPeriod,
 } from './automation';
 import { countD1Queries } from './d1Budget';
-import { createBudgetedFetch, refreshMarketData } from './market';
+import { createBudgetedFetch, refreshMarketData, resolveTwseMisProxy } from './market';
 import { D1_QUERIES_PER_INVOCATION_FREE } from '../shared/constants';
 
 function parsePositiveInt(v: unknown): number | undefined {
@@ -965,6 +965,7 @@ export function createApp() {
       ...(assetIds && assetIds.length > 0 ? { assetIds } : {}),
       fetchBudget,
       shouldStop: () => counter.used() + 2 > d1Budget,
+      twseMisProxy: resolveTwseMisProxy(c.env),
     });
     return c.json({ ok: true, ...result });
   });
@@ -1563,6 +1564,7 @@ export default {
       timeZone: env.APP_TIMEZONE,
       d1QueryBudget: parsePositiveInt(env.D1_QUERY_BUDGET) ?? D1_QUERIES_PER_INVOCATION_FREE,
       subrequestBudget: parsePositiveInt(env.SUBREQUEST_BUDGET) ?? 50,
+      twseMisProxy: resolveTwseMisProxy(env),
     });
     console.log('[cron]', controller.cron, JSON.stringify(summary));
   },

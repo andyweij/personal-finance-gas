@@ -2,7 +2,7 @@ import { APP_TIMEZONE, CASHFLOW_TYPES } from '../shared/constants';
 import { resolveFxRate } from '../shared/currency';
 import { getDatePartsInTimeZone, previousYearMonth } from '../shared/dates';
 import { countD1Queries } from './d1Budget';
-import { createBudgetedFetch, refreshMarketData, type FetchLike } from './market';
+import { createBudgetedFetch, refreshMarketData, type FetchLike, type TwseMisProxyConfig } from './market';
 import { cleanupExpiredAuthData } from './auth';
 import {
   computeAssetEffectiveTwdValue,
@@ -822,7 +822,14 @@ export async function runScheduledAutomation(
   rawDb: D1Database,
   cron: string,
   now: Date,
-  options: { fetchImpl?: FetchLike; d1QueryBudget?: number; subrequestBudget?: number; timeZone?: string } = {}
+  options: {
+    fetchImpl?: FetchLike;
+    d1QueryBudget?: number;
+    subrequestBudget?: number;
+    timeZone?: string;
+    /** v2.44.0: Apps Script relay for TWSE MIS */
+    twseMisProxy?: TwseMisProxyConfig | null;
+  } = {}
 ): Promise<ScheduledAutomationSummary> {
   setAppTimeZone(options.timeZone);
   const counter = countD1Queries(rawDb);
@@ -969,6 +976,7 @@ export async function runScheduledAutomation(
     const res = await refreshMarketData(db, fetchBudget.fetch, undefined, {
       marketScope: isDaily ? 'tw' : 'us',
       fetchBudget,
+      twseMisProxy: options.twseMisProxy,
       shouldStop: () => shouldStop(2 + snapshotReserve),
     });
     return `updated ${res.updatedTickers.length}, failed ${res.failedTickers.length}, deferred ${res.deferredCount ?? 0}`;
