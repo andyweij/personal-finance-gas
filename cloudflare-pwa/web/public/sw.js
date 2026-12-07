@@ -14,7 +14,8 @@ const CACHE_PREFIX = 'finance-pwa';
 const BUILD_HASH = '__BUILD_HASH__';
 const CACHE_VERSION = `${CACHE_PREFIX}-${BUILD_HASH === '__BUILD' + '_HASH__' ? 'dev' : BUILD_HASH}`;
 const SHELL_URL = '/';
-const OPTIONAL_GUARDIAN_CACHE = 'finance-theme-guardian-v1';
+const OPTIONAL_GUARDIAN_PREFIX = 'finance-theme-guardian-';
+const OPTIONAL_GUARDIAN_CACHE = OPTIONAL_GUARDIAN_PREFIX + 'v2';
 const CHEN_GUARDIAN_URL = '/pet/chen/lock-avatar.webp';
 const FALLBACK_PRECACHE = [
   '/',
@@ -50,7 +51,10 @@ self.addEventListener('activate', (event) => {
       .keys()
       .then((keys) =>
         Promise.all(
-          keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_VERSION).map((k) => caches.delete(k))
+          keys.filter((key) =>
+            (key.startsWith(CACHE_PREFIX) && key !== CACHE_VERSION) ||
+            (key.startsWith(OPTIONAL_GUARDIAN_PREFIX) && key !== OPTIONAL_GUARDIAN_CACHE)
+          ).map((key) => caches.delete(key))
         )
       )
       .then(() => self.clients.claim())
@@ -120,7 +124,8 @@ async function handleOptionalGuardian(request) {
   const cache = await caches.open(OPTIONAL_GUARDIAN_CACHE);
   const cached = await cache.match(request);
   if (cached) return cached;
-  const response = await fetch(request);
+  // The portrait URL is stable, so bypass any HTTP-cached copy when populating a new cache version.
+  const response = await fetch(request, { cache: 'reload' });
   if (response.ok && response.headers.get('content-type')?.startsWith('image/')) {
     try { await cache.put(request, response.clone()); } catch { /* display even if caching fails */ }
   }
