@@ -106,3 +106,43 @@ it('uses JPEG for wallpaper and keeps PNG alpha for stickers when WebP silently 
   expect((await encodeThemeImage(canvas, 'sticker', 0)).type).toBe('image/png');
   expect(encode).toHaveBeenCalledTimes(1);
 });
+
+it('clamps lockPanelTransparency and dimPct and applies lock-panel glass variables', async () => {
+  const { applyWallpaperAdjustments, readWallpaperConfig } = await import('../web/src/ui/themeMediaPrefs');
+  const data = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => data.set(key, value),
+  });
+
+  // Defaults when unset
+  const def = readWallpaperConfig();
+  expect(def.lockPanelTransparency).toBe(75);
+
+  // Full transparency (100%) + 0% dim
+  data.set('finance_wallpaper_cfg', JSON.stringify({
+    lockEnabled: true, appEnabled: false, sameAsLock: true, dimPct: -5, blurPx: 0, lockPanelTransparency: 140,
+  }));
+  const full = readWallpaperConfig();
+  expect(full.dimPct).toBe(0);
+  expect(full.lockPanelTransparency).toBe(100);
+
+  const props = new Map<string, string>();
+  const doc = {
+    documentElement: {
+      style: { setProperty: (k: string, v: string) => props.set(k, v) },
+    },
+  } as unknown as Document;
+
+  applyWallpaperAdjustments(doc, full);
+  expect(props.get('--wallpaper-dim')).toBe('0');
+  expect(props.get('--lock-panel-alpha')).toBe('0.000');
+  expect(props.get('--lock-panel-blur')).toBe('0px');
+  expect(props.get('--lock-key-alpha')).toBe('0.260');
+
+  // Opaque card (0% transparency)
+  applyWallpaperAdjustments(doc, { ...full, lockPanelTransparency: 0 });
+  expect(props.get('--lock-panel-alpha')).toBe('0.880');
+  expect(props.get('--lock-panel-blur')).toBe('14px');
+  expect(props.get('--lock-key-alpha')).toBe('0.620');
+});

@@ -2,8 +2,9 @@ import { applyAppearance, refreshAppearanceMedia } from './appearance';
 import { downloadTextFile, showToast } from './helpers';
 import { renderGuardian, renderThemedPinDots } from './lockTheme';
 import { STICKER_TABS, STICKER_TAB_IDS, STICKER_NAV_SLOTS, resolveStickerPack, stickerSvg } from './navStickerLogic';
+import { openImageCropper } from './themeCropperUi';
 import {
-  APP_WALLPAPER, LOCK_WALLPAPER, compressImage, exportStickerBackup, importStickerBackup, readMedia, saveMedia, stickerKey,
+  APP_WALLPAPER, LOCK_WALLPAPER, exportStickerBackup, importStickerBackup, readMedia, saveMedia, stickerKey,
 } from './themeMedia';
 import {
   applyWallpaperAdjustments, readWallpaperConfig, storeWallpaperConfig,
@@ -41,39 +42,70 @@ function heading(region: HTMLElement, title: string): void {
   region.appendChild(h);
 }
 
-function previewLock(region: HTMLElement, trigger: HTMLButtonElement): void {
-  const preview = document.createElement('div');
-  preview.className = 'theme-lock-preview';
-  preview.setAttribute('role', 'dialog');
-  preview.setAttribute('aria-label', '鎖屏效果預覽');
+function buildLockPreviewContent(box: HTMLElement): void {
+  const pack = readThemePack();
+  box.replaceChildren();
   const guardian = document.createElement('div');
   guardian.className = 'lock-badge';
   const title = document.createElement('strong');
+  title.className = 'theme-lock-preview-title';
+  title.textContent = THEME_PACKS[pack].title;
   const dots = document.createElement('div');
   dots.className = 'pin-dots';
-  const pack = readThemePack();
-  title.textContent = THEME_PACKS[pack].title;
   renderGuardian(guardian, pack);
   renderThemedPinDots(dots, pack, 2);
-  for (const node of [guardian, title, dots]) preview.appendChild(node);
+
+  const pad = document.createElement('div');
+  pad.className = 'pin-pad theme-lock-preview-pad';
+  pad.setAttribute('aria-hidden', 'true');
+  for (const label of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '刪除', '0', '解鎖']) {
+    const key = document.createElement('span');
+    key.className = `pin-key${label === '刪除' || label === '解鎖' ? ' ghost' : ''}${label === '解鎖' ? ' submit' : ''}`;
+    key.textContent = label;
+    pad.appendChild(key);
+  }
+  for (const node of [guardian, title, dots, pad]) box.appendChild(node);
+}
+
+function toggleLockPreview(region: HTMLElement, trigger: HTMLButtonElement): void {
+  const existing = region.querySelector<HTMLElement>('.theme-lock-preview');
+  if (existing) {
+    existing.remove();
+    trigger.textContent = '預覽鎖屏效果';
+    return;
+  }
+
+  const preview = document.createElement('div');
+  preview.className = 'theme-lock-preview';
+  preview.setAttribute('role', 'region');
+  preview.setAttribute('aria-label', '鎖屏效果預覽');
+
+  const content = document.createElement('div');
+  content.className = 'lock-content theme-lock-preview-card';
+  buildLockPreviewContent(content);
+
   const remove = () => {
-    clearTimeout(timer);
     const focused = preview.contains(document.activeElement);
     preview.remove();
+    trigger.textContent = '預覽鎖屏效果';
     if (focused) trigger.focus({ preventScroll: true });
   };
+  preview.appendChild(content);
   const close = addButton(preview, '關閉預覽', remove);
-  preview.addEventListener('click', (event) => { if (event.target !== close) remove(); });
+  close.className = 'btn btn-outline btn-sm theme-lock-preview-close';
   preview.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       event.stopPropagation();
       remove();
     }
   });
-  const timer = setTimeout(remove, 3000);
-  region.querySelector('.theme-lock-preview')?.remove();
+  trigger.textContent = '收合鎖屏預覽';
   trigger.parentNode?.insertBefore(preview, trigger.nextSibling);
-  close.focus({ preventScroll: true });
+}
+
+function syncOpenLockPreview(region: HTMLElement): void {
+  const content = region.querySelector<HTMLElement>('.theme-lock-preview-card');
+  if (content) buildLockPreviewContent(content);
 }
 
 export function renderThemeStudio(region: HTMLElement): void {
@@ -109,6 +141,7 @@ export function renderThemeStudio(region: HTMLElement): void {
       writeAppearanceValue(THEME_PACK_KEY, pack);
       applyAppearance();
       syncPreferences();
+      syncOpenLockPreview(region);
     });
     button.className = 'theme-pack-card';
     const sample = document.createElement('span');
@@ -120,7 +153,7 @@ export function renderThemeStudio(region: HTMLElement): void {
     return { id: pack, button };
   });
   region.appendChild(cards);
-  const preview = addButton(region, '預覽鎖屏效果', () => previewLock(region, preview));
+  const preview = addButton(region, '預覽鎖屏效果', () => toggleLockPreview(region, preview));
 
   const mix = document.createElement('label');
   mix.className = 'theme-control';
@@ -168,11 +201,17 @@ export function renderThemeStudio(region: HTMLElement): void {
   const wallpaperActions = document.createElement('div');
   wallpaperActions.className = 'theme-actions';
   const chooseWallpaper = (key: string) => chooseFile('image/*', (file) => void run(async () => {
-    await saveMedia(new Map([[key, await compressImage(file, 'wallpaper')]]));
+    const cropped = await openImageCropper(
+      file,
+      key === LOCK_WALLPAPER ? 'lock-wallpaper' : 'app-wallpaper',
+    );
+    if (!cropped) return;
+    await saveMedia(new Map([[key, cropped.blob]]));
     config = key === LOCK_WALLPAPER
       ? { ...readWallpaperConfig(), lockEnabled: true }
       : { ...readWallpaperConfig(), sameAsLock: false, appEnabled: true };
     await saveConfig();
+    showToast(key === LOCK_WALLPAPER ? '已更新鎖屏桌布' : '已更新主畫面桌布', 'success');
   }));
   action(wallpaperActions, '選擇鎖屏桌布', () => chooseWallpaper(LOCK_WALLPAPER));
   action(wallpaperActions, '選擇主畫面桌布', () => chooseWallpaper(APP_WALLPAPER));
@@ -210,7 +249,8 @@ export function renderThemeStudio(region: HTMLElement): void {
   });
 
   for (const [key, label, min, max, unit] of [
-    ['dimPct', '遮罩濃度', 10, 75, '%'],
+    ['lockPanelTransparency', '密碼區透明度', 0, 100, '%'],
+    ['dimPct', '背景遮罩濃度', 0, 75, '%'],
     ['blurPx', '背景模糊', 0, 12, ' px'],
   ] as const) {
     const wrapper = document.createElement('label');
@@ -256,8 +296,11 @@ export function renderThemeStudio(region: HTMLElement): void {
     row.appendChild(thumbnail);
     row.appendChild(name);
     const upload = action(row, '換圖', () => chooseFile('image/*', (file) => void run(async () => {
-      await saveMedia(new Map([[stickerKey(tab), await compressImage(file, 'sticker')]]));
+      const cropped = await openImageCropper(file, 'sticker', `裁切「${STICKER_TABS[tab]}」貼圖`);
+      if (!cropped) return;
+      await saveMedia(new Map([[stickerKey(tab), cropped.blob]]));
       await refreshAppearanceMedia();
+      showToast(`已更新「${STICKER_TABS[tab]}」貼圖`, 'success');
     })));
     upload.setAttribute('aria-label', `更換${STICKER_TABS[tab]}貼圖`);
     const clear = action(row, '清除', () => void run(async () => {

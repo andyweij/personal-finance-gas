@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.46.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.47.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0036';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0036';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.47.0：鎖屏自訂桌布體驗升級：新增「密碼區透明度（0%～100%，預設 75%）」滑桿，輸入密碼面板與數字按鍵改為可調式透光毛玻璃，背景桌布不再被大片實色底框遮住，並可將背景遮罩濃度調低至 0% 與即時開啟含鍵盤的鎖屏預覽；選擇鎖屏桌布、主畫面桌布與下排自訂貼圖時新增互動式裁切視窗，支援拖曳對位、雙指／滑桿縮放、螢幕比例／9:16／原圖切換與鎖屏密碼區參考線。不需要資料庫遷移。',
+
   'v2.46.0：可從相簿選擇鎖屏與主畫面桌布，調整遮罩和模糊，也可更換下排八個貼圖槽。支援個人貼圖包 JSON 匯出與匯入，素材只儲存在本機。不需要資料庫遷移。',
 
   'v2.45.0：設定新增四套個人主題，包含淺深色票、鎖屏守護角色和 PIN 造型。簡潔版與經典版皆可獨立混搭下排貼圖。不需要資料庫遷移。',
