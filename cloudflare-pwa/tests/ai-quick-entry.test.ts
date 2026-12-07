@@ -4,7 +4,9 @@ import { CASHFLOW_TYPES } from '../shared/constants';
 import {
   AI_IMAGE_MAX_BASE64,
   AI_NO_ACCOUNT,
+  applyAiDraftEdit,
   resolveAiDefaultAccount,
+  resolveAiDraftCategories,
   buildQuickEntrySystemPrompt,
   normalizeAiDrafts,
   parseGeminiEntries,
@@ -555,3 +557,108 @@ describe('AI API', () => {
     expect(((await status.json()) as { error: string }).error).toMatch(/0033/);
   });
 });
+
+describe('inline AI draft editing (v2.47.1)', () => {
+  const [baseDraft] = normalizeAiDrafts(
+    [{ date: '2026-12-07', type: CASHFLOW_TYPES.DAILY_EXPENSE, category: '餐飲', itemName: '飲品', amount: 55, currency: 'TWD', account: '中信卡', note: '' }],
+    opts
+  );
+
+  it('updates itemName, amount, category, currency, date, and note cleanly', () => {
+    const res = applyAiDraftEdit(
+      baseDraft,
+      {
+        itemName: '五十嵐四季春',
+        amount: '65.5',
+        category: '交通',
+        currency: 'JPY',
+        date: '2026-12-06',
+        note: '去冰微糖',
+      },
+      cats
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.draft).toMatchObject({
+      itemName: '五十嵐四季春',
+      amount: 65.5,
+      category: '交通',
+      currency: 'JPY',
+      date: '2026-12-06',
+      note: '去冰微糖',
+      linkedAccountId: 'card-1',
+    });
+    expect(() => validateCashFlowInput({ ...res.draft, source: '手機記帳' })).not.toThrow();
+  });
+
+  it('falls back to category when itemName is cleared', () => {
+    const res = applyAiDraftEdit(baseDraft, { itemName: '   ', category: '餐飲' }, cats);
+    expect(res.ok).toBe(true);
+    if (res.ok) expect(res.draft.itemName).toBe('餐飲');
+  });
+
+  it('rejects empty, zero, negative, or non-numeric amounts', () => {
+    for (const amount of ['', '   ', 0, -10, 'abc']) {
+      const res = applyAiDraftEdit(baseDraft, { amount }, cats);
+      expect(res.ok, String(amount)).toBe(false);
+      if (!res.ok) expect(res.field).toBe('amount');
+    }
+  });
+
+  it('rejects invalid dates, types, and currencies', () => {
+    const badDate = applyAiDraftEdit(baseDraft, { date: '2026-02-30' }, cats);
+    expect(badDate.ok).toBe(false);
+    if (!badDate.ok) expect(badDate.field).toBe('date');
+
+    const badType = applyAiDraftEdit(baseDraft, { type: '不存在的類型' }, cats);
+    expect(badType.ok).toBe(false);
+    if (!badType.ok) expect(badType.field).toBe('type');
+
+    const badCurrency = applyAiDraftEdit(baseDraft, { currency: 'BTC' }, cats);
+    expect(badCurrency.ok).toBe(false);
+    if (!badCurrency.ok) expect(badCurrency.field).toBe('currency');
+  });
+
+  it('resets category to a valid option when switching cashflow type', () => {
+    const res = applyAiDraftEdit(baseDraft, { type: CASHFLOW_TYPES.OTHER_INCOME, category: '餐飲' }, cats);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.draft.type).toBe(CASHFLOW_TYPES.OTHER_INCOME);
+      expect(res.draft.category).toBe('其他');
+    }
+  });
+
+  it('clears resolved normalization warnings while preserving unresolved account warnings', () => {
+    const [warned] = normalizeAiDrafts(
+      [{ date: '昨天', type: '亂寫', category: '寵物', itemName: '飼料', amount: 120, currency: 'BTC', account: '玉山卡' }],
+      opts
+    );
+    expect(warned.warnings.length).toBe(5);
+    const res = applyAiDraftEdit(
+      warned,
+      {
+        date: '2026-12-04',
+        type: CASHFLOW_TYPES.DAILY_EXPENSE,
+        category: '其他',
+        itemName: '貓砂',
+        amount: 180,
+        currency: 'TWD',
+        note: '',
+      },
+      cats
+    );
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.draft.warnings).toEqual(['找不到帳戶「玉山卡」']);
+      expect(res.draft.itemName).toBe('貓砂');
+      expect(res.draft.amount).toBe(180);
+    }
+  });
+
+  it('resolveAiDraftCategories keeps custom current category without duplicating standard ones', () => {
+    expect(resolveAiDraftCategories(CASHFLOW_TYPES.DAILY_EXPENSE, cats, '餐飲')).toEqual(['餐飲', '交通', '其他']);
+    expect(resolveAiDraftCategories(CASHFLOW_TYPES.DAILY_EXPENSE, cats, '自訂寵物')).toEqual(['餐飲', '交通', '其他', '自訂寵物']);
+    expect(resolveAiDraftCategories('未知', cats)).toEqual(['其他']);
+  });
+});
+

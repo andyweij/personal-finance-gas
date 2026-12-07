@@ -466,3 +466,99 @@ export function normalizeAiDrafts(raw: AiRawEntry[], opts: NormalizeOptions): Ai
   }
   return out;
 }
+
+export type AiDraftEditField = 'date' | 'type' | 'category' | 'itemName' | 'amount' | 'currency' | 'note';
+
+export interface AiDraftEditPatch {
+  date?: string;
+  type?: string;
+  category?: string;
+  itemName?: string;
+  amount?: number | string;
+  currency?: string;
+  note?: string;
+}
+
+export type AiDraftEditResult =
+  | { ok: true; draft: AiDraft }
+  | { ok: false; field: AiDraftEditField; error: string };
+
+/** 取得某收支類型可選的分類清單；若有現有分類不在清單內，保留在尾端避免編輯時被強制洗掉。 */
+export function resolveAiDraftCategories(
+  type: string,
+  categoriesByType: Record<string, string[]>,
+  currentCategory?: string
+): string[] {
+  const base = categoriesByType[type]?.length ? [...categoriesByType[type]] : ['其他'];
+  const current = String(currentCategory ?? '').trim();
+  if (current && !base.includes(current)) base.push(current);
+  return base;
+}
+
+/**
+ * 驗證並套用使用者在 AI 草稿預覽卡上直接修改的欄位。
+ * 成功時回傳新的 AiDraft（含清理已修正的警告），失敗時回傳錯誤欄位與訊息。
+ */
+export function applyAiDraftEdit(
+  draft: AiDraft,
+  patch: AiDraftEditPatch,
+  categoriesByType: Record<string, string[]>
+): AiDraftEditResult {
+  const date = patch.date !== undefined ? String(patch.date).trim() : draft.date;
+  if (!isValidYmd(date)) {
+    return { ok: false, field: 'date', error: '請選擇有效的日期。' };
+  }
+
+  const type = patch.type !== undefined ? String(patch.type).trim() : draft.type;
+  if (!ALL_CASHFLOW_TYPES.includes(type)) {
+    return { ok: false, field: 'type', error: '不支援的收支類型。' };
+  }
+
+  const currency = patch.currency !== undefined ? String(patch.currency).trim().toUpperCase() : draft.currency;
+  if (!CURRENCIES.includes(currency)) {
+    return { ok: false, field: 'currency', error: '不支援的幣別。' };
+  }
+
+  const rawAmount = patch.amount !== undefined ? patch.amount : draft.amount;
+  const amountStr = typeof rawAmount === 'string' ? rawAmount.trim() : String(rawAmount);
+  const parsedAmount = amountStr === '' ? NaN : Number(amountStr);
+  const amount = Math.round(parsedAmount * 100) / 100;
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return { ok: false, field: 'amount', error: '請輸入大於 0 的有效金額。' };
+  }
+
+  const allowed = categoriesByType[type]?.length ? categoriesByType[type] : ['其他'];
+  const rawCategory = patch.category !== undefined ? String(patch.category).trim().slice(0, 40) : draft.category;
+  let category = rawCategory;
+  if (!category || (type !== draft.type && !allowed.includes(category))) {
+    category = allowed.includes('其他') ? '其他' : allowed[0] || '其他';
+  }
+
+  const rawItemName = patch.itemName !== undefined ? String(patch.itemName).trim() : draft.itemName.trim();
+  const itemName = (rawItemName || category).slice(0, 80);
+  const note = (patch.note !== undefined ? String(patch.note) : draft.note).trim().slice(0, 200);
+
+  const warnings = draft.warnings.filter((w) => {
+    if (w === '日期看不懂，先用今天') return false;
+    if (w.startsWith('類型改為') && patch.type !== undefined) return false;
+    if (/^分類「.*」不在清單/.test(w) && (patch.category !== undefined || patch.type !== undefined)) return false;
+    if (/^不支援 .*，改為台幣$/.test(w) && patch.currency !== undefined) return false;
+    return true;
+  });
+
+  return {
+    ok: true,
+    draft: {
+      ...draft,
+      date,
+      type,
+      category,
+      itemName,
+      amount,
+      currency,
+      note,
+      warnings,
+    },
+  };
+}
+
