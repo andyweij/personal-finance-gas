@@ -4520,17 +4520,25 @@ body { isolation: isolate; }
   height: 100%;
   pointer-events: none;
   stroke-linecap: round;
+  color: #2D8B75;
+  animation: guardianSwordDrift 3.2s ease-in-out infinite;
 }
+[data-guardian-state="error"] .guardian-swords { color: #DC2626; }
 .guardian-sword-trail { stroke: currentColor; opacity: 0.34; }
+[data-guardian-state="error"] .guardian-sword-trail { opacity: 0.35; }
 .guardian-sword {
   transform-box: fill-box;
   transform-origin: center;
-  animation: guardianFloat 2.8s ease-in-out infinite alternate;
+  animation: guardianSwordOrbit 2.8s ease-in-out infinite;
 }
 .guardian-sword.second { animation-delay: -1.4s; }
-@keyframes guardianFloat {
-  from { transform: translateY(0) rotate(-6deg); }
-  to { transform: translateY(-5px) rotate(6deg); }
+@keyframes guardianSwordOrbit {
+  0%, 100% { transform: rotate(-6deg) translateY(0); }
+  50% { transform: rotate(6deg) translateY(-5px); }
+}
+@keyframes guardianSwordDrift {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
 }
 .guardian-upset, [data-guardian-state="error"] .guardian-calm { display: none; }
 [data-guardian-state="error"] .guardian-upset { display: inline; }
@@ -4551,7 +4559,7 @@ body { isolation: isolate; }
 .pin-dot-shaped.filled svg { fill: currentColor; }
 .pin-dots.pin-shake .pin-dot-shaped { color: inherit; }
 @media (prefers-reduced-motion: reduce) {
-  .guardian-sword, .pin-dots.pin-shake,
+  .guardian-swords, .guardian-sword, .pin-dots.pin-shake,
   .nav-btn:is(.active, .scrub-target) .nav-icon-slot :is(.nav-sticker-image, .nav-sticker-art) { animation: none; }
   .pin-dot, .lock-badge[data-guardian="chen"] img { transition: none; }
   .lock-badge[data-guardian-state="error"] img { transform: none; }
