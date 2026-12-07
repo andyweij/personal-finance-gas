@@ -3,7 +3,7 @@
  *
  * - 設定裡的「AI 記帳（Gemini）」卡片：輸入／更換／刪除自己的 Gemini 金鑰、模型名稱、今天用了幾次。
  * - 記帳表單最上方的一句話輸入框（經典版的記帳頁與簡潔版的「記一筆」面板共用同一個表單）：
- *   送出後顯示預覽卡，可以逐筆「編輯」（帶進下面的表單）或「移除」，按「全部記帳」才寫入。
+ *   送出後顯示預覽卡，點品項／金額或按「編輯」可直接就地修改（也可帶進下方表單），按「全部記帳」才寫入。
  *   只有這個帳號設定了金鑰才會出現。
  * - v2.16.0 拍照記帳：輸入框旁的相機按鈕可以拍收據／發票或選付款截圖，縮小後連同輸入框的文字（補充說明）
  *   一起交給 AI，一樣先出草稿再確認。
@@ -12,8 +12,19 @@
  * - v2.16.0 入口：簡潔版首頁有「✨ 說一句話記帳／📷」列，小平安選單有「AI 記帳」「拍收據記帳」；
  *   伺服器開了 AI 但這個帳號還沒設定金鑰時，首頁與記帳表單上方顯示一次「去設定」提示（可關閉）。
  */
-import { normalizeAiDrafts, AI_SPLIT_CARD_WARNING, AI_TEXT_MAX, type AiDraft, type AiDraftAccount } from '../../../shared/aiQuickEntry';
+import {
+  applyAiDraftEdit,
+  normalizeAiDrafts,
+  resolveAiDraftCategories,
+  AI_SPLIT_CARD_WARNING,
+  AI_TEXT_MAX,
+  type AiDraft,
+  type AiDraftAccount,
+  type AiDraftEditField,
+} from '../../../shared/aiQuickEntry';
+import { ALL_CASHFLOW_TYPES, CURRENCIES, QUICK_ENTRY_TYPES } from '../../../shared/constants';
 import { formatCurrencyRaw } from '../../../shared/currency';
+import { normalizeEnabledCurrencies } from '../../../shared/validation';
 import { attachManualWarranty, saveWarrantyMemo } from './warrantyEntry';
 import type { Editor } from './aiWarrantyUi';
 import { lazyModule } from './deferredUi';
@@ -446,12 +457,27 @@ export function initAiQuickEntry(ctx: UiContext): void {
   let drafts: AiDraft[] = [];
   /** 解析當下帳本的活存與信用卡（預覽卡上換連動帳戶用） */
   let draftAccounts: AiDraftAccount[] = [];
+  /** 解析當下帳本的各類型分類（草稿就地編輯用） */
+  let draftCategories: Record<string, string[]> = {};
   const warrantyEditors = new WeakMap<AiDraft, Editor>();
+  interface PendingDraftEdit {
+    itemName: string;
+    amount: string;
+    currency: string;
+    type: string;
+    category: string;
+    date: string;
+    note: string;
+  }
+  const editingDrafts = new WeakSet<AiDraft>();
+  const pendingEdits = new WeakMap<AiDraft, PendingDraftEdit>();
   let draftScope: { engine: UiContext['engine']; ledgerId: string } | undefined;
   const currentScope = () => ({ engine: ctx.engine, ledgerId: ctx.state.activeLedgerId });
   const sameScope = (scope: typeof draftScope) =>
     scope?.engine === ctx.engine && scope.ledgerId === ctx.state.activeLedgerId;
   const removeDraft = (draft: AiDraft) => {
+    editingDrafts.delete(draft);
+    pendingEdits.delete(draft);
     const index = drafts.indexOf(draft);
     if (index >= 0) drafts.splice(index, 1);
   };
@@ -545,6 +571,7 @@ export function initAiQuickEntry(ctx: UiContext): void {
       }
       draftScope = scope;
       draftAccounts = fc.accounts;
+      draftCategories = fc.request.categoriesByType;
       drafts = normalizeAiDrafts(res.entries, {
         today: fc.request.today,
         categoriesByType: fc.request.categoriesByType,
@@ -570,7 +597,7 @@ export function initAiQuickEntry(ctx: UiContext): void {
             : '看不出要記哪些收支，換個說法試試（例如「午餐 120」）。'
         );
       } else {
-        setBusy(false, `解析出 ${drafts.length} 筆，確認後按「全部記帳」；要改細節按「編輯」。`);
+        setBusy(false, `解析出 ${drafts.length} 筆，點品項或金額可直接修改，確認後按「全部記帳」。`);
         input.value = '';
       }
       // the photo has been read (even if nothing was found): don't send it again with the next sentence
@@ -588,6 +615,299 @@ export function initAiQuickEntry(ctx: UiContext): void {
     const snap = ctx.engine.getSnapshot();
     return snap.assetItems.find((a) => a.id === id)?.itemName || '';
   };
+
+  function getCategoriesByType(): Record<string, string[]> {
+    if (Object.keys(draftCategories).length) return draftCategories;
+    draftCategories = buildAiFormContext(ctx).request.categoriesByType;
+    return draftCategories;
+  }
+
+  function getPendingEdit(d: AiDraft): PendingDraftEdit {
+    let pending = pendingEdits.get(d);
+    if (!pending) {
+      pending = {
+        itemName: d.itemName,
+        amount: String(d.amount),
+        currency: d.currency,
+        type: d.type,
+        category: d.category,
+        date: d.date,
+        note: d.note,
+      };
+      pendingEdits.set(d, pending);
+    }
+    return pending;
+  }
+
+  function getTypeOptions(currentType: string): string[] {
+    const out = [...QUICK_ENTRY_TYPES];
+    for (const t of ALL_CASHFLOW_TYPES) {
+      if (!out.includes(t)) out.push(t);
+    }
+    if (currentType && !out.includes(currentType)) out.unshift(currentType);
+    return out;
+  }
+
+  function getCurrencyOptions(currentCurrency: string): string[] {
+    const enabled = normalizeEnabledCurrencies(ctx.engine.getSnapshot().settings.enabledCurrencies);
+    const out = [...enabled];
+    for (const c of CURRENCIES) {
+      if (!out.includes(c)) out.push(c);
+    }
+    if (currentCurrency && !out.includes(currentCurrency)) out.unshift(currentCurrency);
+    return out;
+  }
+
+  function focusDraftField(draftIndex: number, field: AiDraftEditField, selectText = false): void {
+    const target = list.querySelector(
+      `[data-ai-draft="${draftIndex}"] [data-draft-field="${field}"]`
+    ) as HTMLInputElement | HTMLSelectElement | null;
+    if (!target) return;
+    target.focus();
+    if (selectText && target instanceof HTMLInputElement && (target.type === 'text' || target.type === 'number')) {
+      target.select();
+    }
+  }
+
+  function openSplitDraftModal(d: AiDraft, warranty: Editor | undefined): void {
+    if (!d.split) return;
+    let selectedWarranty;
+    try {
+      selectedWarranty = warranty?.read();
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '請確認保固資料', 'error');
+      return;
+    }
+    // the entry form has no split fields: open the 拆帳 form with this draft instead
+    openCreateSplitModal(ctx, {
+      date: d.date,
+      itemName: d.itemName,
+      category: d.category,
+      currency: d.currency,
+      total: d.amount,
+      myShare: d.split.myShare,
+      participants: d.split.participants,
+      sourceAccountId: d.linkedAccountId,
+      note: d.note,
+    }, async (cashflow, engine) => {
+      removeDraft(d);
+      renderList();
+      if (!drafts.length) hint.textContent = '';
+      return saveWarrantyMemo(engine, cashflow, selectedWarranty);
+    });
+  }
+
+  function startEditDraft(
+    d: AiDraft,
+    draftIndex: number,
+    warranty: Editor | undefined,
+    focusField: AiDraftEditField = 'itemName'
+  ): void {
+    if (busy || form!.dataset.submitting === '1' || !ensureDraftScope()) return;
+    if (d.split) {
+      openSplitDraftModal(d, warranty);
+      return;
+    }
+    editingDrafts.add(d);
+    getPendingEdit(d);
+    renderList();
+    focusDraftField(draftIndex, focusField, focusField === 'itemName' || focusField === 'amount');
+  }
+
+  function commitDraftEdit(d: AiDraft, draftIndex: number): boolean {
+    const pending = pendingEdits.get(d);
+    if (!pending) {
+      editingDrafts.delete(d);
+      return true;
+    }
+    const res = applyAiDraftEdit(d, pending, getCategoriesByType());
+    if (!res.ok) {
+      showToast(res.error, 'error');
+      focusDraftField(draftIndex, res.field, res.field === 'amount' || res.field === 'itemName');
+      return false;
+    }
+    Object.assign(d, res.draft);
+    editingDrafts.delete(d);
+    pendingEdits.delete(d);
+    return true;
+  }
+
+  function commitAllOpenEdits(): boolean {
+    for (let i = 0; i < drafts.length; i++) {
+      if (editingDrafts.has(drafts[i]) && !commitDraftEdit(drafts[i], i)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function createEditButton(label: string, onClick: () => void): HTMLButtonElement {
+    const btn = button('', 'btn btn-sm ai-edit-btn', onClick);
+    const icon = document.createElement('span');
+    icon.className = 'ai-edit-btn-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = '✎';
+    const text = document.createElement('span');
+    text.textContent = label;
+    btn.appendChild(icon);
+    btn.appendChild(text);
+    return btn;
+  }
+
+  function createEditField(labelText: string, control: HTMLInputElement | HTMLSelectElement, field: AiDraftEditField): HTMLElement {
+    const wrap = document.createElement('label');
+    wrap.className = 'ai-draft-edit-field';
+    const caption = document.createElement('span');
+    caption.className = 'ai-draft-edit-label';
+    caption.textContent = labelText;
+    control.dataset.draftField = field;
+    wrap.appendChild(caption);
+    wrap.appendChild(control);
+    return wrap;
+  }
+
+  function renderInlineEditor(d: AiDraft, draftIndex: number): HTMLElement {
+    const pending = getPendingEdit(d);
+    const categoriesMap = getCategoriesByType();
+    const editor = div('ai-draft-edit');
+
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.maxLength = 80;
+    nameInput.placeholder = '留空則同分類';
+    nameInput.value = pending.itemName;
+    nameInput.setAttribute('aria-label', '項目名稱');
+    nameInput.addEventListener('input', () => {
+      pending.itemName = nameInput.value;
+    });
+
+    const amountInput = document.createElement('input');
+    amountInput.type = 'number';
+    amountInput.inputMode = 'decimal';
+    amountInput.step = 'any';
+    amountInput.min = '0.01';
+    amountInput.className = 'tnum';
+    amountInput.placeholder = '0';
+    amountInput.value = pending.amount;
+    amountInput.setAttribute('aria-label', '金額');
+    amountInput.addEventListener('input', () => {
+      pending.amount = amountInput.value;
+    });
+
+    const currencySelect = document.createElement('select');
+    currencySelect.setAttribute('aria-label', '幣別');
+    for (const c of getCurrencyOptions(pending.currency)) {
+      const opt = document.createElement('option');
+      opt.value = c;
+      opt.textContent = c;
+      currencySelect.appendChild(opt);
+    }
+    currencySelect.value = pending.currency;
+    currencySelect.addEventListener('change', () => {
+      pending.currency = currencySelect.value;
+    });
+
+    const typeSelect = document.createElement('select');
+    typeSelect.setAttribute('aria-label', '收支類型');
+    for (const t of getTypeOptions(pending.type)) {
+      const opt = document.createElement('option');
+      opt.value = t;
+      opt.textContent = t;
+      typeSelect.appendChild(opt);
+    }
+    typeSelect.value = pending.type;
+
+    const categorySelect = document.createElement('select');
+    categorySelect.setAttribute('aria-label', '分類');
+    const populateCategories = (type: string, current: string) => {
+      categorySelect.innerHTML = '';
+      const options = resolveAiDraftCategories(type, categoriesMap, current);
+      for (const cat of options) {
+        const opt = document.createElement('option');
+        opt.value = cat;
+        opt.textContent = cat;
+        categorySelect.appendChild(opt);
+      }
+      const next = options.includes(current)
+        ? current
+        : options.includes('其他')
+          ? '其他'
+          : options[0] || '其他';
+      categorySelect.value = next;
+      pending.category = next;
+    };
+    populateCategories(pending.type, pending.category);
+
+    typeSelect.addEventListener('change', () => {
+      pending.type = typeSelect.value;
+      const allowed = categoriesMap[pending.type] || ['其他'];
+      const keep = allowed.includes(pending.category)
+        ? pending.category
+        : allowed.includes('其他')
+          ? '其他'
+          : allowed[0] || '其他';
+      populateCategories(pending.type, keep);
+    });
+    categorySelect.addEventListener('change', () => {
+      pending.category = categorySelect.value;
+    });
+
+    const dateInput = document.createElement('input');
+    dateInput.type = 'date';
+    dateInput.className = 'tnum';
+    dateInput.value = pending.date;
+    dateInput.setAttribute('aria-label', '日期');
+    dateInput.addEventListener('change', () => {
+      pending.date = dateInput.value;
+    });
+    dateInput.addEventListener('input', () => {
+      pending.date = dateInput.value;
+    });
+
+    const noteInput = document.createElement('input');
+    noteInput.type = 'text';
+    noteInput.maxLength = 200;
+    noteInput.placeholder = '選填';
+    noteInput.value = pending.note;
+    noteInput.setAttribute('aria-label', '備註');
+    noteInput.addEventListener('input', () => {
+      pending.note = noteInput.value;
+    });
+
+    editor.appendChild(createEditField('項目名稱', nameInput, 'itemName'));
+
+    const moneyRow = div('ai-draft-edit-row ai-draft-edit-money');
+    moneyRow.appendChild(createEditField('金額', amountInput, 'amount'));
+    moneyRow.appendChild(createEditField('幣別', currencySelect, 'currency'));
+    editor.appendChild(moneyRow);
+
+    const kindRow = div('ai-draft-edit-row');
+    kindRow.appendChild(createEditField('類型', typeSelect, 'type'));
+    kindRow.appendChild(createEditField('分類', categorySelect, 'category'));
+    editor.appendChild(kindRow);
+
+    const detailRow = div('ai-draft-edit-row');
+    detailRow.appendChild(createEditField('日期', dateInput, 'date'));
+    detailRow.appendChild(createEditField('備註', noteInput, 'note'));
+    editor.appendChild(detailRow);
+
+    // Enter inside inline edit commits the draft instead of submitting #expenseForm
+    editor.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (commitDraftEdit(d, draftIndex)) renderList();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        editingDrafts.delete(d);
+        pendingEdits.delete(d);
+        renderList();
+      }
+    });
+
+    return editor;
+  }
 
   function renderAccountChips(d: AiDraft): HTMLElement | null {
     // 拆帳只能從活存扣款，信用卡不列出
@@ -607,6 +927,7 @@ export function initAiQuickEntry(ctx: UiContext): void {
       const chip = button(choice.label, 'chip-btn sm' + (active ? ' active' : ''), () => {
         if (busy || current === choice.id) return;
         d.linkedAccountId = choice.id;
+        d.warnings = d.warnings.filter((w) => !w.startsWith('找不到帳戶'));
         if (d.split) d.warnings = d.warnings.filter((w) => w !== AI_SPLIT_CARD_WARNING);
         renderList();
       });
@@ -624,12 +945,85 @@ export function initAiQuickEntry(ctx: UiContext): void {
     drafts.forEach((d, i) => {
       const card = div('ai-draft');
       card.dataset.aiDraft = String(i);
+      let warranty = warrantyEditors.get(d);
+      if (!warranty && d.suggestedMemo) {
+        warranty = warrantyEditorModule.current()?.createWarrantyEditor(d.suggestedMemo, d.itemName);
+        if (warranty) warrantyEditors.set(d, warranty);
+      }
+      const isEditing = !d.split && editingDrafts.has(d);
+      if (isEditing) {
+        card.classList.add('is-editing');
+        card.appendChild(renderInlineEditor(d, i));
+        const accountChips = renderAccountChips(d);
+        if (accountChips) card.appendChild(accountChips);
+        for (const w of d.warnings) card.appendChild(div('ai-draft-warn', `⚠ ${w}`));
+        if (warranty) card.appendChild(warranty.element);
+        const actions = div('ai-draft-actions');
+        actions.appendChild(
+          button('完成', 'btn btn-primary btn-sm', () => {
+            if (busy) return;
+            if (commitDraftEdit(d, i)) renderList();
+          })
+        );
+        actions.appendChild(
+          button('取消', 'btn btn-outline btn-sm', () => {
+            if (busy) return;
+            editingDrafts.delete(d);
+            pendingEdits.delete(d);
+            renderList();
+          })
+        );
+        actions.appendChild(
+          button('帶入表單', 'btn btn-outline btn-sm ai-draft-fill-btn', () => {
+            if (busy || form!.dataset.submitting === '1' || !ensureDraftScope()) return;
+            if (!commitDraftEdit(d, i)) return;
+            fillEntryForm(ctx, d);
+            attachManualWarranty(ctx, warranty);
+            removeDraft(d);
+            renderList();
+            hint.textContent = '已帶入下方表單，改好後按「記帳」。';
+            const amt = el<HTMLInputElement>('amountInput');
+            amt.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+            amt.focus();
+          })
+        );
+        card.appendChild(actions);
+        list.appendChild(card);
+        return;
+      }
+
       const top = div('ai-draft-top');
-      top.appendChild(div('ai-draft-type', `${d.type}・${d.category}`));
-      top.appendChild(div('ai-draft-date', d.date.slice(5).replace('-', '/')));
+      const typeBtn = button(`${d.type}・${d.category}`, 'ai-draft-type ai-draft-tap', () =>
+        startEditDraft(d, i, warranty, 'category')
+      );
+      typeBtn.setAttribute('aria-label', d.split ? '編輯拆帳' : '修改類型與分類');
+      const dateBtn = button(d.date.slice(5).replace('-', '/'), 'ai-draft-date ai-draft-tap', () =>
+        startEditDraft(d, i, warranty, 'date')
+      );
+      dateBtn.setAttribute('aria-label', d.split ? '編輯拆帳' : '修改日期');
+      top.appendChild(typeBtn);
+      top.appendChild(dateBtn);
+
       const mid = div('ai-draft-mid');
-      mid.appendChild(div('ai-draft-name', d.itemName));
-      mid.appendChild(div('ai-draft-amount tnum', formatCurrencyRaw(d.amount, d.currency, ctx.state.masked)));
+      const nameBtn = button('', 'ai-draft-name ai-draft-tap', () => startEditDraft(d, i, warranty, 'itemName'));
+      nameBtn.setAttribute('aria-label', d.split ? `編輯拆帳「${d.itemName}」` : `修改項目名稱「${d.itemName}」`);
+      const nameText = document.createElement('span');
+      nameText.textContent = d.itemName;
+      const editCue = document.createElement('span');
+      editCue.className = 'ai-draft-edit-cue';
+      editCue.setAttribute('aria-hidden', 'true');
+      editCue.textContent = '✎';
+      nameBtn.appendChild(nameText);
+      nameBtn.appendChild(editCue);
+
+      const amountBtn = button(
+        formatCurrencyRaw(d.amount, d.currency, ctx.state.masked),
+        'ai-draft-amount tnum ai-draft-tap',
+        () => startEditDraft(d, i, warranty, 'amount')
+      );
+      amountBtn.setAttribute('aria-label', d.split ? '編輯拆帳金額' : '修改金額');
+      mid.appendChild(nameBtn);
+      mid.appendChild(amountBtn);
       card.appendChild(top);
       card.appendChild(mid);
       // v2.37.0: 有帳戶可選時，在預覽卡上直接選連動帳戶；沒有帳戶時照舊只顯示名稱
@@ -648,66 +1042,54 @@ export function initAiQuickEntry(ctx: UiContext): void {
         card.appendChild(line);
       }
       for (const w of d.warnings) card.appendChild(div('ai-draft-warn', `⚠ ${w}`));
-      let warranty = warrantyEditors.get(d);
-      if (!warranty && d.suggestedMemo) {
-        warranty = warrantyEditorModule.current()?.createWarrantyEditor(d.suggestedMemo, d.itemName);
-        if (warranty) warrantyEditors.set(d, warranty);
-      }
       if (warranty) card.appendChild(warranty.element);
-      const actions = div('ai-draft-actions');
-      actions.appendChild(
-        button('編輯', 'btn btn-outline btn-sm', () => {
-          if (busy || form!.dataset.submitting === '1' || !ensureDraftScope()) return;
-          if (d.split) {
-            let selectedWarranty;
-            try {
-              selectedWarranty = warranty?.read();
-            } catch (error) {
-              showToast(error instanceof Error ? error.message : '請確認保固資料', 'error');
-              return;
-            }
-            // the entry form has no split fields: open the 拆帳 form with this draft instead
-            openCreateSplitModal(ctx, {
-              date: d.date,
-              itemName: d.itemName,
-              category: d.category,
-              currency: d.currency,
-              total: d.amount,
-              myShare: d.split.myShare,
-              participants: d.split.participants,
-              sourceAccountId: d.linkedAccountId,
-              note: d.note,
-            }, async (cashflow, engine) => {
-              removeDraft(d);
-              renderList();
-              if (!drafts.length) hint.textContent = '';
-              return saveWarrantyMemo(engine, cashflow, selectedWarranty);
-            });
-            return;
-          }
-          fillEntryForm(ctx, d);
-          attachManualWarranty(ctx, warranty);
-          removeDraft(d);
-          renderList();
-          hint.textContent = '已帶入下方表單，改好後按「記帳」。';
-          el<HTMLInputElement>('amountInput').focus();
-        })
-      );
-      actions.appendChild(
-        button('移除', 'btn btn-outline btn-sm', () => {
-          if (busy) return;
-          removeDraft(d);
-          renderList();
-          if (!drafts.length) hint.textContent = '';
-        })
-      );
-      card.appendChild(actions);
+      if (drafts.length > 1) {
+        const actions = div('ai-draft-actions');
+        actions.appendChild(createEditButton('編輯', () => startEditDraft(d, i, warranty, 'itemName')));
+        actions.appendChild(
+          button('移除', 'btn btn-outline btn-sm', () => {
+            if (busy) return;
+            removeDraft(d);
+            renderList();
+            if (!drafts.length) hint.textContent = '';
+          })
+        );
+        card.appendChild(actions);
+      }
       list.appendChild(card);
     });
     const footer = div('ai-qe-footer');
     const saveAll = button(`全部記帳（${drafts.length} 筆）`, 'btn btn-primary btn-sm', () => void saveAllDrafts());
     saveAll.id = 'aiQuickEntrySaveAll';
     footer.appendChild(saveAll);
+    const anyEditing = drafts.some((d) => !d.split && editingDrafts.has(d));
+    const footerEdit = anyEditing
+      ? button('完成編輯', 'btn btn-sm ai-edit-btn is-active', () => {
+          if (busy) return;
+          if (commitAllOpenEdits()) renderList();
+        })
+      : createEditButton('編輯', () => {
+          if (busy || form!.dataset.submitting === '1' || !ensureDraftScope()) return;
+          if (drafts.length === 1) {
+            startEditDraft(drafts[0], 0, warrantyEditors.get(drafts[0]), 'itemName');
+            return;
+          }
+          const firstInlineIdx = drafts.findIndex((d) => !d.split);
+          if (firstInlineIdx < 0) {
+            startEditDraft(drafts[0], 0, warrantyEditors.get(drafts[0]), 'itemName');
+            return;
+          }
+          for (const d of drafts) {
+            if (!d.split) {
+              editingDrafts.add(d);
+              getPendingEdit(d);
+            }
+          }
+          renderList();
+          focusDraftField(firstInlineIdx, 'itemName', true);
+        });
+    footerEdit.id = 'aiQuickEntryEdit';
+    footer.appendChild(footerEdit);
     footer.appendChild(
       button('清除', 'btn btn-outline btn-sm', () => {
         if (busy) return;
@@ -727,6 +1109,9 @@ export function initAiQuickEntry(ctx: UiContext): void {
 
   async function saveAllDrafts(): Promise<void> {
     if (busy || form!.dataset.submitting === '1' || !drafts.length || !ensureDraftScope()) return;
+    const hadOpenEdits = drafts.some((draft) => editingDrafts.has(draft));
+    if (!commitAllOpenEdits()) return;
+    if (hadOpenEdits) renderList();
     let todo;
     try {
       todo = drafts.map((draft) => ({ draft, warranty: warrantyEditors.get(draft)?.read() }));
