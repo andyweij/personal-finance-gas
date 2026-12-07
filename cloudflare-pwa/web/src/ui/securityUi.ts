@@ -37,12 +37,16 @@ import { getPetSkin, getPetTalkStyle, hasCustomPetPosition, isPetEnabled, resetP
 import { clearPetTalkCache } from './petTalkAi';
 import { PET_SKINS, petSpriteUrl, readPetAiTalk, writePetAiTalk } from './petLogic';
 import { PET_TALK_STYLES } from '../../../shared/aiPetTalk';
-import { THEME_OPTIONS, applyTheme, readTheme, writeTheme } from './themeLogic';
+import { lazyModule, renderDeferred } from './deferredUi';
+import { renderLockTheme, renderThemedPinDots } from './lockTheme';
+import { readThemePack } from './themePackLogic';
 import type { UiContext } from './state';
 import { applyAuthMetaToState } from './state';
 
 let pinInput = '';
 let pinVerifySeq = 0;
+let pinFeedbackTimer: ReturnType<typeof setTimeout> | undefined;
+const themeStudio = lazyModule(() => import('./themeStudioUi'));
 
 /**
  * M11: local PIN attempt throttling (per device, survives reload). After 5 wrong PINs the keypad is locked
@@ -458,19 +462,32 @@ export function openAuthScreen(
 /* ==================== Offline Face ID + PIN Lock Screen ==================== */
 
 function renderPinDots(): void {
-  const box = el('pinDots');
-  box.innerHTML = '';
-  const count = Math.max(4, pinInput.length);
-  for (let i = 0; i < count; i++) {
-    const d = document.createElement('span');
-    d.className = 'pin-dot' + (i < pinInput.length ? ' filled' : '');
-    box.appendChild(d);
-  }
+  renderThemedPinDots(el('pinDots'), readThemePack(), pinInput.length);
+}
+
+function resetPinFeedback(): void {
+  clearTimeout(pinFeedbackTimer);
+  el('pinDots').classList.remove('pin-shake');
+  const guardian = document.getElementById('lockGuardianSlot');
+  if (guardian) delete guardian.dataset.guardianState;
+}
+
+function showPinFeedback(): void {
+  resetPinFeedback();
+  const dots = el('pinDots');
+  // Restart the animation if another failed attempt follows immediately.
+  void dots.offsetWidth;
+  dots.classList.add('pin-shake');
+  const guardian = document.getElementById('lockGuardianSlot');
+  if (guardian) guardian.dataset.guardianState = 'error';
+  pinFeedbackTimer = setTimeout(resetPinFeedback, 1200);
 }
 
 export function openLockScreen(ctx: UiContext, errMsg = ''): void {
   pinInput = '';
   pinVerifySeq += 1;
+  resetPinFeedback();
+  renderLockTheme(document, readThemePack());
   const hasFaceId = ctx.state.passkeys.length > 0;
   const hasPin = Boolean(ctx.state.pinEnabled && ctx.state.pinHash);
 
@@ -485,7 +502,9 @@ export function openLockScreen(ctx: UiContext, errMsg = ''): void {
       ? '輸入 4～6 位數 PIN 正確即自動解鎖，或點擊刷 Face ID'
       : hasFaceId
         ? '點擊下方按鈕刷 Face ID 解鎖（支援離線驗證）'
-        : '輸入 4～6 位數 PIN 正確即自動解鎖（離線可用）';
+        : hasPin
+          ? '輸入 4～6 位數 PIN 正確即自動解鎖（離線可用）'
+          : '點擊下方按鈕使用主密碼登入';
 
   if (hasPin) {
     renderPinDots();
@@ -497,6 +516,7 @@ export function closeLockScreen(ctx: UiContext): void {
   pinInput = '';
   pinVerifySeq += 1;
   ctx.state.lastActivityAt = Date.now();
+  resetPinFeedback();
   el('lockScreen').classList.remove('open');
 }
 
@@ -618,6 +638,7 @@ export async function triggerPinKey(ctx: UiContext, k: string): Promise<void> {
       recordPinFailure();
       pinInput = '';
       renderPinDots();
+      showPinFeedback();
       if (!showPinLockedMessage()) el('pinError').textContent = 'PIN 碼不正確，請重試';
     }
     return;
@@ -643,6 +664,7 @@ export async function triggerPinKey(ctx: UiContext, k: string): Promise<void> {
         recordPinFailure();
         pinInput = '';
         renderPinDots();
+        showPinFeedback();
         if (!showPinLockedMessage()) el('pinError').textContent = 'PIN 碼不正確，請重試';
       }
     }
@@ -856,6 +878,7 @@ export function openSecurityModal(ctx: UiContext): void {
       b.addEventListener('click', () => {
         ctx.setUiVariant(id);
         renderVariantSeg();
+        appearanceRegion.dispatchEvent(new Event('theme-studio-variant-change'));
       });
       variantSeg.appendChild(b);
     }
@@ -870,43 +893,12 @@ export function openSecurityModal(ctx: UiContext): void {
   body.appendChild(buildPushSettingsCard());
   body.appendChild(buildAiSettingsCard());
 
-  // v2.12.0: 外觀（只套用在這台裝置）
-  const themeCard = document.createElement('div');
-  themeCard.style.cssText = 'padding:12px 13px;border-radius:12px;background:var(--surface-alt);margin-bottom:14px';
-  const themeTitle = document.createElement('div');
-  themeTitle.style.cssText = 'font-size:13px;font-weight:700;margin-bottom:3px';
-  themeTitle.textContent = '外觀（只套用在這台裝置）';
-  const themeSub = document.createElement('div');
-  themeSub.className = 'muted';
-  themeSub.style.cssText = 'font-size:11px;margin-bottom:10px';
-  themeSub.textContent = '跟隨系統：手機設成深色時自動變深色；也可以固定使用淺色或深色。';
-  const themeSeg = document.createElement('div');
-  themeSeg.className = 'mini-seg';
-  themeSeg.setAttribute('role', 'radiogroup');
-  themeSeg.setAttribute('aria-label', '外觀');
-  const renderThemeSeg = () => {
-    themeSeg.innerHTML = '';
-    const current = readTheme(localStorage);
-    for (const [id, label] of THEME_OPTIONS) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'mini-seg-btn' + (current === id ? ' active' : '');
-      b.setAttribute('role', 'radio');
-      b.setAttribute('aria-checked', current === id ? 'true' : 'false');
-      b.textContent = label;
-      b.addEventListener('click', () => {
-        writeTheme(localStorage, id);
-        applyTheme(document, id);
-        renderThemeSeg();
-      });
-      themeSeg.appendChild(b);
-    }
-  };
-  renderThemeSeg();
-  themeCard.appendChild(themeTitle);
-  themeCard.appendChild(themeSub);
-  themeCard.appendChild(themeSeg);
-  body.appendChild(themeCard);
+  const appearanceRegion = document.createElement('section');
+  appearanceRegion.className = 'theme-studio';
+  body.appendChild(appearanceRegion);
+  renderDeferred(appearanceRegion, themeStudio, () => appearanceRegion.isConnected, (module) => {
+    module.renderThemeStudio(appearanceRegion);
+  });
 
   // v2.12.0: 小平安（只套用在這台裝置）；v2.20.0：可以選擇夥伴（巴哥犬小平安／柴犬栗栗）
   const petCard = document.createElement('div');

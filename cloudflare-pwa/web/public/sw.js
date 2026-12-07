@@ -14,6 +14,8 @@ const CACHE_PREFIX = 'finance-pwa';
 const BUILD_HASH = '__BUILD_HASH__';
 const CACHE_VERSION = `${CACHE_PREFIX}-${BUILD_HASH === '__BUILD' + '_HASH__' ? 'dev' : BUILD_HASH}`;
 const SHELL_URL = '/';
+const OPTIONAL_GUARDIAN_CACHE = 'finance-theme-guardian-v1';
+const CHEN_GUARDIAN_URL = '/pet/chen/lock-avatar.webp';
 const FALLBACK_PRECACHE = [
   '/',
   '/manifest.webmanifest',
@@ -113,6 +115,18 @@ async function handleAsset(request) {
   return res;
 }
 
+async function handleOptionalGuardian(request) {
+  // Only a selected theme requests this; keep it available offline across app-shell updates.
+  const cache = await caches.open(OPTIONAL_GUARDIAN_CACHE);
+  const cached = await cache.match(request);
+  if (cached) return cached;
+  const response = await fetch(request);
+  if (response.ok && response.headers.get('content-type')?.startsWith('image/')) {
+    try { await cache.put(request, response.clone()); } catch { /* display even if caching fails */ }
+  }
+  return response;
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
@@ -127,7 +141,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(handleNavigation(req));
     return;
   }
-  event.respondWith(handleAsset(req));
+  event.respondWith(url.pathname === CHEN_GUARDIAN_URL && !url.search ? handleOptionalGuardian(req) : handleAsset(req));
 });
 
 /*
