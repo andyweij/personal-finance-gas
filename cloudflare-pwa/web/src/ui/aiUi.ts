@@ -785,7 +785,8 @@ export function initAiQuickEntry(ctx: UiContext): void {
     amountInput.type = 'number';
     amountInput.inputMode = 'decimal';
     amountInput.step = 'any';
-    amountInput.min = '0.01';
+    // No native `min`: this editor sits inside #expenseForm, and an invalid draft would block that form's own submit.
+    // applyAiDraftEdit validates the amount when the edit is committed.
     amountInput.className = 'tnum';
     amountInput.placeholder = '0';
     amountInput.value = pending.amount;

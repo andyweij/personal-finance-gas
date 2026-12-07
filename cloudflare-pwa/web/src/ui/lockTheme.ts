@@ -89,7 +89,9 @@ const pinShapes = {
 } as const;
 
 export function renderGuardian(slot: HTMLElement, pack: ThemePack): void {
-  if (slot.dataset.guardian === pack) return;
+  // The chen portrait may have failed to load earlier (e.g. first open offline): retry while the seal is still shown.
+  const chenPending = pack === 'chen' && !slot.querySelector('img');
+  if (slot.dataset.guardian === pack && !chenPending) return;
   slot.dataset.guardian = pack;
   if (pack === 'classic') {
     slot.innerHTML = lockBadge;
