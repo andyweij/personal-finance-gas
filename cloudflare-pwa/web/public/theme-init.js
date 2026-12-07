@@ -1,18 +1,27 @@
-/*
- * v2.12.0 外觀：在頁面畫出來之前套用「淺色／深色」設定，避免開啟時閃一下另一種顏色。
- * CSP 不允許 inline script，所以放在獨立檔案。邏輯與 web/src/ui/themeLogic.ts 的 applyTheme 相同
- * （儲存鍵 finance_theme、顏色 #F2F2F7 / #000000），之後由 main.ts 接手。
- */
+// Apply the device appearance before first paint. Keep the keys and bar colors in sync with themePackLogic.ts.
 (function () {
-  var theme = 'system';
+  var theme;
+  var pack;
+  var colors = {
+    classic: { light: '#F2F2F7', dark: '#000000' },
+    pug: { light: '#F8EFE5', dark: '#201613' },
+    shiba: { light: '#FFF0F3', dark: '#24151D' },
+    chen: { light: '#EDF4EF', dark: '#101E1C' },
+  };
   try {
-    theme = localStorage.getItem('finance_theme') || 'system';
+    theme = localStorage.getItem('finance_theme');
+    pack = localStorage.getItem('finance_theme_pack');
   } catch (e) {
-    /* blocked storage: follow the system */
+    /* blocked storage: use the defaults */
   }
-  if (theme !== 'light' && theme !== 'dark') return;
-  document.documentElement.setAttribute('data-theme', theme);
-  var color = theme === 'dark' ? '#000000' : '#F2F2F7';
+  if (!Object.prototype.hasOwnProperty.call(colors, pack)) pack = 'classic';
+  var root = document.documentElement;
+  root.setAttribute('data-theme-pack', pack);
+  var fixed = theme === 'light' || theme === 'dark';
+  if (fixed) root.setAttribute('data-theme', theme);
   var metas = document.querySelectorAll('meta[name="theme-color"]');
-  for (var i = 0; i < metas.length; i++) metas[i].setAttribute('content', color);
+  for (var i = 0; i < metas.length; i++) {
+    var mode = (metas[i].getAttribute('media') || '').includes('dark') ? 'dark' : 'light';
+    metas[i].setAttribute('content', colors[pack][fixed ? theme : mode]);
+  }
 })();

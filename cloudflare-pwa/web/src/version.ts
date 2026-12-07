@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.44.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.46.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0036';
@@ -10,6 +10,10 @@ export const DB_SCHEMA_VERSION = '0036';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.46.0：可從相簿選擇鎖屏與主畫面桌布，調整遮罩和模糊，也可更換下排八個貼圖槽。支援個人貼圖包 JSON 匯出與匯入，素材只儲存在本機。不需要資料庫遷移。',
+
+  'v2.45.0：設定新增四套個人主題，包含淺深色票、鎖屏守護角色和 PIN 造型。簡潔版與經典版皆可獨立混搭下排貼圖。不需要資料庫遷移。',
+
   'v2.44.0：台股可取得即時報價。證交所即時行情會拒絕雲端伺服器的請求，所以台股過去一直使用延遲約 20 分鐘的 Yahoo 報價；現在可部署 Google Apps Script 轉接（設定方式見 docs/TWSE_MIS_PROXY.md），每次刷新一次查完所有台股。沒設定轉接或轉接失敗時，自動改用 Yahoo 報價。不需要資料庫遷移。',
 
   'v2.43.1：更新股價時，若證交所即時行情在這次刷新中整體無法使用（連線失敗或回傳空資料），其餘台股直接改用 Yahoo Finance，不再每檔都先等證交所，刷新更快；伺服器日誌會記下證交所報價無法使用的原因，方便排查。不需要資料庫遷移。',
