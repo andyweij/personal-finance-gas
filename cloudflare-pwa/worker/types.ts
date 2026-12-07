@@ -20,6 +20,12 @@ export interface WorkerEnv {
   AI_DAILY_LIMIT?: string;
   /** v2.15.0: default Gemini model (default gemini-2.5-flash) */
   AI_GEMINI_MODEL?: string;
+  /**
+   * v2.44.0: Google Apps Script relay for TWSE MIS (scripts/twse-mis-proxy.gs) — both are Worker secrets.
+   * mis.twse.com.tw rejects requests from Workers; without these, Taiwan quotes come from Yahoo Finance (~20 min delayed).
+   */
+  TWSE_MIS_PROXY_URL?: string;
+  TWSE_MIS_PROXY_KEY?: string;
 }
 
 export interface UserRow {

@@ -100,6 +100,10 @@ npm run deploy
 2. 在 iPhone Safari 開啟該網址 → 底部「分享」→ **「加入主畫面」**。
 3. 進入右上角「安全設定」一鍵綁定 **Face ID / Touch ID Passkey**，並可選擇開啟離線 PIN 鎖。
 
+### 6.（選用）台股即時報價轉接
+證交所即時行情會拒絕來自 Cloudflare Workers 的請求，沒設定時台股報價改用 Yahoo Finance（約延遲 20 分鐘）。
+若要即時報價，請依 [`docs/TWSE_MIS_PROXY.md`](docs/TWSE_MIS_PROXY.md) 部署 Google Apps Script 轉接，並設定 `TWSE_MIS_PROXY_URL`、`TWSE_MIS_PROXY_KEY` 兩個 secret。
+
 ---
 
 ## 從原本 Google Sheets 遷移資料（支援全部 5 大分頁自動辨識）
