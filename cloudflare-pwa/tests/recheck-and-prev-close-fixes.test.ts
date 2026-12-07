@@ -745,7 +745,8 @@ describe('Phase 1 Recheck (R1-R7) & v1.8.4 Previous-Close Review (F1-F9)', () =>
       return new Response('not found', { status: 404 });
     };
     const qBook = await fetchStockQuote('00679B', fetchBookZero, { subCategory: '台股', currency: 'TWD' });
-    expect(qBook).toEqual({ price: 31, previousClose: 30 });
+    // v2.44.1: best bid (0.0000 level skipped -> 30.5), no longer the bid/ask midpoint
+    expect(qBook).toEqual({ price: 30.5, previousClose: 30 });
   });
 
   it('R5: /api/auth/passkey/register/verify returns sanitized 500 on unexpected DB errors instead of leaking raw SQL error as 400', async () => {

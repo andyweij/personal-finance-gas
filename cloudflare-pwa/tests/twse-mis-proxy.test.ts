@@ -211,3 +211,26 @@ describe('refreshMarketData 使用轉接', () => {
     expect(byTicker).toEqual({ '2330': 1085, '2317': 212.5, '0050': 195.3 });
   });
 });
+
+describe('沒有成交價時用最佳買價（v2.44.1）', () => {
+  it('不再用買賣價中間值，價格一定落在跳動單位上；沒有買價時才用賣價', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const circuit = createTwseMisCircuit(PROXY);
+    const fetchImpl: FetchLike = async () =>
+      proxyJson({
+        ok: true,
+        msgArray: [
+          { c: '2330', ex: 'tse', z: '-', y: '2260', b: '2180.0000_2175.0000_', a: '2185.0000_2190.0000_', o: '2215', t: '11:10:55', v: '16038' },
+          { c: '2317', ex: 'tse', z: '-', y: '223', b: '216.0000_215.5000_', a: '216.5000_', o: '220', t: '11:10:55', v: '9000' },
+          { c: '2888', ex: 'tse', z: '-', y: '28.8', b: '28.7000_', a: '28.7500_', o: '28.9', t: '11:10:55', v: '500' },
+          { c: '1101', ex: 'tse', z: '-', y: '30', b: '-', a: '27.0000_', o: '29', t: '11:10:55', v: '800' },
+        ],
+      });
+    await prefetchTwseMisQuotes([{ code: '2330' }, { code: '2317' }, { code: '2888' }, { code: '1101' }], fetchImpl, circuit);
+    expect(await fetchStockQuote('2330', fetchImpl, TW_HINT, circuit)).toEqual({ price: 2180, previousClose: 2260 });
+    expect(await fetchStockQuote('2317', fetchImpl, TW_HINT, circuit)).toEqual({ price: 216, previousClose: 223 });
+    expect(await fetchStockQuote('2888', fetchImpl, TW_HINT, circuit)).toEqual({ price: 28.7, previousClose: 28.8 });
+    // 跌停鎖死、沒有買價：用最佳賣價
+    expect(await fetchStockQuote('1101', fetchImpl, TW_HINT, circuit)).toEqual({ price: 27, previousClose: 30 });
+  });
+});
