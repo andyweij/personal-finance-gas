@@ -434,6 +434,10 @@ describe('Phase 1 Review Remediation (S1-S11 & C1-C8)', () => {
   it('C2: calling syncNow(true) while an incremental syncNow() is already in-flight chains a real full pull', async () => {
     const localDb = new LocalFinanceDB(`stage1-rev-c2-${crypto.randomUUID()}`);
     let releaseFirst!: () => void;
+    let markFirstStarted!: () => void;
+    const firstFetchStarted = new Promise<void>((r) => {
+      markFirstStarted = r;
+    });
     const seenSince: Array<string | null | undefined> = [];
 
     const mockFetch: typeof fetch = async (_input, init) => {
@@ -442,6 +446,7 @@ describe('Phase 1 Review Remediation (S1-S11 & C1-C8)', () => {
       if (seenSince.length === 1) {
         await new Promise<void>((r) => {
           releaseFirst = r;
+          markFirstStarted();
         });
       }
       const resp: SyncResponse = {
@@ -485,7 +490,7 @@ describe('Phase 1 Review Remediation (S1-S11 & C1-C8)', () => {
     await engine.init();
 
     const p1 = engine.syncNow(false);
-    await new Promise((r) => setTimeout(r, 10));
+    await firstFetchStarted;
     const p2 = engine.syncNow(true);
     releaseFirst();
     await Promise.all([p1, p2]);
