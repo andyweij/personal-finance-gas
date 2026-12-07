@@ -741,6 +741,19 @@ export function initAiQuickEntry(ctx: UiContext): void {
     return true;
   }
 
+  function createEditButton(label: string, onClick: () => void): HTMLButtonElement {
+    const btn = button('', 'btn btn-sm ai-edit-btn', onClick);
+    const icon = document.createElement('span');
+    icon.className = 'ai-edit-btn-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = '✎';
+    const text = document.createElement('span');
+    text.textContent = label;
+    btn.appendChild(icon);
+    btn.appendChild(text);
+    return btn;
+  }
+
   function createEditField(labelText: string, control: HTMLInputElement | HTMLSelectElement, field: AiDraftEditField): HTMLElement {
     const wrap = document.createElement('label');
     wrap.className = 'ai-draft-edit-field';
@@ -1030,25 +1043,53 @@ export function initAiQuickEntry(ctx: UiContext): void {
       }
       for (const w of d.warnings) card.appendChild(div('ai-draft-warn', `⚠ ${w}`));
       if (warranty) card.appendChild(warranty.element);
-      const actions = div('ai-draft-actions');
-      actions.appendChild(
-        button('編輯', 'btn btn-outline btn-sm', () => startEditDraft(d, i, warranty, 'itemName'))
-      );
-      actions.appendChild(
-        button('移除', 'btn btn-outline btn-sm', () => {
-          if (busy) return;
-          removeDraft(d);
-          renderList();
-          if (!drafts.length) hint.textContent = '';
-        })
-      );
-      card.appendChild(actions);
+      if (drafts.length > 1) {
+        const actions = div('ai-draft-actions');
+        actions.appendChild(createEditButton('編輯', () => startEditDraft(d, i, warranty, 'itemName')));
+        actions.appendChild(
+          button('移除', 'btn btn-outline btn-sm', () => {
+            if (busy) return;
+            removeDraft(d);
+            renderList();
+            if (!drafts.length) hint.textContent = '';
+          })
+        );
+        card.appendChild(actions);
+      }
       list.appendChild(card);
     });
     const footer = div('ai-qe-footer');
     const saveAll = button(`全部記帳（${drafts.length} 筆）`, 'btn btn-primary btn-sm', () => void saveAllDrafts());
     saveAll.id = 'aiQuickEntrySaveAll';
     footer.appendChild(saveAll);
+    const anyEditing = drafts.some((d) => !d.split && editingDrafts.has(d));
+    const footerEdit = anyEditing
+      ? button('完成編輯', 'btn btn-sm ai-edit-btn is-active', () => {
+          if (busy) return;
+          if (commitAllOpenEdits()) renderList();
+        })
+      : createEditButton('編輯', () => {
+          if (busy || form!.dataset.submitting === '1' || !ensureDraftScope()) return;
+          if (drafts.length === 1) {
+            startEditDraft(drafts[0], 0, warrantyEditors.get(drafts[0]), 'itemName');
+            return;
+          }
+          const firstInlineIdx = drafts.findIndex((d) => !d.split);
+          if (firstInlineIdx < 0) {
+            startEditDraft(drafts[0], 0, warrantyEditors.get(drafts[0]), 'itemName');
+            return;
+          }
+          for (const d of drafts) {
+            if (!d.split) {
+              editingDrafts.add(d);
+              getPendingEdit(d);
+            }
+          }
+          renderList();
+          focusDraftField(firstInlineIdx, 'itemName', true);
+        });
+    footerEdit.id = 'aiQuickEntryEdit';
+    footer.appendChild(footerEdit);
     footer.appendChild(
       button('清除', 'btn btn-outline btn-sm', () => {
         if (busy) return;

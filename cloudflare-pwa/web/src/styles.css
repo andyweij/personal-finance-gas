@@ -4036,8 +4036,23 @@ body.memo-sheet-open { overflow: hidden; }
   .ai-draft-edit-field input,
   .ai-draft-edit-field select { font-size: 16px; }
 }
-.ai-qe-footer { display: flex; gap: 8px; }
-.ai-qe-footer .btn-primary { flex: 1; }
+.ai-qe-footer { display: flex; gap: 8px; align-items: stretch; }
+.ai-qe-footer .btn-primary { flex: 1; min-width: 0; }
+.ai-edit-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  background: var(--warning-soft); color: var(--warning);
+  border: 1px solid var(--warning-bar); font-weight: 600; flex: none;
+}
+.ai-edit-btn:hover, .ai-edit-btn:focus-visible {
+  background: color-mix(in srgb, var(--warning-bar) 22%, var(--surface));
+}
+.ai-edit-btn:active {
+  background: color-mix(in srgb, var(--warning-bar) 28%, var(--surface));
+}
+.ai-edit-btn.is-active {
+  background: var(--warning-bar); color: #FFFFFF; border-color: var(--warning-bar);
+}
+.ai-edit-btn-icon { font-size: 13px; line-height: 1; }
 
 /* v2.21.0: 水電分攤拍照帶入 */
 #utAiPhotoBtn[hidden] { display: none; }

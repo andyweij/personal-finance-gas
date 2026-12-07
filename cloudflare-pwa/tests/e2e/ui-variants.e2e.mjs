@@ -303,7 +303,7 @@ async function checkAiQuickEntry(page, variant) {
   await page.waitForSelector('#aiQuickEntryList .ai-draft-split', { timeout: 5000 }).catch(() => {});
   const splitText = await page.$eval('#aiQuickEntryList .ai-draft-split', (n) => n.textContent || '').catch(() => '');
   check(`${variant}: AI split draft shows 3-way split`, splitText.includes('3 人均分') && splitText.includes('小明') && splitText.includes('1,200'), splitText);
-  await page.click('#aiQuickEntryList [data-ai-draft] .ai-draft-actions button:first-child');
+  await page.click('#aiQuickEntryEdit');
   await page.waitForTimeout(250);
   const names = await page.$$eval('#modalBody .split-part-row input[type="text"]', (n) => n.map((i) => i.value));
   check(`${variant}: AI split 編輯 opens the 拆帳 form filled in`, names.join(',') === '小明,阿華', names.join(','));
