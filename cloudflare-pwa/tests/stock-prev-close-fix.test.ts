@@ -9,8 +9,8 @@ import { SyncEngine } from '../web/src/sync/syncEngine';
 import { createTestD1 } from './helpers/mockD1';
 
 describe('Stock previousClose & Live Price Consistency Fixes (v1.8.4)', () => {
-  it('#1 TWSE MIS z="-" uses bid/ask midpoint -> single bid/ask -> open -> Yahoo fallback, never silently returns previousClose y as live price', async () => {
-    // 1a. z === '-', both b and a present -> midpoint (1045 + 1055) / 2 = 1050
+  it('#1 TWSE MIS z="-" uses best bid -> ask only when no bid -> open -> Yahoo fallback, never silently returns previousClose y as live price', async () => {
+    // 1a. z === '-', both b and a present -> best bid 1045 (v2.44.1: a midpoint is usually not a valid tick)
     const fetchBidAsk: FetchLike = async (url) => {
       if (url.includes('mis.twse.com.tw')) {
         return new Response(
@@ -31,7 +31,7 @@ describe('Stock previousClose & Live Price Consistency Fixes (v1.8.4)', () => {
       return new Response('not found', { status: 404 });
     };
     const q1 = await fetchStockQuote('2330', fetchBidAsk, { subCategory: '台股', currency: 'TWD' });
-    expect(q1).toEqual({ price: 1050, previousClose: 1020 });
+    expect(q1).toEqual({ price: 1045, previousClose: 1020 });
 
     // 1b. z === '-', only b present (a is '-') -> best bid 1045
     const fetchBidOnly: FetchLike = async (url) => {

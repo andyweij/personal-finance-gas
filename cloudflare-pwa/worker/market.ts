@@ -706,15 +706,11 @@ function evaluateTwseMisEntries(entries: TwseMisEntry[]): TwseMisLookup {
       continue;
     }
 
-    // 2. When z === '-' (e.g., 5s snapshot without trade), try best bid/ask (b / a)
+    // 2. When z === '-' (e.g., 5s snapshot without trade), use the best bid (b).
+    // v2.44.1: no longer the bid/ask midpoint — a midpoint is usually not a valid tick (2180/2185 -> 2182.5,
+    // 28.70/28.75 -> 28.73). The best ask (a) is used only when there is no bid at all (e.g. locked limit-down).
     if (price === null) {
-      const bestBid = parseFirstMisBookPrice(entry?.b);
-      const bestAsk = parseFirstMisBookPrice(entry?.a);
-      if (bestBid !== null && bestAsk !== null) {
-        price = roundStockPrice((bestBid + bestAsk) / 2);
-      } else {
-        price = bestBid ?? bestAsk;
-      }
+      price = parseFirstMisBookPrice(entry?.b) ?? parseFirstMisBookPrice(entry?.a);
     }
 
     // 3. Fallback to opening price o
