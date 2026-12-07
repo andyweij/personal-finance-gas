@@ -1,6 +1,6 @@
 {
   "name": "personal-finance-cloudflare-pwa",
-  "version": "2.43.0",
+  "version": "2.43.1",
   "description": "金流嶼 — 個人現金流與資產負債管理系統 (Offline-First PWA + Cloudflare Workers + D1)",
   "private": true,
   "type": "module",

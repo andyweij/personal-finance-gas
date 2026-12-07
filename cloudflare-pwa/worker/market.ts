@@ -513,11 +513,41 @@ function parseFirstMisBookPrice(raw?: string): number | null {
   return null;
 }
 
+/**
+ * v2.43.1: result of one TWSE/TPEx MIS lookup. A miss carries a short machine-readable `reason` for Workers Logs and
+ * whether it was a source-level failure (`sourceDown`: HTTP error, network error, unreadable body) as opposed to a
+ * per-ticker skip (pre-market, closing auction, no trade yet...).
+ */
+export type TwseMisLookup =
+  | { quote: StockQuoteResult; reason?: undefined; sourceDown?: undefined }
+  | { quote: null; reason: string; sourceDown: boolean };
+
+/**
+ * v2.43.1: per-refresh circuit breaker for TWSE MIS. MIS often returns errors or empty payloads to datacenter IPs;
+ * once it fails at the source level (or returns an empty msgArray for several tickers in a row) the rest of the
+ * refresh goes straight to Yahoo Finance instead of waiting on MIS for every holding.
+ */
+export interface TwseMisCircuit {
+  open: boolean;
+  /** reason that tripped the breaker */
+  reason: string | null;
+  consecutiveEmpty: number;
+  /** tickers that skipped MIS because the breaker was open */
+  skipped: number;
+}
+
+/** Consecutive empty-msgArray responses (from different tickers) that trip the breaker. */
+export const TWSE_MIS_EMPTY_TRIP_COUNT = 2;
+
+export function createTwseMisCircuit(): TwseMisCircuit {
+  return { open: false, reason: null, consecutiveEmpty: 0, skipped: 0 };
+}
+
 async function fetchTwseMisQuote(
   code: string,
   preferredExchange: 'tse' | 'otc' | undefined,
   fetchImpl: FetchLike
-): Promise<StockQuoteResult | null> {
+): Promise<TwseMisLookup> {
   const exCh =
     preferredExchange === 'tse'
       ? `tse_${code}.tw`
@@ -529,8 +559,10 @@ async function fetchTwseMisQuote(
     const res = await fetchImpl(twseUrl, {
       headers: { Accept: 'application/json', 'User-Agent': MARKET_USER_AGENT },
     });
-    if (!res.ok) return null;
-    const json = (await res.json()) as {
+    if (!res.ok) return { quote: null, reason: `http_${res.status}`, sourceDown: true };
+    let json: {
+      rtcode?: string;
+      rtmessage?: string;
       msgArray?: Array<{
         z?: string;
         y?: string;
@@ -542,11 +574,22 @@ async function fetchTwseMisQuote(
         ip?: string;
       }>;
     };
-    const entries = json?.msgArray || [];
+    try {
+      json = await res.json();
+    } catch {
+      return { quote: null, reason: 'invalid_json', sourceDown: true };
+    }
+    const entries = Array.isArray(json?.msgArray) ? json.msgArray : [];
+    if (!entries.length) {
+      const rt = [json?.rtcode, json?.rtmessage].filter(Boolean).map(String).join(' ').slice(0, 60);
+      return { quote: null, reason: rt ? `empty_msgArray(rtcode=${rt})` : 'empty_msgArray', sourceDown: false };
+    }
+    const skips: string[] = [];
     for (const entry of entries) {
       // F2: Skip delayed open/close auction snapshots (ip='4' 暫緩收盤, ip='5' 暫緩開盤) -> fall back to Yahoo
       const ipStr = typeof entry?.ip === 'string' ? entry.ip.trim() : '';
       if (ipStr === '4' || ipStr === '5') {
+        skips.push(`delayed_auction(ip=${ipStr})`);
         continue;
       }
 
@@ -554,6 +597,7 @@ async function fetchTwseMisQuote(
       const tStr = typeof entry?.t === 'string' ? entry.t.trim() : '';
       const hasValidTime = /^\d{2}:\d{2}:\d{2}$/.test(tStr);
       if (hasValidTime && tStr < '09:00:00') {
+        skips.push('pre_market');
         continue;
       }
 
@@ -578,11 +622,14 @@ async function fetchTwseMisQuote(
         // Confirmed post-close zero-volume trading day: flat close at previousClose y (0% change)
         if (hasValidTime && tStr >= '13:30:00' && validY !== null) {
           return {
-            price: validY,
-            previousClose: validY,
+            quote: {
+              price: validY,
+              previousClose: validY,
+            },
           };
         }
         // Intraday with zero trades so far: do not fabricate a price from resting quotes -> let Yahoo take over
+        skips.push('zero_volume_intraday');
         continue;
       }
 
@@ -591,6 +638,7 @@ async function fetchTwseMisQuote(
       // F2/F3: From the closing call auction (13:25) onwards, resting bid/ask are trial or leftover quotes, not
       // traded prices. Without a trade price, let Yahoo (daily close) take over instead of writing a midpoint.
       if (price === null && hasValidTime && tStr >= '13:25:00') {
+        skips.push('closing_auction_no_trade');
         continue;
       }
 
@@ -613,21 +661,27 @@ async function fetchTwseMisQuote(
       // 4. Never fall back to previousClose y as live price — return null so Yahoo Finance takes over
       if (price !== null && price > 0) {
         return {
-          price,
-          previousClose: validY,
+          quote: {
+            price,
+            previousClose: validY,
+          },
         };
       }
+      skips.push('no_price');
     }
-  } catch {
-    // Fall through to Yahoo Finance
+    return { quote: null, reason: [...new Set(skips)].join(',') || 'no_price', sourceDown: false };
+  } catch (err) {
+    const name = err instanceof Error ? err.name || 'Error' : 'Error';
+    return { quote: null, reason: `network_error(${name})`, sourceDown: true };
   }
-  return null;
 }
 
 export async function fetchStockQuote(
   rawTicker: string,
   fetchImpl: FetchLike = fetch,
-  hint?: TickerHint
+  hint?: TickerHint,
+  /** v2.43.1: shared across one refresh so a failing MIS is skipped for the remaining tickers */
+  misCircuit?: TwseMisCircuit
 ): Promise<StockQuoteResult | null> {
   const norm = normalizeMarketTicker(rawTicker, hint);
   if (!norm) return null;
@@ -643,10 +697,32 @@ export async function fetchStockQuote(
 
   // Taiwan market: Primary TWSE/TPEx MIS -> Fallback Yahoo Finance (.TW / .TWO)
   if (TW_NUMERIC_CODE_RE.test(norm.code)) {
-    const twseQuote = await fetchTwseMisQuote(norm.code, norm.twseExchange, fetchImpl);
-    if (twseQuote !== null) return twseQuote;
-    // v1.12.1: record the fallback so a wrong quote can be traced to its source in Workers Logs
-    console.warn(`[market] ${norm.code}: TWSE MIS returned no usable quote; falling back to Yahoo Finance`);
+    if (misCircuit?.open) {
+      // v2.43.1: MIS already failed at the source in this refresh — go straight to Yahoo without another warning
+      misCircuit.skipped += 1;
+    } else {
+      const mis = await fetchTwseMisQuote(norm.code, norm.twseExchange, fetchImpl);
+      if (mis.quote !== null) {
+        if (misCircuit) misCircuit.consecutiveEmpty = 0;
+        return mis.quote;
+      }
+      // v1.12.1: record the fallback so a wrong quote can be traced to its source in Workers Logs
+      // v2.43.1: include why MIS was not usable
+      console.warn(
+        `[market] ${norm.code}: TWSE MIS returned no usable quote (reason=${mis.reason}); falling back to Yahoo Finance`
+      );
+      if (misCircuit) {
+        const isEmpty = mis.reason.startsWith('empty_msgArray');
+        misCircuit.consecutiveEmpty = isEmpty ? misCircuit.consecutiveEmpty + 1 : 0;
+        if (mis.sourceDown || misCircuit.consecutiveEmpty >= TWSE_MIS_EMPTY_TRIP_COUNT) {
+          misCircuit.open = true;
+          misCircuit.reason = mis.reason;
+          console.warn(
+            `[market] TWSE MIS disabled for the rest of this refresh (reason=${mis.reason}); remaining Taiwan tickers use Yahoo Finance directly`
+          );
+        }
+      }
+    }
   }
 
   const yfPrimary = await fetchYahooChartQuote(norm.yahooSymbol, fetchImpl);
@@ -864,6 +940,8 @@ export async function refreshMarketData(
 
   // Deduplicate quote lookups across users/holdings/watchlist using canonical market:symbol key
   const quoteCache = new Map<string, StockQuoteResult | null>();
+  // v2.43.1: one MIS circuit breaker per refresh invocation
+  const misCircuit = createTwseMisCircuit();
   const updatedTickers: Array<{ id: string; ticker: string; price: number; previousClose?: number }> = [];
   const failedTickers: string[] = [];
   let deferredCount = 0;
@@ -901,7 +979,7 @@ export async function refreshMarketData(
         deferredCount += 1;
         continue;
       }
-      quote = await fetchStockQuote(item.ticker, fetchImpl, hint);
+      quote = await fetchStockQuote(item.ticker, fetchImpl, hint, misCircuit);
       quoteCache.set(cacheKey, quote);
     }
 
@@ -954,6 +1032,12 @@ export async function refreshMarketData(
     } else {
       failedTickers.push(item.ticker);
     }
+  }
+
+  if (misCircuit.open && misCircuit.skipped > 0) {
+    console.log(
+      `[market] TWSE MIS skipped for ${misCircuit.skipped} Taiwan ticker(s) in this refresh (reason=${misCircuit.reason})`
+    );
   }
 
   // v1.8.13 review: stamp every attempted asset (success or failure) in ONE batch so the next run starts with the
