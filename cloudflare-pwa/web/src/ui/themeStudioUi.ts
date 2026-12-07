@@ -148,7 +148,8 @@ function renderAppIconPicker(region: HTMLElement): void {
     image.width = 56;
     image.height = 56;
     const name = document.createElement('span');
-    name.textContent = APP_ICONS[icon].name;
+    // 「陳平安・手繪」→ two lines, so narrow cards don't break mid-word
+    name.textContent = APP_ICONS[icon].name.replace('・', '\n');
     card.appendChild(image);
     card.appendChild(name);
     return { icon, card };

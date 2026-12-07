@@ -1,5 +1,5 @@
 /**
- * v2.48.0 App 圖示：每台裝置可選主畫面圖示（經典／小平安／栗栗／陳平安）。
+ * v2.48.0 App 圖示：每台裝置可選主畫面圖示（經典／小平安／栗栗／陳平安；v2.48.1 加入三款手繪風）。
  *
  * 主畫面圖示由系統在「加入主畫面」那一刻存下，網頁之後無法改掉已加入的圖示，所以這裡只負責
  * 讓頁面上的 apple-touch-icon、favicon 與 manifest 指向選好的那一款；使用者要刪除捷徑再重新加入才會換。
@@ -17,6 +17,9 @@ export const APP_ICONS = {
   pug: { name: '小平安', dir: '/icons/app/pug', manifest: '/manifest-pug.webmanifest' },
   shiba: { name: '栗栗', dir: '/icons/app/shiba', manifest: '/manifest-shiba.webmanifest' },
   chen: { name: '陳平安', dir: '/icons/app/chen', manifest: '/manifest-chen.webmanifest' },
+  'pug-paint': { name: '小平安・手繪', dir: '/icons/app/pug-paint', manifest: '/manifest-pug-paint.webmanifest' },
+  'shiba-paint': { name: '栗栗・手繪', dir: '/icons/app/shiba-paint', manifest: '/manifest-shiba-paint.webmanifest' },
+  'chen-paint': { name: '陳平安・手繪', dir: '/icons/app/chen-paint', manifest: '/manifest-chen-paint.webmanifest' },
 } as const;
 
 export type AppIcon = keyof typeof APP_ICONS;

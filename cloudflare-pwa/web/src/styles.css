@@ -4682,6 +4682,7 @@ body { isolation: isolate; }
   font-size: 12px;
   cursor: pointer;
 }
+.app-icon-card span { white-space: pre-line; line-height: 1.3; }
 .app-icon-card img { width: 52px; height: 52px; border-radius: 12px; object-fit: cover; background: var(--surface-alt); }
 .app-icon-card.active { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
 .app-icon-steps { display: grid; gap: 6px; }

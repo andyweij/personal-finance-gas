@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.48.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.48.1';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0036';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0036';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.48.1：「App 圖示」新增三款手繪風：小平安・手繪、栗栗・手繪、陳平安・手繪。主畫面圖示一樣要刪除後重新加入才會更換。不需要資料庫遷移。',
+
   'v2.48.0：設定「外觀與個人主題」新增「App 圖示」，可在金流嶼經典、小平安、栗栗、陳平安四款中選擇（只套用在這台裝置）。瀏覽器分頁圖示會立即更換；主畫面圖示需要刪除後重新加入才會換，iPhone 可用「複製加入主畫面連結」在 Safari 開啟後加入。不需要資料庫遷移。',
 
   'v2.47.2：修正 AI 記帳草稿就地編輯時，若金額填 0 仍未按「完成」，下方記帳表單會被瀏覽器擋下無法送出；修正陳平安主題第一次離線開鎖屏時頭像載入失敗，之後連上網也一直只顯示「安」字印章，現在再次開啟鎖屏會自動重新載入。不需要資料庫遷移。',
