@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.43.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.43.1';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0036';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0036';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.43.1：更新股價時，若證交所即時行情在這次刷新中整體無法使用（連線失敗或回傳空資料），其餘台股直接改用 Yahoo Finance，不再每檔都先等證交所，刷新更快；伺服器日誌會記下證交所報價無法使用的原因，方便排查。不需要資料庫遷移。',
+
   'v2.43.0：新增「年度回顧長圖（Yearly Wrapped）」，可離線產出 1080×1920 淺／深色故事長圖，呈現全年儲蓄率與跨年變化、淨資產成長、年度現金股息與覆蓋消費天數、無消費總天數、前五大消費分類、最常記品項 Top 3、年度最大 #專案與夥伴評語，預設隱藏絕對金額安心分享。',
 
   'v2.42.0：新增「刷卡選卡小幫手」：信用卡可設定多條回饋規則（適用分類／店名關鍵字、回饋 %、每期刷卡上限或回饋上限、依結帳週期或日曆月重算）。記帳時 0ms 即時推薦最優未滿額卡片（滿額自動退回保底、平手時優先推薦免息期最長卡片），並提供「選卡速查表」模擬排行與本期額度進度條。需執行資料庫遷移 0036。',
