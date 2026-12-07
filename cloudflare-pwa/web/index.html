@@ -8,12 +8,12 @@
   <meta name="apple-mobile-web-app-title" content="金流嶼" />
   <meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
-  <!-- v2.12.0 外觀：在畫面出來前套用淺色／深色設定（CSP 不允許 inline script） -->
+  <link rel="manifest" id="appManifestLink" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" id="appleTouchIconLink" sizes="180x180" href="/icons/apple-touch-icon.png" />
+  <link rel="icon" id="faviconPngLink" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <link rel="icon" id="faviconSvgLink" type="image/svg+xml" href="/icons/icon.svg" />
+  <!-- v2.12.0 外觀：在畫面出來前套用淺色／深色設定與 App 圖示（CSP 不允許 inline script；要放在圖示連結之後） -->
   <script src="/theme-init.js"></script>
-  <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
-  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
-  <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
   <title>金流嶼 | 離線優先個人現金流與資產</title>
 </head>
 <body>

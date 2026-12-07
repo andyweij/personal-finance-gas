@@ -27,8 +27,9 @@ function swPrecachePlugin(): Plugin {
       const files = walk(outDir)
         .map((f) => relative(outDir, f).split('\\').join('/'))
         // v2.20.0: other pet partners (web/public/pet/<skin>/) are optional — the app preloads the chosen one's
-        // sprites, which the Service Worker caches at runtime, so pug-only users don't download them all
-        .filter((f) => !EXCLUDE.has(f) && !f.endsWith('.map') && !/^pet\/[^/]+\//.test(f))
+        // sprites, which the Service Worker caches at runtime, so pug-only users don't download them all.
+        // v2.48.0: optional App icons (icons/app/) and their manifests are only fetched when chosen.
+        .filter((f) => !EXCLUDE.has(f) && !f.endsWith('.map') && !/^pet\/[^/]+\//.test(f) && !/^icons\/app\//.test(f) && !/^manifest-.+\.webmanifest$/.test(f))
         .sort();
       const hash = createHash('sha256');
       for (const f of [...files, 'index.html']) {

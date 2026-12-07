@@ -4668,6 +4668,26 @@ body { isolation: isolate; }
 }
 .theme-pack-card.active { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
 .theme-pack-swatch { display: grid; place-items: center; min-height: 48px; border-radius: 7px; font-size: 21px; }
+.app-icon-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.app-icon-card {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.app-icon-card img { width: 52px; height: 52px; border-radius: 12px; object-fit: cover; background: var(--surface-alt); }
+.app-icon-card.active { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.app-icon-steps { display: grid; gap: 6px; }
+.app-icon-steps summary { cursor: pointer; font-weight: 600; }
+.app-icon-steps p { margin: 4px 0; font-size: 12px; }
+.app-icon-steps .btn { justify-self: start; }
 .theme-control, .theme-switch, .theme-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .theme-control select { flex: 1; min-height: 36px; color: var(--text); border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .theme-control input[type="range"] { flex: 1; min-width: 80px; accent-color: var(--primary); }
