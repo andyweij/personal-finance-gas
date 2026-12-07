@@ -20,7 +20,7 @@ export interface NormalizedMarketTicker {
   twseExchange?: 'tse' | 'otc';
 }
 
-const MARKET_USER_AGENT = 'Mozilla/5.0 (compatible; PersonalFinancePWA/1.5)';
+export const MARKET_USER_AGENT = 'Mozilla/5.0 (compatible; PersonalFinancePWA/1.5)';
 
 const US_EXCHANGE_PREFIX_RE = /^(?:US|NASDAQ|NYSE|NYSEARCA|ARCA|AMEX|BATS|CBOE|OTCMKTS|OTCBB):(.+)$/;
 const TW_TSE_PREFIX_RE = /^(?:TPE|TWSE|TW):([A-Z0-9]+)$/;

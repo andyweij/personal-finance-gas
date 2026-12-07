@@ -63,6 +63,7 @@ import {
 } from './automation';
 import { countD1Queries } from './d1Budget';
 import { createBudgetedFetch, refreshMarketData } from './market';
+import { runTwseMisDiagnostics } from './twseDiag'; // TEMPORARY: 診斷用，確認後刪除
 import { D1_QUERIES_PER_INVOCATION_FREE } from '../shared/constants';
 
 function parsePositiveInt(v: unknown): number | undefined {
@@ -967,6 +968,14 @@ export function createApp() {
       shouldStop: () => counter.used() + 2 > d1Budget,
     });
     return c.json({ ok: true, ...result });
+  });
+
+  // ⚠️ TEMPORARY DIAGNOSTIC ENDPOINT — 實測 Workers 能否連到證交所 MIS（盤中一律 HTTP 520 的問題）。
+  // 只回 JSON、不寫資料庫、不轉送使用者的任何標頭。確認結果後請刪除這個路由、worker/twseDiag.ts
+  // 與 tests/twse-mis-diag.test.ts。
+  app.get('/api/market/diag-twse', requireAuth, async (c) => {
+    const report = await runTwseMisDiagnostics((input, init) => fetch(input, init));
+    return c.json(report);
   });
 
   // Data Portability: JSON Export/Import & GAS CSV Import (strictly scoped to authUser.id)
