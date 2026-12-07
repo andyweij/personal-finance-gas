@@ -5,7 +5,7 @@ export const THEME_PACKS = {
   classic: { name: '金流嶼經典', mark: '🌊', color: '#4E8FE6', title: '金流嶼已鎖定' },
   pug: { name: '小平安・暖奶咖', mark: '🐾', color: '#C87A41', title: '小平安・守護中' },
   shiba: { name: '栗栗・櫻柴日和', mark: '🌸', color: '#E05A7A', title: '栗栗・守護中' },
-  chen: { name: '陳平安・劍來水墨', mark: '⚔️', color: '#1F6E5C', title: '泥瓶巷草堂・劍陣護院' },
+  chen: { name: '陳平安・劍來水墨', mark: '⚔️', color: '#1F6E5C', title: '歲歲平、歲歲安、歲歲平安' },
 } as const;
 
 export type ThemePack = keyof typeof THEME_PACKS;
