@@ -10,6 +10,9 @@ import {
   applyWallpaperAdjustments, readWallpaperConfig, storeWallpaperConfig,
 } from './themeMediaPrefs';
 import { getCurrentUiVariant } from './uiVariant';
+import {
+  APP_ICONS, APP_ICON_IDS, appIconAssets, appIconInstallUrl, applyAppIcon, readAppIcon, writeAppIcon,
+} from './appIconLogic';
 import { THEME_OPTIONS, readTheme, writeTheme } from './themeLogic';
 import {
   STICKER_PACK_KEY, THEME_PACK_BAR_COLORS, THEME_PACK_IDS, THEME_PACK_KEY, THEME_PACKS, readStickerPack, readThemePack, writeAppearanceValue,
@@ -108,6 +111,83 @@ function syncOpenLockPreview(region: HTMLElement): void {
   if (content) buildLockPreviewContent(content);
 }
 
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** v2.48.0: App 圖示（主畫面圖示要刪除捷徑再重新加入才會換） */
+function renderAppIconPicker(region: HTMLElement): void {
+  heading(region, 'App 圖示');
+  const note = document.createElement('p');
+  note.className = 'muted';
+  note.textContent = '主畫面上的圖示是加入時就固定的：選好後，要把主畫面上的金流嶼刪除再重新加入才會換成新圖示（瀏覽器分頁的小圖示會馬上換）。';
+  region.appendChild(note);
+
+  const grid = document.createElement('div');
+  grid.className = 'app-icon-grid';
+  grid.setAttribute('role', 'group');
+  grid.setAttribute('aria-label', 'App 圖示');
+  const cards = APP_ICON_IDS.map((icon) => {
+    const card = addButton(grid, '', () => {
+      writeAppIcon(icon);
+      applyAppIcon(document, icon);
+      sync();
+      showToast(`已選擇「${APP_ICONS[icon].name}」圖示，重新加入主畫面後生效`, 'success');
+    });
+    card.className = 'app-icon-card';
+    const image = document.createElement('img');
+    image.src = appIconAssets(icon).icon192;
+    image.alt = '';
+    image.loading = 'lazy';
+    image.decoding = 'async';
+    image.width = 56;
+    image.height = 56;
+    const name = document.createElement('span');
+    name.textContent = APP_ICONS[icon].name;
+    card.appendChild(image);
+    card.appendChild(name);
+    return { icon, card };
+  });
+  region.appendChild(grid);
+
+  const steps = document.createElement('details');
+  steps.className = 'app-icon-steps';
+  const summary = document.createElement('summary');
+  summary.textContent = '怎麼重新加入主畫面？';
+  steps.appendChild(summary);
+  for (const line of [
+    '重新加入前，先確認資料已同步（離線時記的帳還沒上傳的話，刪除 App 可能會一起刪掉）。',
+    'iPhone／iPad：主畫面 App 和 Safari 的資料是分開的。按下方「複製加入主畫面連結」，在 Safari 貼上開啟，再按「分享 → 加入主畫面」。新加入的 App 需要重新登入一次。',
+    'Android：Chrome 之後開啟時可能會自動詢問是否更新圖示；沒有的話，移除 App 後用 Chrome 開啟網站，從選單「加到主畫面」重新安裝。部分手機可能仍顯示原本的圖示。',
+  ]) {
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.textContent = line;
+    steps.appendChild(p);
+  }
+  const copy = addButton(steps, '複製加入主畫面連結', () => {
+    const url = appIconInstallUrl(location.origin, readAppIcon());
+    void copyText(url).then((ok) => showToast(ok ? '已複製連結，請在 Safari 貼上開啟' : `請手動複製：${url}`, ok ? 'success' : undefined));
+  });
+  copy.className = 'btn btn-outline btn-sm';
+  region.appendChild(steps);
+
+  function sync(): void {
+    const current = readAppIcon();
+    for (const { icon, card } of cards) {
+      card.classList.toggle('active', icon === current);
+      card.setAttribute('aria-pressed', String(icon === current));
+      card.setAttribute('aria-label', `${APP_ICONS[icon].name} App 圖示`);
+    }
+  }
+  sync();
+}
+
 export function renderThemeStudio(region: HTMLElement): void {
   heading(region, '外觀與個人主題');
   const note = document.createElement('p');
@@ -154,6 +234,8 @@ export function renderThemeStudio(region: HTMLElement): void {
   });
   region.appendChild(cards);
   const preview = addButton(region, '預覽鎖屏效果', () => toggleLockPreview(region, preview));
+
+  renderAppIconPicker(region);
 
   const mix = document.createElement('label');
   mix.className = 'theme-control';

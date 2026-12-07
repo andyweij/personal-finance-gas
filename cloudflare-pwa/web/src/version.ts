@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.47.2';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.48.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0036';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0036';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.48.0：設定「外觀與個人主題」新增「App 圖示」，可在金流嶼經典、小平安、栗栗、陳平安四款中選擇（只套用在這台裝置）。瀏覽器分頁圖示會立即更換；主畫面圖示需要刪除後重新加入才會換，iPhone 可用「複製加入主畫面連結」在 Safari 開啟後加入。不需要資料庫遷移。',
+
   'v2.47.2：修正 AI 記帳草稿就地編輯時，若金額填 0 仍未按「完成」，下方記帳表單會被瀏覽器擋下無法送出；修正陳平安主題第一次離線開鎖屏時頭像載入失敗，之後連上網也一直只顯示「安」字印章，現在再次開啟鎖屏會自動重新載入。不需要資料庫遷移。',
 
   'v2.47.1：AI 記帳預覽卡升級：將「編輯」按鈕換上醒目的暖橘識別色並移至「全部記帳」同一排（單筆草稿不再擠在帳戶按鈕下方），點品項名稱、金額、分類、日期或「編輯」皆可直接在卡片內就地修改品名、金額、幣別、類型、分類、日期與備註；修改中直接按「全部記帳」也會自動驗證並套用，亦保留「帶入表單」供進階填寫。不需要資料庫遷移。',
