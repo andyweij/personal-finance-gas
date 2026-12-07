@@ -280,6 +280,16 @@ async function checkAiQuickEntry(page, variant) {
   check(`${variant}: AI drafts previewed`, cards.length === 2, String(cards.length));
   check(`${variant}: Enter in the AI box does not submit the entry form`, cards.length === 2 && cards[0].includes('AI測試拉麵'));
   check(`${variant}: unknown category flagged`, cards[1]?.includes('改為其他') === true, cards[1]);
+  // v2.47.1: tap item name on the first draft to edit inline and commit via 完成
+  await page.click('#aiQuickEntryList [data-ai-draft="0"] .ai-draft-name');
+  await page.fill('#aiQuickEntryList [data-ai-draft="0"] [data-draft-field="itemName"]', 'AI測試豚骨拉麵');
+  await page.fill('#aiQuickEntryList [data-ai-draft="0"] [data-draft-field="amount"]', '1350');
+  await page.locator('#aiQuickEntryList [data-ai-draft="0"] .ai-draft-actions button', { hasText: '完成' }).click();
+  const editedCard = await page.$eval('#aiQuickEntryList [data-ai-draft="0"]', (n) => n.textContent || '');
+  check(`${variant}: AI draft inline edit updates name and amount`, editedCard.includes('AI測試豚骨拉麵') && editedCard.includes('1,350'), editedCard);
+  // v2.47.1: editing amount on the second draft and clicking 全部記帳 directly auto-commits
+  await page.click('#aiQuickEntryList [data-ai-draft="1"] .ai-draft-amount');
+  await page.fill('#aiQuickEntryList [data-ai-draft="1"] [data-draft-field="amount"]', '260');
   await page.click('#aiQuickEntrySaveAll');
   await page.waitForTimeout(400);
   check(`${variant}: AI drafts cleared after saving`, (await page.$$eval('#aiQuickEntryList [data-ai-draft]', (n) => n.length)) === 0);
@@ -456,6 +466,8 @@ async function checkWarrantyMemo(page, variant) {
   await cards.filter({ hasText: '保固測試螢幕' }).getByRole('checkbox').uncheck();
   if (variant === 'classic') {
     await camera.getByRole('button', { name: '編輯', exact: true }).click();
+    const editingCard = page.locator('#aiQuickEntryList [data-ai-draft].is-editing');
+    await editingCard.getByRole('button', { name: '帶入表單', exact: true }).click();
     check('classic: draft edit carries the warranty editor into the entry form',
       await page.locator('#expenseForm > .ai-warranty').getByLabel('Memo 標題').inputValue() === '相機保固已確認');
     await page.click('#submitBtn');
