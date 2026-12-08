@@ -237,6 +237,39 @@ describe('v2.51.0 草稿轉換與確定性 ID 往返', () => {
     expect(d2.categorySource).toBe('history');
   });
 
+  it("field 為 'itemName' 的規則能依精簡店名命中發票（即使第一個品項是商品名稱），且 renameTo 仍生效", () => {
+    const raw = new Uint8Array(readFileSync(resolve(fixturesDir, 'mof-pipe-utf8.csv')));
+    const { records } = parseEInvoiceCsv(raw);
+    const cats = buildCats();
+
+    // records[0] 賣方為「全聯實業股份有限公司」，第一筆明細是商品名稱而非「全聯」
+    expect(records[0].sellerName).toBe('全聯實業股份有限公司');
+    expect(records[0].items[0]?.name).not.toContain('全聯');
+
+    const itemNameRules: CategoryRule[] = [
+      {
+        id: 'r-px-item',
+        keyword: '全聯',
+        field: 'itemName',
+        type: CASHFLOW_TYPES.DAILY_EXPENSE,
+        category: '日用品',
+        renameTo: '全聯超市',
+        enabled: true,
+      },
+    ];
+
+    const draft = toCashFlowDraft(records[0], itemNameRules, {
+      categoriesByType: cats,
+      historyLogs: [],
+      activeLedgerId: DEFAULT_LEDGER_ID,
+      todayYmd: '2026-12-08',
+    });
+    expect(draft.categorySource).toBe('rule');
+    expect(draft.matchedRuleId).toBe('r-px-item');
+    expect(draft.category).toBe('日用品');
+    expect(draft.itemName).toBe('全聯超市');
+  });
+
   it('einvoiceRecordId 與 parseEinvoiceRecordId 往返一致（含 default 與 UUID 帳本，長度 ≤ 64）', () => {
     const idDefault = einvoiceRecordId('default', 'ab12345678');
     expect(idDefault).toBe('einv-default-AB12345678');

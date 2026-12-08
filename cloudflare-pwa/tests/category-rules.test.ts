@@ -311,4 +311,55 @@ describe('v2.50.0 Worker + D1 同步與 0037 向後相容', () => {
     await importFullSnapshot(db, UID, { settings: { ...afterLegacy.settings, categoryRules: [importedRule] } }, 'replace');
     expect((await exportFullSnapshot(db, UID)).settings.categoryRules).toEqual([importedRule]);
   });
+
+  it('JSON 備份還原遇到分類已被刪除的失效規則時，replace 與 merge 模式皆可成功還原並保留規則', async () => {
+    const db = createTestD1();
+    const initial = await exportFullSnapshot(db, UID);
+
+    // 先建立自訂分類「寵物」與對應規則，之後備份檔裡「寵物」分類已被移除
+    const invalidatedRule = mkRule({
+      id: 'r-pet-invalidated',
+      keyword: '寵物店',
+      type: CASHFLOW_TYPES.DAILY_EXPENSE,
+      category: '寵物',
+    });
+    const validRule = mkRule({
+      id: 'r-valid',
+      keyword: '全聯',
+      type: CASHFLOW_TYPES.DAILY_EXPENSE,
+      category: '日用品',
+    });
+
+    // 1. replace 模式：customCategories 為 {}，但仍含指向「寵物」的失效規則 → 不得拋錯，完整還原
+    await importFullSnapshot(
+      db,
+      UID,
+      {
+        settings: {
+          ...initial.settings,
+          customCategories: {},
+          categoryRules: [invalidatedRule, validRule],
+        },
+      },
+      'replace'
+    );
+    const afterReplace = await exportFullSnapshot(db, UID);
+    expect(afterReplace.settings.categoryRules).toEqual([invalidatedRule, validRule]);
+
+    // 2. merge 模式：同樣不得拋錯，且規則完整保留
+    await importFullSnapshot(
+      db,
+      UID,
+      {
+        settings: {
+          ...afterReplace.settings,
+          customCategories: {},
+          categoryRules: [invalidatedRule],
+        },
+      },
+      'merge'
+    );
+    const afterMerge = await exportFullSnapshot(db, UID);
+    expect(afterMerge.settings.categoryRules).toEqual([invalidatedRule]);
+  });
 });

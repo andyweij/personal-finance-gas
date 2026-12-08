@@ -81,7 +81,7 @@ cp wrangler.toml.example wrangler.toml
 ```
 打開 `wrangler.toml`，將 `REPLACE_WITH_YOUR_D1_DATABASE_ID` 換成剛剛取得的 `database_id`（`wrangler.toml` 已列入 `.gitignore`，不會外洩）。
 
-> **既有部署升級至 `v2.49.0+` 注意**：請確認你的 `wrangler.toml` 內 `[assets]` 區塊已將 `run_worker_first` 改為 `["/api/*", "/share-target"]`，讓 Service Worker 尚未接管時的分享 POST 能由 Worker 後援安全導向回 App。
+> **既有部署升級至 `v2.49.0+` 注意**：請確認你的 `wrangler.toml` 內 `[assets]` 區塊已將 `run_worker_first` 改為 `["/api/*", "/share-target"]`，讓 Service Worker 尚未接管時的分享 POST 能由 Worker 後援安全導向回 App。若透過 GitHub Actions 並設定了 `WRANGLER_TOML` Secret 部署，請一併更新該 Secret 內的 `run_worker_first`（工作流程會直接寫入 Secret 的完整內容，不會讀取 `wrangler.toml.example`）。
 
 ### 3. 套用資料庫 Schema（Migration）
 ```bash

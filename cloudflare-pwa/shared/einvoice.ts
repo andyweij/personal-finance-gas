@@ -552,12 +552,13 @@ export function toCashFlowDraft(
   const simplified = simplifySellerName(r.sellerName);
   const firstItem = r.items[0]?.name?.trim() || '';
   const itemsText = r.items.map((it) => it.name).join('、');
+  const defaultItemName = simplified || r.sellerName || firstItem || r.invoiceNo;
 
-  // 1. 優先套用 Pkg B 自動分類規則（同時比對精簡店名/第一項品名、原始店名與品項明細）
+  // 1. 優先套用 Pkg B 自動分類規則（itemName 與寫入流水帳的預設品名一致，原始店名放 storeName、品項明細放 note）
   const ruleHit = matchCategoryRule(
     rules,
     {
-      itemName: firstItem || simplified || r.sellerName,
+      itemName: defaultItemName,
       storeName: r.sellerName,
       note: itemsText,
     },
@@ -569,7 +570,7 @@ export function toCashFlowDraft(
     ctx.categoriesByType[CASHFLOW_TYPES.DAILY_EXPENSE]?.includes('其他')
       ? '其他'
       : ctx.categoriesByType[CASHFLOW_TYPES.DAILY_EXPENSE]?.[0] || '其他';
-  let itemName = simplified || r.sellerName || firstItem || r.invoiceNo;
+  let itemName = defaultItemName;
   let categorySource: EInvoiceDraft['categorySource'] = 'unclassified';
   let matchedRuleId: string | undefined;
 

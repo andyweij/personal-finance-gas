@@ -4657,12 +4657,9 @@ export async function importFullSnapshot(
     const projectBudgets = validateProjectBudgetsInput(
       data.settings.projectBudgets ?? (mode === 'replace' ? [] : currentSettings.projectBudgets)
     );
-    const categoryRules =
-      data.settings.categoryRules !== undefined
-        ? validateCategoryRulesInput(data.settings.categoryRules, customCategories)
-        : mode === 'replace'
-          ? []
-          : normalizeCategoryRules(currentSettings.categoryRules);
+    const categoryRules = normalizeCategoryRules(
+      data.settings.categoryRules ?? (mode === 'replace' ? [] : currentSettings.categoryRules)
+    );
     const enabledCurrencies = normalizeEnabledCurrencies(
       data.settings.enabledCurrencies ?? (mode === 'replace' ? ['TWD', 'USD'] : currentSettings.enabledCurrencies)
     );
