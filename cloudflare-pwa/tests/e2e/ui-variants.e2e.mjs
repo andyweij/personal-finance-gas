@@ -1174,13 +1174,17 @@ async function checkInsightsCard(page, variant) {
       await page.click('#logSubtabBar [data-log-sub="entry"]');
     } else {
       await page.click('#simpleAddBtn');
+      await page.waitForFunction(() => document.getElementById('quickAddBackdrop')?.classList.contains('open') === true);
     }
     await page.click(classic ? '#logTypeChips [data-type="日常花費"]' : '#qaTypeSeg [data-qa-type="日常花費"]');
     await page.fill('#itemNameInput', '重複測試咖啡');
     await page.fill('#amountInput', '188');
     await page.click('#submitBtn');
-    await page.waitForFunction(() => document.querySelector('#toast')?.textContent?.includes('重複測試咖啡'));
-    await closeOverlays(page);
+    // 提交成功後 itemNameInput 會清空，簡潔版會透過 finance:entry-saved 自動關閉記一筆面板
+    await page.waitForFunction(() => document.getElementById('itemNameInput')?.value === '');
+    if (!classic) {
+      await page.waitForFunction(() => document.getElementById('quickAddBackdrop')?.classList.contains('open') !== true);
+    }
   };
   await addDup();
   await addDup();
