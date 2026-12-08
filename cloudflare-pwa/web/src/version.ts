@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.51.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.52.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0037';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0037';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.52.0：新增「異常與漲價留意」（100% 本機離線偵測，不推播、不上傳）：自動辨識疑似重複記帳（含跨帳本重複電子發票）、固定費用漲價／變動、日常花費分類暴增（已設子預算的分類不重複提醒，含月初保護）與大額單筆支出；顯示於簡潔版首頁與經典版總覽頂部，點擊直達對應流水帳明細，重複項目支援選刪其中一筆（含樂觀鎖與權限檢查），忽略清單與規則開關皆獨立存於本機。不需要資料庫遷移。',
+
   'v2.51.0：新增「電子發票載具 CSV 匯入」：讀取從財政部平台下載的消費明細 CSV（本機離線解析，支援 UTF-8／Big5、西元與民國日期，不上傳原檔也不留存載具號碼），自動套用分類規則與歷史推測、跨帳本排除已匯入發票並標出目標帳本內可能重複項目，批次寫入後 24 小時內支援一鍵復原。不需要資料庫遷移。',
 
   'v2.50.0：新增「記帳自動分類規則」：可建立最多 100 條「關鍵字 → 類型／分類／改名」規則（純子字串比對、不分大小寫與全半形，由上而下第一條命中生效），自動套用於記帳表單（附復原與一次性建規則提示）、AI 記帳草稿與電子發票匯入；內建即時測試欄與「從我的帳本找建議」一鍵建立常用規則。需執行資料庫遷移 0037。',

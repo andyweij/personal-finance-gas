@@ -1011,6 +1011,7 @@ function buildLedgerSearchFilter(ctx: UiContext, activeLedgerId: string, ym: str
     linkedAccountId: s.linkedAccountId,
     minAmount: parseOptionalAmount(s.minAmount),
     maxAmount: parseOptionalAmount(s.maxAmount),
+    ids: s.ids && s.ids.length > 0 ? s.ids : undefined,
     ledgerScope,
   };
 }
@@ -1024,6 +1025,7 @@ function countAdvancedFilters(ctx: UiContext): number {
   if (s.linkedAccountId) count++;
   if (parseOptionalAmount(s.minAmount) !== null || parseOptionalAmount(s.maxAmount) !== null) count++;
   if (s.datePreset === 'custom' && (s.dateFrom || s.dateTo)) count++;
+  if (s.ids && s.ids.length > 0) count++;
   return count;
 }
 
@@ -1289,7 +1291,8 @@ function renderLedgerSearchControls(
       s.datePreset === 'month'
         ? ym
         : formatEffectiveRangeLabel(s.datePreset, summary.effectiveDateRange, summary.swappedDateRange);
-    el('ledgerSummaryTitle').textContent = `符合 ${summary.count} 筆 · ${rangeTxt}`;
+    const idsPrefix = s.ids && s.ids.length > 0 ? '留意明細 · ' : '';
+    el('ledgerSummaryTitle').textContent = `${idsPrefix}符合 ${summary.count} 筆 · ${rangeTxt}`;
 
     const grid = el('ledgerSummaryGrid');
     grid.innerHTML = '';

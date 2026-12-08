@@ -1,5 +1,6 @@
 import { summarizeCashAccounts } from '../../../shared/cashAccounts';
 import { renderCashflowForecast } from './cashflowForecastUi';
+import { renderInsightsCard } from './insightsEntry';
 import { openAccountTransferModal } from './assetEntries';
 /**
  * v2.2.0 簡潔版「首頁」：本月還可以花（或非預算帳本的本月淨結餘）、收入／總支出／儲蓄率三個數字、最近 5 筆交易。
@@ -34,6 +35,7 @@ export function renderHomeTab(ctx: UiContext): void {
   renderCashflowForecast(ctx, activeLedger, 'homeForecastWarnings', (accountId, amount) =>
     openAccountTransferModal(ctx, undefined, { accountId, amount })
   );
+  renderInsightsCard(ctx, 'homeInsightsCard', activeLedger.id);
   const ym = getSelectedYearMonth(ctx.state.selectedYear, ctx.state.selectedMonth);
   const today = todayInTimeZone();
 

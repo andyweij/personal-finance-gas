@@ -5241,3 +5241,146 @@ body { isolation: isolate; }
   color: var(--primary);
   border-color: var(--primary);
 }
+
+/* ==================== v2.52.0 (Pkg D): 異常與漲價留意卡片 ==================== */
+.insights-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.insights-card[hidden] {
+  display: none;
+}
+.insights-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.insights-head-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+.insights-red-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--neg, #dc2626);
+  display: inline-block;
+  flex-shrink: 0;
+}
+.insights-toggle-btn {
+  font-size: 12px;
+}
+.insights-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.insights-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 0.5px solid var(--sep);
+}
+.insights-item.insights-level-warn {
+  border-left: 3px solid var(--neg, #dc2626);
+}
+.insights-item.insights-level-info {
+  border-left: 3px solid var(--primary);
+}
+.insights-item-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.insights-item-icon {
+  font-size: 14px;
+  line-height: 1.4;
+  flex-shrink: 0;
+}
+.insights-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.insights-item-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.4;
+  word-break: break-word;
+}
+.insights-item-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+.insights-ledger-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-left: 22px;
+}
+.insights-item-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.insights-dup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.insights-dup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 0.5px solid var(--sep);
+}
+.insights-dup-info {
+  min-width: 0;
+  flex: 1;
+}
+.insights-dup-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 2px;
+}
+.insights-readonly-badge {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-muted);
+  border: 0.5px solid var(--sep);
+  flex-shrink: 0;
+}
+.insights-del-btn {
+  color: var(--neg, #dc2626);
+  border-color: var(--neg, #dc2626);
+  flex-shrink: 0;
+}
+

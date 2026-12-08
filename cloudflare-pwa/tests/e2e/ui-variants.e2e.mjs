@@ -1162,6 +1162,86 @@ async function checkCategoryRulesAndEinvoice(page, variant) {
   await closeOverlays(page);
 }
 
+// v2.52.0 (Pkg D): 異常與漲價留意卡片（雙介面顯示、紅點、隱私遮罩、點擊跳轉明細、忽略與設定開關）
+async function checkInsightsCard(page, variant) {
+  const classic = variant === 'classic';
+  const cardId = classic ? 'overviewInsightsCard' : 'homeInsightsCard';
+
+  // 建立 2 筆同日同金額同品名紀錄觸發 D1
+  const addDup = async () => {
+    if (classic) {
+      await page.click('#bottomNav .nav-btn[data-tab="log"]');
+      await page.click('#logSubtabBar [data-log-sub="entry"]');
+    } else {
+      await page.click('#simpleAddBtn');
+    }
+    await page.click(classic ? '#logTypeChips [data-type="日常花費"]' : '#qaTypeSeg [data-qa-type="日常花費"]');
+    await page.fill('#itemNameInput', '重複測試咖啡');
+    await page.fill('#amountInput', '188');
+    await page.click('#submitBtn');
+    await page.waitForFunction(() => document.querySelector('#toast')?.textContent?.includes('重複測試咖啡'));
+    await closeOverlays(page);
+  };
+  await addDup();
+  await addDup();
+
+  // 切換到總覽（經典版）或首頁（簡潔版），等待 requestIdleCallback 渲染卡片
+  const gotoCardTab = async () => {
+    if (classic) await page.click('#bottomNav .nav-btn[data-tab="overview"]');
+    else await page.click('#simpleNav [data-simple-tab="home"]');
+  };
+  await gotoCardTab();
+  const card = page.locator(`#${cardId}`);
+  await card.waitFor({ state: 'visible', timeout: 5000 });
+  const dupItem = card.locator('.insights-item[data-insight-kind="duplicate"]').filter({ hasText: '重複測試咖啡' }).first();
+  await dupItem.waitFor({ state: 'visible', timeout: 5000 });
+
+  const hasRedDot = (await card.locator('.insights-red-dot').count()) > 0;
+  const titleTxt = (await dupItem.locator('.insights-item-title').textContent()) || '';
+  check(`${variant}: insights card shows D1 red dot and amount-free title`, hasRedDot && !titleTxt.includes('188'), titleTxt);
+
+  // 隱私遮罩下不顯示任何金額
+  await page.click('#maskBtn');
+  await page.waitForTimeout(150);
+  const maskedTxt = (await dupItem.textContent()) || '';
+  check(`${variant}: insights card hides amounts when masked`, !maskedTxt.includes('NT$') && !maskedTxt.includes('188'), maskedTxt);
+  await page.click('#maskBtn');
+  await page.waitForTimeout(150);
+
+  // 點擊卡片跳轉到流水帳，只顯示該異常對應的 2 筆紀錄
+  await dupItem.locator('.insights-item-main').click();
+  await page.waitForTimeout(250);
+  const tabAfterClick = await activeTab(page);
+  const summaryTitle = (await page.textContent('#ledgerSummaryTitle')) || '';
+  const filteredRows = await page.locator('#recentList .list-row').count();
+  check(
+    `${variant}: clicking insight jumps to filtered ledger`,
+    tabAfterClick === 'tab-log' && summaryTitle.includes('留意明細') && filteredRows === 2,
+    `${tabAfterClick} | ${summaryTitle} | rows=${filteredRows}`
+  );
+  // 清除篩選還原狀態
+  await page.click('#ledgerClearAllBtn');
+  await page.waitForTimeout(150);
+
+  // 回到卡片點「忽略」後該項目消失
+  await gotoCardTab();
+  await dupItem.locator('.insights-dismiss-btn').click();
+  await page.waitForTimeout(250);
+  check(`${variant}: dismissing insight removes it from card`, (await dupItem.count()) === 0);
+
+  // 設定頁內可切換 4 條規則開關
+  if (classic) {
+    await page.click('#securityBtn');
+  } else {
+    await page.click('#simpleMoreBtn');
+    await page.click('#moreEntries [data-more-action="settings"]');
+  }
+  await page.locator('#insightRulesSettingsCard').waitFor({ state: 'visible' });
+  const ruleSegCount = await page.locator('#insightRulesSettingsCard [role="radiogroup"]').count();
+  check(`${variant}: settings shows 4 insight rule toggles`, ruleSegCount === 4, String(ruleSegCount));
+  await closeOverlays(page);
+}
+
 const browser = await chromium.launch();
 try {
   await checkQuickActionDeepLink(browser, 'classic');
@@ -1215,6 +1295,7 @@ try {
     await checkStockScreenshot(page, 'classic');
     await checkMonthlyWrapped(page, 'classic');
     await checkCategoryRulesAndEinvoice(page, 'classic');
+    await checkInsightsCard(page, 'classic');
     check('classic: no page errors', errors.length === 0, errors.join(' | '));
     await context.close();
   }
@@ -1368,6 +1449,7 @@ try {
     await checkStockScreenshot(page, 'simple');
     await checkMonthlyWrapped(page, 'simple');
     await checkCategoryRulesAndEinvoice(page, 'simple');
+    await checkInsightsCard(page, 'simple');
 
     // switch back to 經典版 from 更多
     await page.click('#simpleMoreBtn');
