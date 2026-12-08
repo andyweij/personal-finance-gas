@@ -22,7 +22,9 @@ import {
   type AiDraftAccount,
   type AiDraftEditField,
 } from '../../../shared/aiQuickEntry';
-import { ALL_CASHFLOW_TYPES, CURRENCIES, QUICK_ENTRY_TYPES } from '../../../shared/constants';
+import { ALL_CASHFLOW_TYPES, CASHFLOW_TYPES, CURRENCIES, QUICK_ENTRY_TYPES } from '../../../shared/constants';
+import { matchCategoryRule } from '../../../shared/categoryRules';
+import type { CategoryRule } from '../../../shared/types';
 import { formatCurrencyRaw } from '../../../shared/currency';
 import { normalizeEnabledCurrencies } from '../../../shared/validation';
 import { attachManualWarranty, saveWarrantyMemo } from './warrantyEntry';
@@ -126,22 +128,24 @@ function dismissSetupTip(): void {
 }
 
 /** 打開設定彈窗並捲到 AI 記帳卡片 */
-function openAiSettings(): void {
+export function openAiSettings(): void {
   document.getElementById('securityBtn')?.click();
   window.setTimeout(() => document.querySelector('.ai-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120);
 }
 
 /** 「去設定」提示（首頁與記帳表單上方共用） */
-function buildSetupTip(): HTMLDivElement {
+function buildSetupTip(title = '✨ 試試 AI 記帳', sub = '說一句話或拍收據就能記帳，用你自己的免費 Gemini 金鑰。', dismissable = true): HTMLDivElement {
   const tip = div('ai-tip');
   const text = div('ai-tip-text');
-  text.appendChild(div('ai-tip-title', '✨ 試試 AI 記帳'));
-  text.appendChild(div('muted ai-tip-sub', '說一句話或拍收據就能記帳，用你自己的免費 Gemini 金鑰。'));
+  text.appendChild(div('ai-tip-title', title));
+  text.appendChild(div('muted ai-tip-sub', sub));
   tip.appendChild(text);
   tip.appendChild(button('去設定', 'btn btn-primary btn-sm', openAiSettings));
-  const x = button('✕', 'btn btn-outline btn-sm ai-tip-x', dismissSetupTip);
-  x.setAttribute('aria-label', '不再顯示');
-  tip.appendChild(x);
+  if (dismissable) {
+    const x = button('✕', 'btn btn-outline btn-sm ai-tip-x', dismissSetupTip);
+    x.setAttribute('aria-label', '不再顯示');
+    tip.appendChild(x);
+  }
   return tip;
 }
 
@@ -158,6 +162,47 @@ export function openAiQuickEntry(ctx: UiContext, mode: 'text' | 'photo'): void {
     document.getElementById('aiQuickEntry')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     if (mode === 'text') qe?.focusText();
   }, 80);
+}
+
+/** v2.49.0: deep link ?action=ai-photo 無法直接呼叫 file.click()，改顯示醒目「選擇照片」按鈕 */
+export function openAiPhotoPrompt(ctx: UiContext): void {
+  if (!qe) return;
+  if (document.documentElement.dataset.ui === 'simple') ctx.openQuickAdd();
+  else ctx.navigateToTab('log');
+  qe.showPhotoPrompt();
+  window.setTimeout(() => {
+    document.getElementById('aiQuickEntry')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, 80);
+}
+
+/** v2.49.0: 從 share_target 接進圖片並直接送進 AI 拍照記帳 */
+export async function attachSharedImageToAi(ctx: UiContext, blob: Blob): Promise<void> {
+  if (!qe) return;
+  if (document.documentElement.dataset.ui === 'simple') ctx.openQuickAdd();
+  else ctx.navigateToTab('log');
+  window.setTimeout(() => {
+    document.getElementById('aiQuickEntry')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, 80);
+  await qe.attachImage(blob);
+}
+
+/** v2.49.0: 從 share_target 接進文字，填進 AI 一句話記帳輸入框（不自動送出） */
+export function prefillSharedTextToAi(ctx: UiContext, text: string): void {
+  if (!qe) return;
+  if (document.documentElement.dataset.ui === 'simple') ctx.openQuickAdd();
+  else ctx.navigateToTab('log');
+  qe.setText(text, '已帶入分享文字，確認後按「解析」。');
+  window.setTimeout(() => {
+    document.getElementById('aiQuickEntry')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    qe?.focusText();
+  }, 80);
+}
+
+/** v2.49.0: 分享圖片／文字但 AI 尚未設定時，在表單上方提示並提供「去設定」 */
+export function showAiNotConfiguredNotice(ctx: UiContext, detail = 'AI 記帳尚未設定，請先填入 Gemini 金鑰再使用分享記帳。'): void {
+  if (document.documentElement.dataset.ui === 'simple') ctx.openQuickAdd();
+  else ctx.navigateToTab('log');
+  qe?.showNotConfiguredNotice(detail);
 }
 
 /** 簡潔版首頁的 AI 入口列（放在本月預算卡片下面） */
@@ -379,6 +424,10 @@ interface QuickEntryUi {
   sync: () => void;
   focusText: () => void;
   pickPhoto: () => void;
+  attachImage: (blob: Blob) => Promise<void>;
+  setText: (text: string, noteText?: string) => void;
+  showPhotoPrompt: () => void;
+  showNotConfiguredNotice: (detail: string) => void;
 }
 
 /** 把一筆草稿帶進下面的記帳表單（跟套用範本一樣），讓使用者改完自己按「記帳」 */
@@ -387,6 +436,7 @@ export function fillEntryForm(ctx: UiContext, d: AiDraft): void {
   if (chip) chip.click();
   else ctx.state.logType = d.type;
   ctx.state.logCategory = d.category;
+  ctx.state.logCategoryTouched = true;
   ctx.state.logCurrency = d.currency;
   ctx.state.logLinkedAccountId = d.linkedAccountId;
   ctx.state.logLinkedAccountTouched = true;
@@ -438,6 +488,9 @@ export function initAiQuickEntry(ctx: UiContext): void {
   bar.appendChild(photo);
   bar.appendChild(go);
   bar.appendChild(file);
+  const photoPrompt = div('ai-qe-photo-prompt');
+  photoPrompt.id = 'aiQuickEntryPhotoPrompt';
+  photoPrompt.hidden = true;
   const thumb = div('ai-qe-thumb');
   thumb.id = 'aiQuickEntryThumb';
   thumb.hidden = true;
@@ -446,6 +499,7 @@ export function initAiQuickEntry(ctx: UiContext): void {
   list.id = 'aiQuickEntryList';
   box.appendChild(head);
   box.appendChild(bar);
+  box.appendChild(photoPrompt);
   box.appendChild(thumb);
   box.appendChild(hint);
   box.appendChild(list);
@@ -460,6 +514,7 @@ export function initAiQuickEntry(ctx: UiContext): void {
   /** 解析當下帳本的各類型分類（草稿就地編輯用） */
   let draftCategories: Record<string, string[]> = {};
   const warrantyEditors = new WeakMap<AiDraft, Editor>();
+  const draftRuleHits = new WeakMap<AiDraft, CategoryRule>();
   interface PendingDraftEdit {
     itemName: string;
     amount: string;
@@ -487,6 +542,11 @@ export function initAiQuickEntry(ctx: UiContext): void {
   /** photo the current drafts came from, shown small as a reference */
   let refImage: PreparedImage | null = null;
 
+  function hidePhotoPrompt(): void {
+    photoPrompt.hidden = true;
+    photoPrompt.innerHTML = '';
+  }
+
   function renderThumb(): void {
     thumb.innerHTML = '';
     const shown = image || (drafts.length ? refImage : null);
@@ -507,22 +567,27 @@ export function initAiQuickEntry(ctx: UiContext): void {
     }
   }
 
+  async function attachImage(blob: Blob): Promise<void> {
+    if (busy) return;
+    hidePhotoPrompt();
+    setBusy(true, '處理照片中…');
+    try {
+      const prepared = await prepareReceiptImage(blob);
+      image = prepared;
+      setBusy(false, '');
+      renderThumb();
+      await parse();
+    } catch (err) {
+      setBusy(false, '');
+      showToast(err instanceof Error ? err.message : '照片讀取失敗', 'error');
+    }
+  }
+
   file.addEventListener('change', () => {
     const f = file.files?.[0];
     file.value = '';
     if (!f || busy) return;
-    setBusy(true, '處理照片中…');
-    prepareReceiptImage(f)
-      .then((prepared) => {
-        image = prepared;
-        setBusy(false, '');
-        renderThumb();
-        void parse();
-      })
-      .catch((err) => {
-        setBusy(false, '');
-        showToast(err instanceof Error ? err.message : '照片讀取失敗', 'error');
-      });
+    void attachImage(f);
   });
 
   // Enter here must not submit the entry form below
@@ -578,6 +643,23 @@ export function initAiQuickEntry(ctx: UiContext): void {
         accounts: fc.accounts,
         defaultAccountId: fc.defaultAccountId,
       });
+      // v2.50.0: 規則優先於 AI 分類；符合時覆蓋分類／品名並在草稿卡顯示 📌
+      const rules = ctx.engine.getSnapshot().settings.categoryRules || [];
+      if (rules.length > 0) {
+        for (const d of drafts) {
+          const hit = matchCategoryRule(
+            rules,
+            { itemName: d.itemName, note: d.note, type: d.split ? CASHFLOW_TYPES.DAILY_EXPENSE : d.type },
+            fc.request.categoriesByType
+          );
+          if (hit) {
+            d.type = hit.type;
+            d.category = hit.category;
+            d.itemName = hit.itemName;
+            draftRuleHits.set(d, hit.rule);
+          }
+        }
+      }
       if (drafts.some((draft) => draft.suggestedMemo)) {
         await warrantyEditorModule.load().catch(() => undefined);
         if (!sameScope(scope)) {
@@ -726,7 +808,9 @@ export function initAiQuickEntry(ctx: UiContext): void {
       focusDraftField(draftIndex, res.field, res.field === 'amount' || res.field === 'itemName');
       return false;
     }
+    const changedClassification = res.draft.type !== d.type || res.draft.category !== d.category;
     Object.assign(d, res.draft);
+    if (changedClassification) draftRuleHits.delete(d);
     editingDrafts.delete(d);
     pendingEdits.delete(d);
     return true;
@@ -994,9 +1078,15 @@ export function initAiQuickEntry(ctx: UiContext): void {
       }
 
       const top = div('ai-draft-top');
-      const typeBtn = button(`${d.type}・${d.category}`, 'ai-draft-type ai-draft-tap', () =>
+      const matchedRule = draftRuleHits.get(d);
+      const typeLabel = matchedRule ? `📌 ${d.type}・${d.category}` : `${d.type}・${d.category}`;
+      const typeBtn = button(typeLabel, 'ai-draft-type ai-draft-tap', () =>
         startEditDraft(d, i, warranty, 'category')
       );
+      if (matchedRule) {
+        typeBtn.title = `依自動分類規則「${matchedRule.keyword}」`;
+        typeBtn.dataset.ruleMatched = matchedRule.id;
+      }
       typeBtn.setAttribute('aria-label', d.split ? '編輯拆帳' : '修改類型與分類');
       const dateBtn = button(d.date.slice(5).replace('-', '/'), 'ai-draft-date ai-draft-tap', () =>
         startEditDraft(d, i, warranty, 'date')
@@ -1191,12 +1281,35 @@ export function initAiQuickEntry(ctx: UiContext): void {
     pickPhoto: () => {
       if (!busy) file.click();
     },
+    attachImage,
+    setText: (text: string, noteText?: string) => {
+      hidePhotoPrompt();
+      input.value = text.slice(0, AI_TEXT_MAX);
+      if (noteText) hint.textContent = noteText;
+    },
+    showPhotoPrompt: () => {
+      photoPrompt.innerHTML = '';
+      const pickBtn = button('📷 選擇照片或拍收據', 'btn btn-primary ai-qe-photo-cta', () => {
+        hidePhotoPrompt();
+        if (!busy) file.click();
+      });
+      pickBtn.id = 'aiQuickEntryPickPhotoCta';
+      const closeBtn = button('關閉', 'btn btn-outline btn-sm', () => hidePhotoPrompt());
+      photoPrompt.appendChild(pickBtn);
+      photoPrompt.appendChild(closeBtn);
+      photoPrompt.hidden = false;
+    },
+    showNotConfiguredNotice: (detail: string) => {
+      tipSlot.innerHTML = '';
+      tipSlot.appendChild(buildSetupTip('✨ AI 記帳尚未設定', detail, false));
+    },
     sync: () => {
       const show = isAiQuickEntryReady();
       box.hidden = !show;
       tipSlot.innerHTML = '';
       if (setupTipVisible()) tipSlot.appendChild(buildSetupTip());
       if (!show) {
+        hidePhotoPrompt();
         drafts = [];
         image = null;
         refImage = null;

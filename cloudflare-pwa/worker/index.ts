@@ -1524,6 +1524,13 @@ export function createApp() {
     }
   });
 
+  // v2.49.0: Web Share Target fallback when the Service Worker is not active yet.
+  // Never read the request body, store anything, or query D1 — simply redirect back to the app.
+  app.post('/share-target', (c) => {
+    const target = new URL('/?action=shared-image&error=offline-sw', c.req.url).href;
+    return c.redirect(target, 303);
+  });
+
   // Fallback to static PWA assets when running on Cloudflare Workers
   app.all('*', async (c) => {
     if (c.env.ASSETS) {

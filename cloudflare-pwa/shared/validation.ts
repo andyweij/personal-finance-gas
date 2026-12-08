@@ -28,6 +28,8 @@ import {
 import type {
   AssetItem,
   CardPerkRule,
+  CategoryRule,
+  CategoryRuleField,
   CustomCategoriesMap,
   FinancialGoalType,
   InstallmentPlanStatus,
@@ -40,6 +42,12 @@ import type {
   StockTransactionType,
 } from './types';
 import { validateCardPerksInput } from './cardPerks';
+import {
+  CATEGORY_RULE_FIELDS,
+  CATEGORY_RULE_KEYWORD_MAX,
+  CATEGORY_RULE_RENAME_MAX,
+  CATEGORY_RULES_MAX,
+} from './categoryRules';
 import {
   DEFAULT_ENABLED_CURRENCIES,
   isSupportedCurrency,
@@ -1681,4 +1689,134 @@ export function validateInstallmentPlanInput(payload: InstallmentPlanInputPayloa
     status,
     note,
   };
+}
+
+export const CATEGORY_RULES_JSON_MAX_BYTES = 16 * 1024;
+
+/** v2.50.0 (0037): 寬鬆讀取自動分類規則（壞資料略過，不拋錯） */
+export function normalizeCategoryRules(value: unknown): CategoryRule[] {
+  let rawList: unknown = value;
+  if (typeof rawList === 'string') {
+    const trimmed = rawList.trim();
+    if (!trimmed) return [];
+    try {
+      rawList = JSON.parse(trimmed);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(rawList)) return [];
+
+  const seenIds = new Set<string>();
+  const out: CategoryRule[] = [];
+  for (const item of rawList) {
+    if (out.length >= CATEGORY_RULES_MAX) break;
+    if (!item || typeof item !== 'object') continue;
+    const raw = item as Record<string, unknown>;
+    const id = String(raw.id ?? '').trim();
+    if (!id || id.length > 64 || seenIds.has(id)) continue;
+    const keyword = String(raw.keyword ?? '').trim();
+    if (!keyword || keyword.length > CATEGORY_RULE_KEYWORD_MAX) continue;
+    const rawField = raw.field === undefined || raw.field === null || raw.field === '' ? 'any' : String(raw.field).trim();
+    const field: CategoryRuleField = (CATEGORY_RULE_FIELDS as readonly string[]).includes(rawField)
+      ? (rawField as CategoryRuleField)
+      : 'any';
+    const type = String(raw.type ?? '').trim();
+    if (!ALL_CASHFLOW_TYPES.includes(type)) continue;
+    const category = String(raw.category ?? '').trim();
+    if (!category || category.length > 24) continue;
+    const renameToRaw = raw.renameTo !== undefined && raw.renameTo !== null ? String(raw.renameTo).trim() : '';
+    if (renameToRaw.length > CATEGORY_RULE_RENAME_MAX) continue;
+    const enabled = raw.enabled !== false;
+
+    seenIds.add(id);
+    const rule: CategoryRule = { id, keyword, field, type, category, enabled };
+    if (renameToRaw) rule.renameTo = renameToRaw;
+    out.push(rule);
+  }
+  return out;
+}
+
+/**
+ * v2.50.0 (0037): 嚴格驗證自動分類規則（寫入與同步端點強制使用）。
+ * allowedExistingRuleKeys 可選傳入伺服器既有規則鍵（`${id}\0${type}\0${category}`），
+ * 讓使用者刪除某自訂分類後仍可保留既有失效規則、不影響儲存其他規則。
+ */
+export function validateCategoryRulesInput(
+  value: unknown,
+  customCategories?: CustomCategoriesMap | null,
+  allowedExistingRuleKeys?: ReadonlySet<string>
+): CategoryRule[] {
+  if (!Array.isArray(value)) {
+    throw new Error('自動分類規則必須為陣列格式。');
+  }
+  if (value.length > CATEGORY_RULES_MAX) {
+    throw new Error(`自動分類規則最多 ${CATEGORY_RULES_MAX} 條。`);
+  }
+
+  const seenIds = new Set<string>();
+  const out: CategoryRule[] = [];
+  for (let i = 0; i < value.length; i++) {
+    const item = value[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error(`第 ${i + 1} 條自動分類規則格式無效。`);
+    }
+    const raw = item as Record<string, unknown>;
+    const id = String(raw.id ?? '').trim();
+    if (!id || id.length > 64) {
+      throw new Error(`第 ${i + 1} 條規則缺少有效 ID（需為 1～64 字元）。`);
+    }
+    if (seenIds.has(id)) {
+      throw new Error(`自動分類規則 ID 重複：${id}`);
+    }
+    const keyword = String(raw.keyword ?? '').trim();
+    if (!keyword || keyword.length > CATEGORY_RULE_KEYWORD_MAX) {
+      throw new Error(`第 ${i + 1} 條規則的關鍵字長度需為 1～${CATEGORY_RULE_KEYWORD_MAX} 字元。`);
+    }
+    const rawField = raw.field === undefined ? 'any' : String(raw.field ?? '').trim();
+    if (!(CATEGORY_RULE_FIELDS as readonly string[]).includes(rawField)) {
+      throw new Error(`第 ${i + 1} 條規則的比對欄位無效：${rawField}`);
+    }
+    const type = String(raw.type ?? '').trim();
+    if (!ALL_CASHFLOW_TYPES.includes(type)) {
+      throw new Error(`第 ${i + 1} 條規則的交易類型無效：${type || '（空）'}`);
+    }
+    const category = String(raw.category ?? '').trim();
+    if (!category || category.length > 24) {
+      throw new Error(`第 ${i + 1} 條規則的分類名稱無效。`);
+    }
+    const validCategories = getEffectiveCategoriesForType(type, customCategories);
+    const preservedKey = `${id}\0${type}\0${category}`;
+    if (!validCategories.includes(category) && !allowedExistingRuleKeys?.has(preservedKey)) {
+      throw new Error(`第 ${i + 1} 條規則的分類「${category}」不存在於「${type}」。`);
+    }
+
+    let renameTo: string | undefined;
+    if (raw.renameTo !== undefined && raw.renameTo !== null) {
+      const trimmedRename = String(raw.renameTo).trim();
+      if (trimmedRename.length > CATEGORY_RULE_RENAME_MAX) {
+        throw new Error(`第 ${i + 1} 條規則的改名長度上限為 ${CATEGORY_RULE_RENAME_MAX} 字元。`);
+      }
+      if (trimmedRename) renameTo = trimmedRename;
+    }
+
+    const enabled = raw.enabled === undefined ? true : Boolean(raw.enabled);
+    seenIds.add(id);
+    const rule: CategoryRule = {
+      id,
+      keyword,
+      field: rawField as CategoryRuleField,
+      type,
+      category,
+      enabled,
+    };
+    if (renameTo) rule.renameTo = renameTo;
+    out.push(rule);
+  }
+
+  const bytes = new TextEncoder().encode(JSON.stringify(out)).byteLength;
+  if (bytes > CATEGORY_RULES_JSON_MAX_BYTES) {
+    throw new Error('自動分類規則資料過大（上限 16 KB），請精簡規則數量或內容。');
+  }
+  return out;
 }

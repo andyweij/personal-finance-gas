@@ -7,6 +7,10 @@ import { validateProjectBudgetsInput } from '../../../shared/projectTags';
 import { normalizeCashSplitState, type CashSplitState } from '../../../shared/cashSplit';
 import { compareMemos, memoDisplayTitle, validateMemoInput } from '../../../shared/memo';
 import { mergeTaskToggles } from '../../../shared/memoMarkdown';
+import {
+  pruneEinvoiceImportedHistory,
+  type EInvoiceImportedEntry,
+} from '../../../shared/einvoice';
 import { todayInTimeZone } from '../../../shared/dates';
 import { mutationReferenceKeys, orderMutationsByDependencies } from '../../../shared/syncOrder';
 import {
@@ -36,6 +40,7 @@ import type {
   BudgetScope,
   AssetItem,
   CashFlowLog,
+  CategoryRule,
   FinancialGoal,
   Memo,
   FinanceSnapshot,
@@ -70,6 +75,7 @@ import {
   monthsBetweenYm,
 } from '../../../shared/creditCard';
 import {
+  normalizeCategoryRules,
   normalizeCustomCategories,
   normalizeCustomStockCategories,
   normalizeEnabledCurrencies,
@@ -79,6 +85,7 @@ import {
   normalizeQuickTemplates,
   normalizeRebalanceTargets,
   normalizeStockCategory,
+  validateCategoryRulesInput,
   validateRebalanceTargetsForSave,
   validateAccountTransferInput,
   validateAssetInput,
@@ -1257,6 +1264,147 @@ export class SyncEngine {
   }
 
   /**
+   * v2.51.0: 批次寫入流水帳（電子發票載具匯入使用）。
+   * - 全部預先驗證（全有或全無），任一筆無效則整批不寫並指出第幾筆。
+   * - 單一 IndexedDB transaction 寫入本機並排入 N 筆 upsert mutation（不改同步協定，由既有分批機制每次送 20 筆）。
+   */
+  async addCashFlowBatch(
+    payloads: CashFlowInputPayload[],
+    opts?: { idFor?: (payload: CashFlowInputPayload, index: number) => string }
+  ): Promise<CashFlowLog[]> {
+    if (!Array.isArray(payloads) || payloads.length === 0) return [];
+    const nowIso = new Date().toISOString();
+    const seenIds = new Set<string>();
+    const records: CashFlowLog[] = [];
+    const mutations: SyncMutation[] = [];
+
+    for (let i = 0; i < payloads.length; i++) {
+      const raw = payloads[i];
+      let validated;
+      try {
+        validated = validateCashFlowInput(raw, this.snapshot.settings);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '資料格式無效';
+        throw new Error(`第 ${i + 1} 筆資料無效：${msg}`);
+      }
+      if (this.isLedgerReadOnly(validated.ledgerId)) {
+        throw new Error(`第 ${i + 1} 筆指向僅檢視的共同帳本，無法匯入。`);
+      }
+      const id = (opts?.idFor ? String(opts.idFor(raw, i) || '').trim() : crypto.randomUUID()).slice(0, 64);
+      if (!id) {
+        throw new Error(`第 ${i + 1} 筆無法產生有效紀錄 ID。`);
+      }
+      if (seenIds.has(id)) {
+        throw new Error(`第 ${i + 1} 筆與同批其他紀錄 ID 重複（${id}）。`);
+      }
+      seenIds.add(id);
+
+      const record: CashFlowLog = {
+        id,
+        ...validated,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      };
+      records.push(record);
+      mutations.push({
+        mutationId: crypto.randomUUID(),
+        entity: 'cashflow',
+        op: 'upsert',
+        recordId: id,
+        clientTimestamp: nowIso,
+        baseVersion: null,
+        isNewRecord: true,
+        payload: { ...record },
+      });
+    }
+
+    const existingWithoutReplaced = this.snapshot.cashflowLogs.filter((l) => !seenIds.has(l.id));
+    const nextSnapshot: FinanceSnapshot = {
+      ...this.snapshot,
+      cashflowLogs: this.sortCashFlows([...records, ...existingWithoutReplaced]),
+    };
+
+    await this.commitAndMaybeSync(nextSnapshot, mutations);
+    return records;
+  }
+
+  /** v2.51.0: 批次刪除流水帳（供「復原這次發票匯入」使用） */
+  async deleteCashFlowBatch(ids: string[]): Promise<number> {
+    if (!Array.isArray(ids) || ids.length === 0) return 0;
+    const idSet = new Set(ids);
+    const nowIso = new Date().toISOString();
+    const targets = this.snapshot.cashflowLogs.filter(
+      (l) => !l.deletedAt && idSet.has(l.id) && !this.isLedgerReadOnly(getEffectiveLedgerId(l))
+    );
+    if (targets.length === 0) return 0;
+
+    const targetIds = new Set(targets.map((l) => l.id));
+    const mutations: SyncMutation[] = targets.map((l) => ({
+      mutationId: crypto.randomUUID(),
+      entity: 'cashflow',
+      op: 'delete',
+      recordId: l.id,
+      clientTimestamp: nowIso,
+      baseVersion: l.version ?? null,
+    }));
+
+    const nextSnapshot: FinanceSnapshot = {
+      ...this.snapshot,
+      cashflowLogs: this.snapshot.cashflowLogs.filter((l) => !targetIds.has(l.id)),
+    };
+    await this.commitAndMaybeSync(nextSnapshot, mutations);
+    return targets.length;
+  }
+
+  private einvoiceHistoryKey(): string {
+    return `einvoiceImported:${this.expectedUserId || 'local'}`;
+  }
+
+  private einvoiceLastBatchKey(): string {
+    return `einvoiceLastBatch:${this.expectedUserId || 'local'}`;
+  }
+
+  /** v2.51.0: 讀取本機已匯入發票清單（偵測「之前匯入後已刪除」，最多 5,000 筆 FIFO） */
+  async getEinvoiceImportedHistory(): Promise<Record<string, EInvoiceImportedEntry>> {
+    const raw = await this.db.getKv<Record<string, EInvoiceImportedEntry>>(this.einvoiceHistoryKey()).catch(() => null);
+    if (!raw || typeof raw !== 'object') return {};
+    return raw;
+  }
+
+  async recordEinvoiceImported(entries: EInvoiceImportedEntry[]): Promise<void> {
+    if (!entries.length) return;
+    const current = await this.getEinvoiceImportedHistory();
+    const merged: Record<string, EInvoiceImportedEntry> = { ...current };
+    for (const e of entries) {
+      if (e.invoiceNo) merged[e.invoiceNo] = e;
+    }
+    const pruned = pruneEinvoiceImportedHistory(merged);
+    await this.db.setKv(this.einvoiceHistoryKey(), pruned);
+  }
+
+  async getLastEinvoiceImportBatch(): Promise<{ ids: string[]; ledgerId: string; importedAt: string; count: number } | null> {
+    const raw = await this.db
+      .getKv<{ ids: string[]; ledgerId: string; importedAt: string; count: number }>(this.einvoiceLastBatchKey())
+      .catch(() => null);
+    if (!raw || !Array.isArray(raw.ids) || raw.ids.length === 0) return null;
+    const ts = Date.parse(raw.importedAt);
+    if (!Number.isFinite(ts) || Date.now() - ts > 24 * 60 * 60 * 1000) {
+      await this.db.deleteKv(this.einvoiceLastBatchKey()).catch(() => undefined);
+      return null;
+    }
+    return raw;
+  }
+
+  async saveLastEinvoiceImportBatch(batch: { ids: string[]; ledgerId: string; importedAt: string; count: number }): Promise<void> {
+    await this.db.setKv(this.einvoiceLastBatchKey(), batch);
+  }
+
+  async clearLastEinvoiceImportBatch(): Promise<void> {
+    await this.db.deleteKv(this.einvoiceLastBatchKey()).catch(() => undefined);
+  }
+
+  /**
    * v2.3.0: edit an existing cash-flow entry. Locked fields (installment periods, split shares) keep their stored
    * value whatever the payload says; source, ledger, installment link and the recurring dedup key are never changed
    * here. Linked savings balances, card balances and budgets follow automatically (they are computed from the log).
@@ -1605,6 +1753,37 @@ export class SyncEngine {
       },
     ]);
     return normalized;
+  }
+
+  /** v2.50.0 (0037): 儲存記帳自動分類規則（附掛於 app_settings，樂觀鎖同步） */
+  async saveCategoryRules(rules: CategoryRule[]): Promise<CategoryRule[]> {
+    const existingRuleKeys = new Set(
+      (this.snapshot.settings.categoryRules || []).map((r) => `${r.id}\0${r.type}\0${r.category}`)
+    );
+    const validated = validateCategoryRulesInput(rules, this.snapshot.settings.customCategories, existingRuleKeys);
+    const nowIso = new Date().toISOString();
+    const baseVersion = this.snapshot.settings.version;
+    const nextSettings: AppSettings = {
+      ...this.snapshot.settings,
+      categoryRules: validated,
+      updatedAt: nowIso,
+    };
+    const nextSnapshot: FinanceSnapshot = {
+      ...this.snapshot,
+      settings: nextSettings,
+    };
+    await this.commitAndMaybeSync(nextSnapshot, [
+      {
+        mutationId: crypto.randomUUID(),
+        entity: 'settings',
+        op: 'upsert',
+        recordId: '1',
+        clientTimestamp: nowIso,
+        ...(baseVersion !== undefined ? { baseVersion } : {}),
+        payload: { ...nextSettings },
+      },
+    ]);
+    return validated;
   }
 
   /** v2.39.0 (0036): 儲存分類子預算（信封上限） */
@@ -4893,6 +5072,7 @@ export class SyncEngine {
             ...(p.rebalanceTargets !== undefined ? { rebalanceTargets: normalizeRebalanceTargets(p.rebalanceTargets) } : {}),
             ...(p.customCategories !== undefined ? { customCategories: normalizeCustomCategories(p.customCategories) } : {}),
             ...(p.quickTemplates !== undefined ? { quickTemplates: normalizeQuickTemplates(p.quickTemplates) } : {}),
+            ...(p.categoryRules !== undefined ? { categoryRules: normalizeCategoryRules(p.categoryRules) } : {}),
           },
         };
       } else if (pendingMut.op === 'delete') {
@@ -5639,6 +5819,7 @@ export class SyncEngine {
                 ...(p.rebalanceTargets !== undefined ? { rebalanceTargets: normalizeRebalanceTargets(p.rebalanceTargets) } : {}),
                 ...(p.customCategories !== undefined ? { customCategories: normalizeCustomCategories(p.customCategories) } : {}),
                 ...(p.quickTemplates !== undefined ? { quickTemplates: normalizeQuickTemplates(p.quickTemplates) } : {}),
+                ...(p.categoryRules !== undefined ? { categoryRules: normalizeCategoryRules(p.categoryRules) } : {}),
               };
               merged = { ...merged, settings: rebasedSettings };
               if (canRebaseVersion && effectiveServerVersion !== undefined) {

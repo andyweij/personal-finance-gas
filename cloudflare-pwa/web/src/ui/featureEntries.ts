@@ -156,6 +156,19 @@ export const FEATURE_ENTRIES = [
     },
   },
   {
+    id: 'category_rules',
+    label: '自動分類規則',
+    classic: { tab: 'log', elementId: 'openCategoryRulesBtn' },
+    simple: {
+      kind: 'more',
+      group: 'planning',
+      color: '#D97706',
+      icon: '<path d="M4 6h16M4 12h10M4 18h6"/><path d="m16 14 2 2 4-4"/>',
+      hintId: 'moreCategoryRulesHint',
+      outcome: { kind: 'modal' },
+    },
+  },
+  {
     id: 'assets',
     label: '資產負債',
     classic: { tab: 'assets', elementId: 'assetsHeroCard' },
@@ -339,6 +352,18 @@ export const FEATURE_ENTRIES = [
       color: '#30B0C7',
       icon: '<circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8M12 6v2M12 16v2"/>',
       hintId: 'moreFxHint',
+      outcome: { kind: 'modal' },
+    },
+  },
+  {
+    id: 'einvoice_import',
+    label: '匯入電子發票',
+    classic: { tab: 'log', elementId: 'ledgerEinvoiceImportBtn' },
+    simple: {
+      kind: 'more',
+      group: 'account',
+      color: '#0D9488',
+      icon: '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1-2-1Z"/><path d="M8 7h8M8 11h8M8 15h5"/>',
       outcome: { kind: 'modal' },
     },
   },

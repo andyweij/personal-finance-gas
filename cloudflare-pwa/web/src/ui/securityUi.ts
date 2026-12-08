@@ -40,6 +40,9 @@ import { PET_TALK_STYLES } from '../../../shared/aiPetTalk';
 import { lazyModule, renderDeferred } from './deferredUi';
 import { renderLockTheme, renderThemedPinDots } from './lockTheme';
 import { readThemePack } from './themePackLogic';
+import { clearPendingQuickAction, clearShareInboxCache, flushPendingQuickAction } from './quickActions';
+import { openCategoryRulesModal } from './categoryRulesEntry';
+import { openEinvoiceImportModal } from './einvoiceImportEntry';
 import type { UiContext } from './state';
 import { applyAuthMetaToState } from './state';
 
@@ -518,6 +521,7 @@ export function closeLockScreen(ctx: UiContext): void {
   ctx.state.lastActivityAt = Date.now();
   resetPinFeedback();
   el('lockScreen').classList.remove('open');
+  flushPendingQuickAction(ctx);
 }
 
 export async function unlockLockScreenWithFaceId(ctx: UiContext): Promise<void> {
@@ -1451,6 +1455,20 @@ export function openSecurityModal(ctx: UiContext): void {
   impJsonBtn.textContent = '從 JSON 備份檔還原';
   impJsonBtn.addEventListener('click', () => jsonInput.click());
 
+  const rulesBtn = document.createElement('button');
+  rulesBtn.type = 'button';
+  rulesBtn.className = 'btn btn-outline btn-sm';
+  rulesBtn.textContent = '⚙️ 記帳自動分類規則';
+  rulesBtn.addEventListener('click', () => openCategoryRulesModal(ctx));
+
+  const einvBtn = document.createElement('button');
+  einvBtn.type = 'button';
+  einvBtn.className = 'btn btn-tinted btn-sm';
+  einvBtn.textContent = '🧾 匯入電子發票載具 CSV';
+  einvBtn.addEventListener('click', () => openEinvoiceImportModal(ctx));
+
+  dataBox.appendChild(rulesBtn);
+  dataBox.appendChild(einvBtn);
   dataBox.appendChild(fileInput);
   dataBox.appendChild(impCsvBtn);
   dataBox.appendChild(csvHint);
@@ -1486,6 +1504,8 @@ export function openSecurityModal(ctx: UiContext): void {
       ctx.state.currentUser = null;
       setAuthExpectedUser(null);
       clearRememberedAccount();
+      clearPendingQuickAction();
+      await clearShareInboxCache();
       wipe = await ctx.engine.wipeLocalData();
     } finally {
       setLoading(false);

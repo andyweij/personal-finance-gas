@@ -41,6 +41,13 @@ import { openProjectTagsModal } from './projectTagsEntry';
 import { openCashFlowEditModal } from './cashflowEditUi';
 import { downloadTextFile, el, fmtMoney, fmtNum, showToast, TRASH_SVG, fmtPct } from './helpers';
 import { getActiveLedgers, renderLedgerSwitcherBar, resolveActiveLedger } from './ledgerUi';
+import {
+  CATEGORY_RULE_KEYWORD_MAX,
+  CATEGORY_RULES_MAX,
+  matchCategoryRule,
+  normalizeForMatch,
+} from '../../../shared/categoryRules';
+import { openCategoryRulesModal } from './categoryRulesEntry';
 import { openCustomCategoriesModal, renderQuickTemplatesStrip, syncLogFormTypeAndCurrencyDom } from './quickTemplatesUi';
 import { createDefaultLedgerSearchState, type UiContext } from './state';
 
@@ -244,6 +251,172 @@ export function getTodayYmd(): string {
   return todayInTimeZone(); // v1.8.15: "today" is the APP_TIMEZONE date, like the server
 }
 
+let lastRuleUndo: { prevCategory: string; prevItemName: string } | null = null;
+const promptedSaveRuleItems = new Set<string>();
+
+function buildAllCategoriesByType(ctx: UiContext): Record<string, string[]> {
+  const custom = ctx.engine.getSnapshot().settings.customCategories;
+  const map: Record<string, string[]> = {};
+  for (const t of ALL_CASHFLOW_TYPES) {
+    map[t] = getEffectiveCategoriesForType(t, custom);
+  }
+  return map;
+}
+
+export function clearAutoCategoryRuleUi(ctx?: UiContext): void {
+  lastRuleUndo = null;
+  if (ctx) ctx.state.logCategoryTouched = false;
+  const bar = document.getElementById('logRuleAppliedBar');
+  if (bar) {
+    bar.hidden = true;
+    bar.innerHTML = '';
+  }
+  const prompt = document.getElementById('logRuleSavePrompt');
+  if (prompt) {
+    prompt.hidden = true;
+    prompt.innerHTML = '';
+  }
+}
+
+export function applyAutoCategoryRuleToForm(ctx: UiContext): void {
+  if (ctx.state.logCategoryTouched) return;
+  const itemEl = document.getElementById('itemNameInput') as HTMLInputElement | null;
+  const noteEl = document.getElementById('noteInput') as HTMLInputElement | null;
+  const bar = document.getElementById('logRuleAppliedBar');
+  if (!itemEl || !bar) return;
+
+  const itemName = itemEl.value.trim();
+  const note = noteEl?.value.trim() || '';
+  if (!itemName && !note) {
+    bar.hidden = true;
+    bar.innerHTML = '';
+    lastRuleUndo = null;
+    return;
+  }
+
+  const snap = ctx.engine.getSnapshot();
+  const rules = snap.settings.categoryRules || [];
+  if (rules.length === 0) return;
+
+  const categoriesByType = buildAllCategoriesByType(ctx);
+  const hit = matchCategoryRule(rules, { itemName, note, type: ctx.state.logType }, categoriesByType);
+  if (!hit) return;
+
+  const prevCategory = ctx.state.logCategory;
+  const prevItemName = itemEl.value;
+  lastRuleUndo = { prevCategory, prevItemName };
+
+  ctx.state.logCategory = hit.category;
+  if (hit.rule.renameTo) {
+    itemEl.value = hit.itemName;
+  }
+
+  bar.innerHTML = '';
+  const text = document.createElement('span');
+  text.className = 'rule-applied-text';
+  text.textContent = `📌 依規則：${hit.rule.keyword} → ${hit.category}`;
+  const undoBtn = document.createElement('button');
+  undoBtn.type = 'button';
+  undoBtn.className = 'rule-applied-link';
+  undoBtn.textContent = '復原';
+  undoBtn.addEventListener('click', () => {
+    const undo = lastRuleUndo;
+    ctx.state.logCategoryTouched = true;
+    if (undo) {
+      ctx.state.logCategory = undo.prevCategory;
+      itemEl.value = undo.prevItemName;
+    }
+    lastRuleUndo = null;
+    bar.hidden = true;
+    bar.innerHTML = '';
+    renderLogCategories(ctx);
+  });
+  const manageBtn = document.createElement('button');
+  manageBtn.type = 'button';
+  manageBtn.className = 'rule-applied-link';
+  manageBtn.title = '管理自動分類規則';
+  manageBtn.setAttribute('aria-label', '管理自動分類規則');
+  manageBtn.textContent = '⚙️';
+  manageBtn.addEventListener('click', () => openCategoryRulesModal(ctx));
+  bar.appendChild(text);
+  bar.appendChild(undoBtn);
+  bar.appendChild(manageBtn);
+  bar.hidden = false;
+
+  renderLogCategories(ctx);
+}
+
+function maybeOfferSaveCategoryRule(ctx: UiContext, chosenCategory: string): void {
+  const prompt = document.getElementById('logRuleSavePrompt');
+  const itemEl = document.getElementById('itemNameInput') as HTMLInputElement | null;
+  if (!prompt || !itemEl) return;
+  const itemName = itemEl.value.trim();
+  const norm = normalizeForMatch(itemName);
+  if (
+    !norm ||
+    itemName.length > CATEGORY_RULE_KEYWORD_MAX ||
+    norm === normalizeForMatch(chosenCategory) ||
+    promptedSaveRuleItems.has(norm)
+  ) {
+    return;
+  }
+  const snap = ctx.engine.getSnapshot();
+  const rules = snap.settings.categoryRules || [];
+  if (rules.length >= CATEGORY_RULES_MAX) return;
+  const categoriesByType = buildAllCategoriesByType(ctx);
+  const existingHit = matchCategoryRule(
+    rules,
+    { itemName, type: ctx.state.logType },
+    categoriesByType
+  );
+  if (existingHit && existingHit.category === chosenCategory) return;
+
+  promptedSaveRuleItems.add(norm);
+  prompt.innerHTML = '';
+  const msg = document.createElement('span');
+  msg.textContent = `要把「${itemName} → ${chosenCategory}」存成規則嗎？`;
+  const saveBtn = document.createElement('button');
+  saveBtn.type = 'button';
+  saveBtn.className = 'btn btn-tinted btn-sm';
+  saveBtn.textContent = '存成規則';
+  saveBtn.addEventListener('click', async () => {
+    try {
+      const latest = [...(ctx.engine.getSnapshot().settings.categoryRules || [])];
+      if (latest.length >= CATEGORY_RULES_MAX) {
+        showToast(`自動分類規則已達上限 ${CATEGORY_RULES_MAX} 條`, 'error');
+        return;
+      }
+      latest.push({
+        id: crypto.randomUUID(),
+        keyword: itemName.slice(0, CATEGORY_RULE_KEYWORD_MAX),
+        field: 'any',
+        type: ctx.state.logType,
+        category: chosenCategory,
+        enabled: true,
+      });
+      await ctx.engine.saveCategoryRules(latest);
+      ctx.scheduleSync();
+      prompt.hidden = true;
+      prompt.innerHTML = '';
+      showToast(`已建立規則：${itemName} → ${chosenCategory}`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '建立規則失敗', 'error');
+    }
+  });
+  const dismissBtn = document.createElement('button');
+  dismissBtn.type = 'button';
+  dismissBtn.className = 'rule-applied-link';
+  dismissBtn.textContent = '不用了';
+  dismissBtn.addEventListener('click', () => {
+    prompt.hidden = true;
+    prompt.innerHTML = '';
+  });
+  prompt.appendChild(msg);
+  prompt.appendChild(saveBtn);
+  prompt.appendChild(dismissBtn);
+  prompt.hidden = false;
+}
+
 export function renderLogCategories(ctx: UiContext): void {
   const box = el('categoryChips');
   box.innerHTML = '';
@@ -264,7 +437,15 @@ export function renderLogCategories(ctx: UiContext): void {
     b.addEventListener('click', () => {
       if (c !== box.dataset.copiedCategory) delete box.dataset.copiedCategory;
       ctx.state.logCategory = c;
+      ctx.state.logCategoryTouched = true;
+      lastRuleUndo = null;
+      const bar = document.getElementById('logRuleAppliedBar');
+      if (bar) {
+        bar.hidden = true;
+        bar.innerHTML = '';
+      }
       renderLogCategories(ctx);
+      maybeOfferSaveCategoryRule(ctx, c);
     });
     box.appendChild(b);
   }

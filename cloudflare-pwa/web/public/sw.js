@@ -17,6 +17,13 @@ const SHELL_URL = '/';
 const OPTIONAL_GUARDIAN_PREFIX = 'finance-theme-guardian-';
 const OPTIONAL_GUARDIAN_CACHE = OPTIONAL_GUARDIAN_PREFIX + 'v2';
 const CHEN_GUARDIAN_URL = '/pet/chen/lock-avatar.webp';
+// v2.49.0: Web Share Target inbox — NEVER prefix with CACHE_PREFIX ('finance-pwa'), otherwise activate() will delete it!
+const SHARE_INBOX_CACHE = 'finance-share-inbox';
+const SHARE_LATEST_IMAGE_URL = '/__share/latest';
+const SHARE_LATEST_TEXT_URL = '/__share/latest-text';
+const SHARE_ALLOWED_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/heic']);
+const SHARE_MAX_BYTES = 15 * 1024 * 1024;
+const SHARE_TEXT_MAX_CHARS = 2000;
 const FALLBACK_PRECACHE = [
   '/',
   '/manifest.webmanifest',
@@ -132,12 +139,82 @@ async function handleOptionalGuardian(request) {
   return response;
 }
 
+function shareRedirect(request, params) {
+  const target = new URL('/', request.url);
+  target.searchParams.set('action', 'shared-image');
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && v !== '') target.searchParams.set(k, String(v));
+    }
+  }
+  return Response.redirect(target.href, 303);
+}
+
+async function handleShareTarget(request) {
+  try {
+    const formData = await request.formData();
+    const files = formData
+      .getAll('image')
+      .filter((item) => typeof item === 'object' && item !== null && typeof item.arrayBuffer === 'function');
+    if (files.length > 0) {
+      const file = files[0];
+      const mime = String(file.type || '').toLowerCase().split(';')[0].trim();
+      if (!SHARE_ALLOWED_MIME.has(mime)) {
+        return shareRedirect(request, { error: 'type' });
+      }
+      if (!Number.isFinite(file.size) || file.size <= 0 || file.size > SHARE_MAX_BYTES) {
+        return shareRedirect(request, { error: 'size' });
+      }
+      const cache = await caches.open(SHARE_INBOX_CACHE);
+      await cache.delete(SHARE_LATEST_TEXT_URL).catch(() => undefined);
+      await cache.put(
+        SHARE_LATEST_IMAGE_URL,
+        new Response(file, {
+          headers: {
+            'content-type': mime,
+            'x-shared-at': String(Date.now()),
+          },
+        })
+      );
+      return shareRedirect(request, files.length > 1 ? { more: '1' } : null);
+    }
+
+    const rawTitle = formData.get('title');
+    const rawText = formData.get('text');
+    const title = typeof rawTitle === 'string' ? rawTitle.trim() : '';
+    const text = typeof rawText === 'string' ? rawText.trim() : '';
+    const combined = [title, text].filter(Boolean).join(' ').slice(0, SHARE_TEXT_MAX_CHARS).trim();
+    if (combined) {
+      const cache = await caches.open(SHARE_INBOX_CACHE);
+      await cache.delete(SHARE_LATEST_IMAGE_URL).catch(() => undefined);
+      await cache.put(
+        SHARE_LATEST_TEXT_URL,
+        new Response(combined, {
+          headers: {
+            'content-type': 'text/plain; charset=utf-8',
+            'x-shared-at': String(Date.now()),
+          },
+        })
+      );
+      return shareRedirect(request, null);
+    }
+
+    return shareRedirect(request, { error: 'empty' });
+  } catch {
+    return shareRedirect(request, { error: 'read' });
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
-  if (req.method !== 'GET') return;
   if (IS_DEV_BUILD) return; // unbuilt sw.js (dev server): never intercept
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  if (req.method === 'POST' && url.pathname === '/share-target') {
+    event.respondWith(handleShareTarget(req));
+    return;
+  }
+  if (req.method !== 'GET') return;
   // API 請求一律走網路（由前端 IndexedDB SyncEngine 掌控離線存取，不經 SW 快取）
   if (url.pathname.startsWith('/api/')) return;
   if (url.pathname === '/sw.js') return;

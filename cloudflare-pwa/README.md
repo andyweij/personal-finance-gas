@@ -28,6 +28,7 @@
   - 每日 06:00（台灣時間，可選配 `0 22 * * *`）：美股夏令／冬令收盤後自動同步最新美股收盤價與匯率（Yahoo Finance + Stooq 雙備援）。
 - **Memo 快速筆記（v2.8.0）**：支援清單、編號、待辦勾選與可折疊標題的輕量 Markdown，自動儲存並同步；置頂 Memo 顯示在簡潔版首頁，Memo 可連結到流水帳記錄規格、保固等詳細內容；v2.9.0 起可放進共同帳本與成員共用（規格見 [docs/SDD_memos.md](./docs/SDD_memos.md)）。
 - **現金分配計算機（v2.6.0／v2.7.0）**：主金額平分給勾選的人，各項費用由指定的人分擔，結算每人實得並可複製文字；資料同步到雲端。
+- **主畫面快速入口、自動分類規則與電子發票載具匯入（v2.49.0～v2.51.0）**：支援 PWA 長按捷徑、`share_target` 分享截圖直達 AI 記帳、iOS「捷徑」`?action=` 快速連結；自訂關鍵字自動分類與改名規則（跨記帳表單、AI 草稿與發票共用，支援從歷史帳本自動建議）；100% 本機離線解析財政部電子發票載具 CSV、跨帳本去重與 24 小時內一鍵復原。
 - **無痛資料遷移與自主備份**：支援直接匯入原本 Google Sheets 匯出的 `CashFlow_Log` CSV，以及一鍵下載/還原完整 JSON 備份與 UTF-8 BOM CSV。
 - **整合 5F & 6F 房租水電自動分攤（預設僅管理員開啟，可於設定自由開關）**：內建 `11409` 起點表底與 `11411～11509` 歷史抄表紀錄（歸屬首位管理員，新成員預設空白且隱藏分頁），支援滿 10,000/100,000 度歸零換算、一鍵複製 6F/5F LINE 對帳明細、匯出 CSV、0ms 離線抄表與背景同步，以及一鍵將水電帳單／代收水電費寫入個人現金流。
 
@@ -79,6 +80,8 @@ npx wrangler d1 create finance-db
 cp wrangler.toml.example wrangler.toml
 ```
 打開 `wrangler.toml`，將 `REPLACE_WITH_YOUR_D1_DATABASE_ID` 換成剛剛取得的 `database_id`（`wrangler.toml` 已列入 `.gitignore`，不會外洩）。
+
+> **既有部署升級至 `v2.49.0+` 注意**：請確認你的 `wrangler.toml` 內 `[assets]` 區塊已將 `run_worker_first` 改為 `["/api/*", "/share-target"]`，讓 Service Worker 尚未接管時的分享 POST 能由 Worker 後援安全導向回 App。
 
 ### 3. 套用資料庫 Schema（Migration）
 ```bash
