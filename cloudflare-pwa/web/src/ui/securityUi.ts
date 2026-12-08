@@ -32,6 +32,7 @@ import {
 import { APP_VERSION, BUILD_COMMIT, DB_SCHEMA_VERSION } from '../version';
 import { getCurrentUiVariant } from './uiVariant';
 import { buildPushSettingsCard } from './pushUi';
+import { buildInsightSettingsSlot } from './insightsEntry';
 import { buildAiSettingsCard } from './aiUi';
 import { getPetSkin, getPetTalkStyle, hasCustomPetPosition, isPetEnabled, resetPetPosition, setPetEnabled, setPetSkin, setPetTalkStyle } from './petUi';
 import { clearPetTalkCache } from './petTalkAi';
@@ -895,6 +896,8 @@ export function openSecurityModal(ctx: UiContext): void {
 
   // v2.13.0: 通知（只套用在這台裝置）
   body.appendChild(buildPushSettingsCard());
+  // v2.52.0 (Pkg D): 異常與漲價留意規則開關（只套用在這台裝置）
+  body.appendChild(buildInsightSettingsSlot(ctx));
   body.appendChild(buildAiSettingsCard());
 
   const appearanceRegion = document.createElement('section');

@@ -14,6 +14,7 @@ export interface LedgerSearchUiState {
   linkedAccountId: string;
   minAmount: string;
   maxAmount: string;
+  ids: string[];
   scopeMode: 'active' | 'net_worth' | 'all';
   filtersExpanded: boolean;
 }
@@ -29,6 +30,7 @@ export function createDefaultLedgerSearchState(): LedgerSearchUiState {
     linkedAccountId: '',
     minAmount: '',
     maxAmount: '',
+    ids: [],
     scopeMode: 'active',
     filtersExpanded: false,
   };

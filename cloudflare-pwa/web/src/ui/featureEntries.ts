@@ -107,6 +107,12 @@ export const FEATURE_ENTRIES = [
     simple: { kind: 'element', tab: 'home', elementId: 'homeOverviewLink' },
   },
   {
+    id: 'insights',
+    label: '異常與漲價留意',
+    classic: { tab: 'overview', elementId: 'overviewInsightsCard' },
+    simple: { kind: 'element', tab: 'home', elementId: 'homeInsightsCard' },
+  },
+  {
     id: 'monthly_wrapped',
     label: '月度回顧卡',
     classic: { tab: 'overview', elementId: 'overviewMonthlyWrappedBtn' },

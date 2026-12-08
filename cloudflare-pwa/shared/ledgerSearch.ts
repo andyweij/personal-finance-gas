@@ -21,6 +21,8 @@ export interface LedgerSearchFilter {
   linkedAccountId?: string;
   minAmount?: number | null;
   maxAmount?: number | null;
+  /** v2.52.0 (Pkg D): 僅顯示指定 ID 的流水帳（用於異常留意卡片跳轉） */
+  ids?: string[];
   ledgerScope: 'net_worth' | 'all' | string;
 }
 
@@ -142,6 +144,7 @@ export function isLedgerSearchActive(
   if (String(filter.linkedAccountId ?? '').trim() !== '') return true;
   if (isFiniteAmount(filter.minAmount)) return true;
   if (isFiniteAmount(filter.maxAmount)) return true;
+  if (filter.ids && filter.ids.length > 0) return true;
   const scope = String(filter.ledgerScope || activeLedgerId).trim() || activeLedgerId;
   if (scope !== activeLedgerId) return true;
   return false;
@@ -180,6 +183,7 @@ export function searchCashFlowLogs(
       : null;
 
   const typeSet = filter.types && filter.types.length > 0 ? new Set(filter.types) : null;
+  const idSet = filter.ids && filter.ids.length > 0 ? new Set(filter.ids) : null;
   const category = String(filter.category ?? '').trim();
   const linkedAccountId = String(filter.linkedAccountId ?? '').trim();
 
@@ -193,6 +197,7 @@ export function searchCashFlowLogs(
 
   const matched: CashFlowLog[] = [];
   for (const item of scoped) {
+    if (idSet && !idSet.has(item.id)) continue;
     if (from && item.date < from) continue;
     if (to && item.date > to) continue;
     if (typeSet && !typeSet.has(item.type)) continue;

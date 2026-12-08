@@ -11,6 +11,7 @@ import {
   pruneEinvoiceImportedHistory,
   type EInvoiceImportedEntry,
 } from '../../../shared/einvoice';
+import { pruneDismissedInsights } from '../../../shared/insightDismiss';
 import { todayInTimeZone } from '../../../shared/dates';
 import { mutationReferenceKeys, orderMutationsByDependencies } from '../../../shared/syncOrder';
 import {
@@ -1402,6 +1403,36 @@ export class SyncEngine {
 
   async clearLastEinvoiceImportBatch(): Promise<void> {
     await this.db.deleteKv(this.einvoiceLastBatchKey()).catch(() => undefined);
+  }
+
+  private insightDismissedKey(): string {
+    return `insightDismissed:${this.expectedUserId || 'local'}`;
+  }
+
+  /** v2.52.0 (Pkg D): 讀取本機已忽略的異常偵測清單（自動清除超過 90 天項目，刻意不同步） */
+  async getDismissedInsights(todayYmd: string = todayInTimeZone()): Promise<Record<string, string>> {
+    const raw = await this.db.getKv<Record<string, string>>(this.insightDismissedKey()).catch(() => null);
+    if (!raw || typeof raw !== 'object') return {};
+    const pruned = pruneDismissedInsights(raw, todayYmd);
+    if (Object.keys(pruned).length !== Object.keys(raw).length) {
+      await this.db.setKv(this.insightDismissedKey(), pruned).catch(() => undefined);
+    }
+    return pruned;
+  }
+
+  /** v2.52.0 (Pkg D): 忽略一筆異常偵測並寫入本機 IndexedDB kv（90 天後自動清除） */
+  async dismissInsight(insightId: string, todayYmd: string = todayInTimeZone()): Promise<Record<string, string>> {
+    const id = String(insightId || '').trim();
+    const current = await this.getDismissedInsights(todayYmd);
+    if (!id) return current;
+    const next = pruneDismissedInsights({ ...current, [id]: todayYmd }, todayYmd);
+    await this.db.setKv(this.insightDismissedKey(), next);
+    return next;
+  }
+
+  /** v2.52.0 (Pkg D): 清除這台裝置所有已忽略的異常項目 */
+  async clearDismissedInsights(): Promise<void> {
+    await this.db.deleteKv(this.insightDismissedKey()).catch(() => undefined);
   }
 
   /**

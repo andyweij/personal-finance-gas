@@ -14,6 +14,7 @@ import { renderCategoryBudgetManager } from './categoryBudgetUi';
 import { renderOverviewProjectsCard } from './projectTagsUi';
 import { renderAiHealthCard } from './aiHealthCard';
 import { renderFinancialGoalsCard } from './goalsUi';
+import { renderInsightsCard } from './insightsEntry';
 import { getActiveLedgers, renderLedgerSwitcherBar } from './ledgerUi';
 import { getSelectedYearMonth } from './logTab';
 import type { UiContext } from './state';
@@ -43,6 +44,8 @@ export function renderOverviewTab(ctx: UiContext): void {
       renderOverviewTab(ctx);
     },
   });
+
+  renderInsightsCard(ctx, 'overviewInsightsCard', scope);
 
   el('overviewMonthLabel').textContent = ym;
 
