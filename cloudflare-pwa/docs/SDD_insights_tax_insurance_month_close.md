@@ -95,18 +95,19 @@ ALTER TABLE app_settings ADD COLUMN month_close_json TEXT NOT NULL DEFAULT '{}';
 
 ### 3.1 偵測規則
 
-全部在 `shared/insights.ts`，輸入是快照（`cashflowLogs`、`recurringItems`、`settings`）、今天日期與帳本範圍，輸出 `Insight[]`。
+全部在 `shared/insights.ts`，輸入是快照（`cashflowLogs`、`recurringItems`、`splitReceivables`、`settings`）、今天日期與帳本範圍，輸出 `Insight[]`。
 
 | 代號 | 名稱 | 觸發條件 | 排除 | 等級 |
 | :--- | :--- | :--- | :--- | :--- |
-| **D1** | 疑似重複記帳 | 同一帳本、同一天、`twdAmount` 相同、正規化品名相同（NFKC、小寫、去空白；兩筆都沒有品名時比對分類） | 有 `recurringDedupKey` 的自動入帳；同一 `installmentPlanId`；被 `SplitReceivable.sourceCashflowId` 引用的紀錄（拆帳時自己那一份）；兩筆都是發票匯入且發票號碼不同（id 為 `einv-` 開頭，見前置文件 §5.6） | ⚠️ 警告 |
+| **D1** | 疑似重複記帳 | 一般交易以同一帳本、同一天、`twdAmount` 相同及正規化品名相同比對（NFKC、小寫、去空白；兩筆都沒有品名時比對分類）。同一發票號碼另做跨帳本精確比對 | 有 `recurringDedupKey` 的自動入帳；同一 `installmentPlanId`；被 `SplitReceivable.sourceCashflowId` 引用的紀錄（拆帳時自己那一份）；兩筆都是發票匯入且發票號碼不同（id 為 `einv-` 開頭，見前置文件 §5.6） | ⚠️ 警告 |
 | **D2** | 固定費用變動（漲價） | 同一品名在最近 4 個完整月份中，至少 3 個月各出現 1 次，且這幾次金額的變異係數 ≤ 5%；**本月**同品名的金額與過去平均相差 ≥ 10% 且 ≥ NT$50 | 自動入帳（金額由使用者在常態收支設定，變動是使用者自己改的） | ℹ️ 資訊 |
 | **D3** | 分類花費暴增 | 「日常花費」某分類**本月至今**的金額 > 過去 3 個完整月份平均月花費 × 1.5，且差額 ≥ NT$3,000。為避免月初誤報，本月需已過 10 天，或本月至今已超過平均的 2 倍 | 該分類已設定子預算（`categoryBudgets`）時跳過，已有預算警示，不重複提醒；過去 3 個月有任一月份沒有資料時跳過 | ℹ️ 資訊 |
 | **D4** | 大額單筆 | 單筆 `twdAmount` > 同分類過去 6 個月單筆中位數 × 5，且 ≥ NT$5,000；該分類過去 6 個月至少要有 5 筆，才有比較基準 | 「稅金與大額」「投資流出」類型（本來就是大額）；有 `sinkingItemId` 的紀錄 | ℹ️ 資訊 |
 
 - 門檻值集中在 `INSIGHT_THRESHOLDS` 常數，方便調整與測試。本階段不開放使用者修改門檻，只提供每條規則的開關（見 3.4）。
 - 範圍：只看最近 35 天內發生的異常（D2～D4 以本月為主；D1 往回看 35 天）。避免舊資料一直被翻出來。
-- 帳本範圍：跟總覽目前選的範圍一致（`filterCashFlowsByLedgerScope`）。D1 一律在同一帳本內比對。
+- 帳本範圍：一般規則跟總覽目前選的範圍一致（`filterCashFlowsByLedgerScope`），D1 的一般交易比對以同帳本為限。
+- D1 的發票精確比對以目前快照中使用者有權查看且未刪除的流水帳建索引，沿用前置文件 §5.5–5.6 的發票編號解析規則，優先使用確定性 ID，其次使用備註標記。只要同一號碼出現在不同帳本，且至少一筆屬於目前畫面選定範圍及回顧期間，就提示一次並列出涉及的帳本。比對可命中其它可見帳本中較早的紀錄。此規則可捕捉兩台裝置離線時同時將同一張發票匯到不同帳本的情況。
 - 效能：一次掃描，以 `Map` 分組，O(N)。以 2 萬筆流水帳估算應在 50 ms 內完成；測試要包含 2 萬筆的效能案例。
 
 ### 3.2 資料模型
@@ -115,13 +116,13 @@ ALTER TABLE app_settings ADD COLUMN month_close_json TEXT NOT NULL DEFAULT '{}';
 export type InsightKind = 'duplicate' | 'recurring_change' | 'category_spike' | 'large_single';
 
 export interface Insight {
-  id: string;            // 穩定識別碼，用於忽略，例如 `dup:<idA>:<idB>`（id 排序後串接）、`spike:<ym>:<category>`
+  id: string;            // 穩定識別碼，用於忽略，例如 `dup:<idA>:<idB>`、`dup-invoice:<invoiceNo>`、`spike:<ym>:<category>`
   kind: InsightKind;
   level: 'warn' | 'info';
   title: string;         // 不含金額，例如「電信費 本月比過去平均多 30%」
   detail: { amountTwd?: number; baselineTwd?: number; pct?: number; count?: number };
   logIds: string[];      // 相關流水帳，用於跳轉
-  ledgerId: string;
+  ledgerIds: string[];   // 涉及的帳本，跨帳本發票可能有多個
   detectedFor: string;   // YYYY-MM
 }
 
@@ -135,8 +136,8 @@ export function detectInsights(input: InsightInput, opts?: { enabled?: Partial<R
 - **簡潔版**：首頁本月預算卡片下方，顯示「🔔 留意（N）」卡片，最多 3 筆，其餘收在「查看全部」。沒有任何項目時不顯示卡片。
 - **經典版**：總覽頁頂部同樣的卡片。
 - 每一筆可以：
-  - **點擊**：跳到流水帳並套用篩選，只顯示 `logIds` 這幾筆（沿用 `shared/ledgerSearch.ts` 的 `LedgerSearchFilter`，新增選填的 `ids` 條件）。
-  - **D1 專屬「刪除其中一筆」**：並排顯示兩筆，選要刪的那筆，走現有的 `deleteCashFlow`，帶 `expected` 版本做樂觀鎖。
+  - **點擊**：跳到流水帳並套用篩選，只顯示 `logIds` 這幾筆（沿用 `shared/ledgerSearch.ts` 的 `LedgerSearchFilter`，新增選填的 `ids` 條件）。跨帳本提示會列出各帳本，提供對應明細的入口並保留原有查閱權限。
+  - **D1 專屬「刪除其中一筆」**：列出相關紀錄及其帳本。使用者只能選擇有權刪除的紀錄，走現有的 `deleteCashFlow` 並帶 `expected` 版本。
   - **忽略**：寫入本機忽略清單（見 3.4）。
 - 不打擾原則：新出現的 ⚠️ 警告（D1）在首頁卡片標上小紅點；ℹ️ 資訊類不加紅點。
 
@@ -162,7 +163,7 @@ export function detectInsights(input: InsightInput, opts?: { enabled?: Partial<R
 
 | 測試 | 內容 |
 | :--- | :--- |
-| `tests/insights.test.ts`（新） | 各規則的觸發與不觸發邊界（門檻 ±1）；排除條件（自動入帳、分期、拆帳、發票號碼不同、已設子預算、大額類型）；月初保護；帳本隔離；`id` 穩定（同樣的資料兩次計算得到相同 id）；2 萬筆效能 |
+| `tests/insights.test.ts`（新） | 各規則的觸發與不觸發邊界（門檻 ±1）；排除條件（自動入帳、分期、拆帳、發票號碼不同、已設子預算、大額類型）；月初保護；一般交易的帳本隔離；兩台裝置將同一張發票匯入可見的不同帳本後會提示，刪除或無權查看的紀錄不參與比對；`id` 穩定（同樣的資料兩次計算得到相同 id）；2 萬筆效能 |
 | UI | 忽略後不再出現、90 天後清除；隱私遮罩下不顯示金額；`ids` 篩選只顯示相關紀錄 |
 | e2e | 兩個版本在有異常資料時都看得到卡片，點擊後跳到流水帳 |
 
@@ -216,7 +217,7 @@ export interface TaxYearRules {
   - 台股、單次毛額 ≥ 門檻：預估補充保費 = `min(毛額, 上限) × 費率`。記錄的 `fee` 與預估值相差在 ±1 元內時，視為「已扣補充保費」；否則標示「已扣金額待確認」，並顯示兩個數字讓使用者自行判斷。
   - 單次毛額 < 門檻：預估補充保費為 0，`fee` 視為匯費。
   - 之後若要精確，應另外設計把 `fee` 拆成兩個欄位（需要遷移），不在本階段範圍。
-- **市場判斷**：資產的 `subCategory === '台股'` 或 `currency === 'TWD'` 視為台股；`'美股/ETF'` 或 `currency === 'USD'` 視為美股。
+- **所得來源判定**：給付明細能確認股利所得來源時，以明細為準。其次使用資產的明確市場分類（`台股`、`美股/ETF`）輔助判斷，且須能確定配息屬於該來源。幣別只用於換算，台股用 USD 或美股用 TWD 都沿用已確認的所得來源。資料互相矛盾、資產無法辨識，或僅有未註明來源的流水帳時，列入「所得來源待確認」及股利總覽，暫不計入國內股利稅額、補充保費或海外所得門檻判斷。畫面標明試算涵蓋的資料範圍。
 - **美股股利**：不計入綜所稅與補充保費。另外彙整「美國預扣 30% 稅額」（從 `fee` 或備註推估；若無法得知，只顯示淨額），以及海外所得總額（換算台幣）。海外所得接近最低稅負制門檻時顯示提示，**不試算**最低稅負。
 - **ETF 的限制**：台股 ETF 的配息可能包含股利所得以外的成分（例如資本利得、收益平準金），補充保費與可抵減稅額只依其中的股利所得部分計算。本工具無法拆分，畫面上提示「ETF 的實際扣費與可抵減稅額以發放通知為準，本試算可能偏高」。
 
@@ -237,7 +238,7 @@ export interface TaxProfile {
 - 合併計稅：`應納 = 累進稅(淨額 + 股利) − min(股利 × 可抵減比率, 上限)`；結果為負數代表可退稅。
 - 分開計稅：`應納 = 累進稅(淨額) + 股利 × 分開計稅稅率`。
 - 顯示兩者的應納稅額、差額與「試算建議」，並附上一行說明：「實際申報時，財政部系統會自動幫你選擇對你有利的方式，本試算讓你提早知道大概的金額」。
-- **全年預估**：今年還沒發放的股利，沿用除權息行事曆的預估資料（`computeDividendCalendar` 的預估部分）。試算結果分成「已發放」與「含預估」兩欄。
+- **首版只試算已發放股利**：按所得年度納入截至試算日已給付且已登錄的紀錄。現行 `computeDividendCalendar` 的 `hasEstimatedFx` 只表示採用估算匯率。未來若加入「含預估」欄，需另行定義未發放股利的資料來源、給付日、每股金額、持有股數與發放後去重規則。
 - 未填淨額時，只顯示補充保費與股利彙整，綜所稅區塊顯示「填入所得淨額後才能試算」。
 
 ### 4.4 呈現
@@ -250,7 +251,7 @@ export interface TaxProfile {
 
 | 測試 | 內容 |
 | :--- | :--- |
-| `tests/dividend-tax.test.ts`（新） | 補充保費門檻邊界（19,999／20,000）、計費上限、`nhiExempt`；`fee` 與預估值的比對；排除已連結的流水帳；台股與美股分流；合併與分開計稅的手算對照（含可抵減稅額超過上限、結果為負數的退稅情境）；缺少年度設定時退回最近年度 |
+| `tests/dividend-tax.test.ts`（新） | 補充保費門檻邊界（19,999／20,000）、計費上限、`nhiExempt`；`fee` 與預估值的比對；排除已連結的流水帳；台股與美股以所得來源分流、跨幣別與來源待確認、未來給付日排除；合併與分開計稅的手算對照（含可抵減稅額超過上限、結果為負數的退稅情境）；缺少年度設定時退回最近年度 |
 | `tests/tax-rules.test.ts`（新） | 見 4.1 |
 | 同步與遷移 | `tax_profile_json` 未升級資料庫偵測、往返、舊版客戶端不覆蓋 |
 
@@ -280,6 +281,7 @@ export interface InsurancePolicy {
   status: 'active' | 'paid_up' | 'lapsed' | 'terminated';
   linkedAssetId?: string | null;   // 連結「保單(保價金)」資產（儲蓄險、投資型）
   linkedSinkingId?: string | null; // 連結大額攤提（用攤提預存保費時）
+  linkedRecurringId?: string | null; // 連結會記錄同一保費的常態收支
   linkedAccountId?: string | null; // 預設扣款帳戶（活存或信用卡）
   ledgerId?: string;               // 記錄保費時寫入的帳本，預設 default
   note: string;                    // ≤ 500 字，例如保障內容摘要
@@ -307,11 +309,17 @@ export function annualPremiumCalendar(policies: InsurancePolicy[], year: number,
 
 | 整合點 | 做法 |
 | :--- | :--- |
-| **未來 30 天預計現金流**（`shared/cashflowForecast.ts`） | `UpcomingObligation.sourceKind` 新增 `'insurance_premium'`。`ForecastInput` 加入 `insurancePolicies`，`buildUpcomingObligations` 會把期限內的保費列為支出（`isEstimate: true`）。已連結大額攤提的保單**不另外列**，避免和攤提的到期日重複 |
+| **未來 30 天預計現金流**（`shared/cashflowForecast.ts`） | `UpcomingObligation.sourceKind` 新增 `'insurance_premium'`。`ForecastInput` 加入 `insurancePolicies`，`buildUpcomingObligations` 會把期限內的保費列為支出（`isEstimate: true`）。同一期的保費依下方規則去重。刷卡保費併入信用卡帳單繳款日，直接扣款的保費在到期日列為支出 |
 | **繳費提醒推播**（`worker/push.ts`） | 推播排程已讀取 `app_settings`，所以直接解析 `insurance_policies_json`，**+0 D1 查詢**。新增 `collectInsurancePremiumAlerts(policies, today)`，在繳費日前 `remindDaysBefore` 天與前 1 天各提醒一次，沿用 `bill_alert` 開關、`BILL_ALERT_HOURS` 與 `sent_alerts_json` 去重。推播文字：「保費提醒：『OO 終身醫療』將於 3 天後繳費」，**不含金額** |
-| **記錄保費** | 保單卡片上的「記錄這期保費」：開啟記帳表單並預填類型「稅金與大額」、分類「保費」、品名、金額、日期、扣款帳戶；有連結大額攤提時一併帶入 `sinkingItemId`。使用者確認後才寫入 |
+| **記錄保費** | 保單卡片上的「記錄這期保費」：開啟記帳表單並預填類型「稅金與大額」、分類「保費」、品名、金額、日期、扣款帳戶；有連結大額攤提時一併帶入 `sinkingItemId`。使用者確認後才寫入，並關聯該保單與期別 |
 | **保價金** | 連結的「保單(保價金)」資產在保單卡片上顯示目前保價金；月結精靈的「手動資產更新」步驟會優先列出它（Pkg G） |
 | **淨資產** | 保單本身**不**計入淨資產，保價金仍由既有資產計算（`NetWorthHistory.insuranceAssets` 不變） |
+
+**保費期別與去重**：以 `policy.id + 原定繳費日（YYYY-MM-DD）` 識別一期。手動確認保費時，使用保單 UUID 和原定繳費日組成的確定性流水帳 ID（`ins-<policyId>-<YYYYMMDD>`），填寫不同的付款日也沿用同一個 ID。表單若發現已有這期紀錄，開啟該筆供檢視或編輯。同步重送走現有樂觀鎖流程。同一期如已在另一帳本入帳，先顯示既有紀錄及帳本。
+
+- 已有該期未刪除的流水帳時，移除該期的額外預估。已入帳的刷卡保費仍由現有信用卡帳單彙總。
+- 連結的常態收支已入帳或會產生同一期預估，或連結的大額攤提已產生涵蓋同一期的到期支出時，沿用既有項目，只列一次。兩種連結同時涵蓋該期時，優先保留由實際扣款或信用卡帳單推算出的項目。常態收支的期別對應使用連結 ID 與原定週期日期，並透過現有入帳去重鍵確認。兩種連結皆失效、停用或未涵蓋該期時，恢復保單預估。
+- 尚未入帳且預計刷卡的保費，進入既有信用卡帳單預估的待入帳支出，依結帳週期計到繳款日。直接扣款計到保費到期日與對應帳戶。畫面若無有效扣款帳戶，只在全帳本支出預估顯示該期。
 
 ### 5.4 呈現
 
@@ -328,7 +336,7 @@ export function annualPremiumCalendar(policies: InsurancePolicy[], year: number,
 | 測試 | 內容 |
 | :--- | :--- |
 | `tests/insurance.test.ts`（新） | 各繳費週期的日期推算（含 1/31、2/29）、繳費年期與滿期日取較早者、躉繳、`paid_up` 與 `lapsed` 不產生未來繳費；年度日曆的外幣換算 |
-| `tests/cashflow-forecast.test.ts` 擴充（既有檔案） | 保費出現在 30 天預估；連結攤提的保單不重複 |
+| `tests/cashflow-forecast.test.ts` 擴充（既有檔案） | 直接扣款與刷卡保費落在正確的到期日或帳單繳款日；手動入帳、重送、常態收支與大額攤提都不重複；連結未涵蓋該期時恢復預估 |
 | `tests/push-notifications.test.ts` 擴充（既有檔案） | 提醒天數、前 1 天提醒、去重、文字不含金額、`bill_alert` 關閉時不送 |
 | 驗證 | 上限 50、保單號碼只接受 4 碼、幣別必須在啟用清單內、連結的 id 不存在時清空而非拒絕 |
 
@@ -353,9 +361,13 @@ export function annualPremiumCalendar(policies: InsurancePolicy[], year: number,
 | **3. 信用卡對帳** | 逐一列出信用卡，輸入實際未繳金額 | `reconcileCreditCard` |
 | **4. 手動資產更新** | 列出 `updateMode === '手動快照'` 且超過 25 天沒更新的資產（定存、基金、結構型商品、保價金、非自動攤還的貸款），可以直接在清單裡修改數值；有連結保單的保價金排在最前面（Pkg F）。自動攤還的貸款顯示「快照校準」按鈕 | 現有資產編輯、`reconcileLoanBalance` |
 | **5. 本月回顧** | 目標月份的異常偵測結果（Pkg D），以及本月收入、支出、儲蓄率與上月的比較。提供「AI 財務健檢」入口（有設定 AI 時才顯示） | `detectInsights`、`openAiHealthCheck` |
-| **6. 更新快照** | 目標月份是**本月**時：提供「更新本月淨資產快照」，呼叫既有的 `/api/automation/snapshot`（需要網路，失敗時提示月底排程仍會自動快照）。目標月份是**上個月**時：說明上月快照已在月底自動凍結，這次更新的資產會反映在本月 | `runSnapshotBtn` 的既有流程 |
+| **6. 更新快照** | 目標月份是**本月**時：提供「更新本月淨資產快照」，確認本次對帳變更已同步後，呼叫 `/api/automation/snapshot` 並送出目標月份（前置條件見下方）。目標月份是**上個月**時：說明上月快照已在月底自動凍結，這次更新的資產會反映在本月 | `runSnapshotBtn` 的既有流程 |
 
-完成後寫入月結紀錄（6.4），並顯示摘要：校準了幾個帳戶、差額合計、更新了幾項資產。
+**快照前置條件**：快照 API 依伺服器資料計算。精靈追蹤本次各步驟的同步變更，收到這些變更均已獲伺服器確認後才請求快照。同步返回失敗、尚待處理、衝突或拒絕時，保留進度並顯示原因。使用者可處理後重試，也可明確略過快照。
+
+請求追加選填的 `expectedYearMonth`。伺服器以同一個台灣時間基準先比對預期月份，再計算快照。若已跨月底，回報月份不符，保留精靈的原月份並轉為上月模式，避免重試寫入錯月。既有手動快照入口仍可省略該欄位。
+
+成功更新快照，或依流程略過第 6 步後，寫入月結紀錄（6.4），並顯示校準帳戶數、差額合計與更新資產數。略過快照的情況在摘要與 `skippedSteps` 中標明。
 
 ### 6.3 對帳差額的處理
 
@@ -391,7 +403,8 @@ export interface MonthCloseState {
 | `tests/month-close.test.ts`（新） | 目標月份判斷（25 日、月底、1 日、5 日、6 日）；待確認項目計數；手動資產「超過 25 天」篩選；補記差額的金額與類型（正、負、0）；紀錄只保留 24 個月 |
 | `SyncEngine` | 補記差額後帳戶推算餘額等於輸入值；直接校準與既有行為一致 |
 | 同步與遷移 | `month_close_json` 未升級資料庫偵測、往返 |
-| e2e | 兩個版本走完 6 個步驟（第 6 步以 mock 的快照 API 驗證）；略過步驟後仍能完成 |
+| 快照 API | 使用原入口時可省略預期月份；精靈傳入的月份不同時，回報錯誤且無快照寫入 |
+| e2e | 兩個版本走完 6 個步驟。驗證離線恢復、部分同步成功、衝突或拒絕時不呼叫快照；資料確認後才送出；跨月底重試不寫入錯月；明確略過後可完成並標記 |
 
 ---
 
