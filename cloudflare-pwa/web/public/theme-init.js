@@ -15,6 +15,9 @@
     pug: { dir: '/icons/app/pug', manifest: '/manifest-pug.webmanifest' },
     shiba: { dir: '/icons/app/shiba', manifest: '/manifest-shiba.webmanifest' },
     chen: { dir: '/icons/app/chen', manifest: '/manifest-chen.webmanifest' },
+    'pug-paint': { dir: '/icons/app/pug-paint', manifest: '/manifest-pug-paint.webmanifest' },
+    'shiba-paint': { dir: '/icons/app/shiba-paint', manifest: '/manifest-shiba-paint.webmanifest' },
+    'chen-paint': { dir: '/icons/app/chen-paint', manifest: '/manifest-chen-paint.webmanifest' },
   };
   var has = function (obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); };
   try {
