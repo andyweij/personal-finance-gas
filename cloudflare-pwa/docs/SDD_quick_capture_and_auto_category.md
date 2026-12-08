@@ -165,7 +165,8 @@ sequenceDiagram
   - 檢查 `file.type` 在白名單內、`file.size <= 15 MB`，否則 303 到 `/?action=shared-image&error=type|size`。
   - 存到**獨立的** cache `finance-share-inbox`，不跟版本 cache 混用，才不會被 `activate` 清掉。headers 帶 `x-shared-at`。
   - 同時只保留一張（覆蓋寫入）。
-  - 回應 `Response.redirect('/?action=shared-image', 303)`。
+  - 回應 `Response.redirect(new URL('/?action=shared-image', request.url).href, 303)`。**所有重新導向（含錯誤分支）一律用絕對 URL**，統一透過一個小工具 `shareRedirect(request, params)` 產生。
+    - 說明：依 Fetch 規範，瀏覽器的 SW 會以 SW 腳本網址為基準解析相對路徑，所以 `'/?action=...'` 在瀏覽器裡其實可以用；但 Node 等沒有基準網址的環境會拋出 `TypeError: Failed to parse URL`，單元測試會失敗。改用絕對 URL 在兩種環境的行為一致（PR 84 審核建議 1）。
 - `activate` 只會刪除開頭是 `finance-pwa`（`CACHE_PREFIX`）或 `finance-theme-guardian-` 的舊 cache，`finance-share-inbox` 不會被清掉。命名時**不可**以 `finance-pwa` 開頭，並在 `sw.js` 加註解說明，避免之後有人改名誤踩。
 - 只分享文字（`text`）時，例如銀行 App 分享一段扣款通知文字：存成 `/__share/latest-text`，App 端填進 AI 一句話記帳輸入框（不自動送出）。
 
@@ -198,7 +199,7 @@ sequenceDiagram
 | :--- | :--- |
 | `tests/manifest-shortcuts.test.ts`（新） | 7 份 manifest 的 `shortcuts`、`share_target` 完全相同；每個 shortcut URL 的 `action` 都在 `parseQuickAction` 白名單內；圖示檔案存在 |
 | `tests/quick-actions.test.ts`（新） | `parseQuickAction` 白名單、大小寫、重複參數、惡意值（`<script>`、超長字串）都回 `null` |
-| `tests/sw-share-target.test.ts`（新，沿用現有 SW 測試方式） | 合法圖片 → 303 並寫入 inbox；超過大小、錯誤型別 → 303 帶 error；GET 請求行為不變 |
+| `tests/sw-share-target.test.ts`（新，沿用 `tests/pwa.test.ts` 的 SW 測試方式） | 合法圖片 → 回應狀態碼 `303`，`Location` 是同源絕對 URL `…/?action=shared-image`，並寫入 inbox；超過大小、錯誤型別 → `303`，`Location` 帶對應的 `error`；GET 請求行為不變 |
 | Worker 測試 | `POST /share-target` 回 303、不讀 body、0 次 D1 查詢 |
 | `tests/e2e/ui-variants.e2e.mjs` | 兩個版本分別開 `/?action=add-expense`，記帳表單可見且類型正確；網址參數已清除 |
 
@@ -372,7 +373,9 @@ export function findDuplicates(drafts: EInvoiceDraft[], logs: CashFlowLog[]): Ma
 
 匯入最大的風險是**跟手動記過的帳重複**。用兩層比對：
 
-1. **確定重複**（不可匯入）：本機流水帳中有 `id === einvoiceRecordId(invoiceNo)`，或 `note` 含 `[發票 <invoiceNo>]` 的紀錄，代表之前匯入過。之前匯入後已刪除的發票另外歸類（見 5.6，預設不勾選但可以勾選）。
+**帳本範圍策略：一張發票只能存在一個帳本**（PR 84 審核建議 2）。一張發票代表一筆真實消費，同時記在兩個帳本會讓淨資產和儲蓄率重複計算，所以採用「禁止跨帳本重複匯入」，而不是把帳本放進 id。
+
+1. **確定重複**（不可匯入，**跨所有帳本比對**）：本機快照裡任何帳本（個人帳本與自己參與的共同帳本）的流水帳，只要有 `id === einvoiceRecordId(invoiceNo)`，或 `note` 含 `[發票 <invoiceNo>]`，就代表之前匯入過。預覽中顯示既有紀錄**所在的帳本名稱**（例如「已在『家庭共同帳本』」），現行編輯功能**不允許修改流水帳的帳本**（`syncEngine.ts` 的 `updateCashFlow` 註解寫明 ledger 不可變），所以要換帳本的流程是：刪除原紀錄 → 重新匯入時，這張發票會被歸為「之前匯入後已刪除」→ 勾選它並選擇新帳本。同一個 `user_id` 底下會讓伺服器的 tombstone 復活並套用新的 `ledgerId`；不同擁有者的帳本則是在新的 `user_id` 底下新增一筆。預覽中的提示文字要說明這個流程。之前匯入後已刪除的發票另外歸類（見 5.6，預設不勾選但可以勾選）。
 2. **可能重複**（預設不勾選，可以手動勾選匯入）：日期相差 ≤ 1 天、`twdAmount` 完全相同，而且滿足以下任一條件：
    - 精簡店名與既有 `itemName` 互相包含；
    - 既有紀錄的 `source` 是「手機記帳」且同一天同金額只有一筆。
@@ -380,7 +383,12 @@ export function findDuplicates(drafts: EInvoiceDraft[], logs: CashFlowLog[]): Ma
    預覽中並排顯示既有那筆的品名和分類，讓使用者判斷。
 3. 其餘為**新項目**（預設勾選）。
 
-比對範圍只限發票日期區間 ±1 天、同一 `ledgerId` 的流水帳。在本機記憶體完成，2,000 張 × 當月數百筆的成本可以忽略。
+比對範圍：
+
+- 「確定重複」：**全部帳本**，用發票號碼建索引（`Map<invoiceNo, CashFlowLog>`），O(N)。
+- 「可能重複」：發票日期區間 ±1 天、**目標帳本**的流水帳。模糊比對跨帳本容易誤報（例如家人在共同帳本記了同金額的另一筆消費），所以只限目標帳本。
+
+全部在本機記憶體完成，2,000 張 × 當月數百筆的成本可以忽略。
 
 ### 5.6 寫入與冪等
 
@@ -389,9 +397,11 @@ export function findDuplicates(drafts: EInvoiceDraft[], logs: CashFlowLog[]): Ma
   - 單一 IndexedDB transaction 寫入本機，產生 N 個 `upsert` mutation 進外送佇列；由現有分批機制每次送 20 筆，不改同步協定。
   - 回傳寫入筆數；UI 顯示「已加入 N 筆，正在背景同步（剩 M 筆）」。
 - **確定性 id**：`einvoiceRecordId(invoiceNo) = 'einv-' + invoiceNo`（例如 `einv-AB12345678`，13 字元）。同一張發票在任何裝置上都會得到同一個 id，讓伺服器的樂觀鎖成為最後防線。
+  - **刻意不含帳本**：伺服器 `readExistingRow()` 以 `user_id + id` 查找，不含帳本。由於 5.5 已經禁止跨帳本重複，「同一張發票只會有一個 id」正好符合這個鍵值設計。
+  - 共同帳本的紀錄存在**帳本擁有者**的 `user_id` 底下。如果 Bob 把發票匯入 Alice 擁有的共同帳本，又想匯入自己的個人帳本，兩筆的 `user_id` 不同，伺服器**不會**發生 id 衝突，會變成兩筆重複的帳。因此跨帳本的確定重複檢查必須在客戶端完成，不能依賴伺服器。
   - **伺服器現行行為**（已查證 `worker/sync.ts` 的版本判斷，約 1060～1110 行）：`baseVersion: null` 的 upsert 遇到**未刪除**的同 id 紀錄時，會拋出 `VersionConflictError`，進入衝突視窗；遇到**已刪除**（tombstone）的同 id 紀錄時，會 `shouldApply` 並讓它**復活**。目前沒看到 `cashflow` 的 `recordId` 格式限制。
   - 因此**客戶端去重是主要防線**：送出前，必須排除 5.5 的「確定重複」。
-  - **tombstone 的限制**：本機快照套用 delta 時會直接移除已刪除的紀錄（`syncEngine.ts` 約 4514 行），所以客戶端看不到 tombstone，也看不到它 `note` 裡的發票標記。對策是在本機 IndexedDB `kv` 維護 `einvoiceImported:<userId>`，記錄已匯入的發票號碼（最多保留 5,000 筆，FIFO 淘汰）。命中但流水帳裡找不到的發票，歸為「之前匯入後已刪除」，預設不勾選。使用者主動勾選就會讓伺服器上的 tombstone 復活，這是可以接受的行為。
+  - **tombstone 的限制**：本機快照套用 delta 時會直接移除已刪除的紀錄（`syncEngine.ts` 約 4514 行），所以客戶端看不到 tombstone，也看不到它 `note` 裡的發票標記。對策是在本機 IndexedDB `kv` 維護 `einvoiceImported:<userId>`，記錄已匯入的發票（`{ invoiceNo, ledgerId, importedAt }`，以 `invoiceNo` 為鍵，**不分帳本**；`ledgerId` 只用來在預覽中顯示「之前匯入到哪個帳本」。最多保留 5,000 筆，FIFO 淘汰）。命中但流水帳裡找不到的發票，歸為「之前匯入後已刪除」，預設不勾選。使用者主動勾選就會讓伺服器上的 tombstone 復活，這是可以接受的行為。
   - 已知限制：在 A 裝置匯入並刪除、再到 B 裝置重新匯入時，B 裝置沒有這份清單，會把它當成新項目；送出後伺服器會讓 tombstone 復活。這個情境很少見，影響也只是多一筆使用者可以再刪的帳，本階段接受。
   - 兩台裝置**同時**匯入同一個檔案時，後到的那台會在衝突視窗看到這些紀錄，選「採用雲端」就能解決，不會產生重複帳。這個情境很少見，本階段接受這個行為，不另外修改伺服器。
 - 匯入完成後在流水帳以 `source = 匯入` 加上匯入時間篩選，提供「復原這次匯入」按鈕，批次刪除剛寫入的紀錄（24 小時內有效，只存在記憶體和 `kv`）。
@@ -412,7 +422,7 @@ export function findDuplicates(drafts: EInvoiceDraft[], logs: CashFlowLog[]): Ma
 | :--- | :--- |
 | `tests/einvoice.test.ts`（新） | 以 `tests/fixtures/einvoice/*.csv`（去識別化真實樣本 + 人造邊界案例）測試：UTF-8、BOM、Big5、`|`／`,`、民國／西元日期、作廢與折讓略過、千分位、空白列、壞列回報行號 |
 | 轉換 | 規則優先於歷史推測、`renameTo`、店名後綴精簡、`note` 長度上限、發票號碼標記格式 |
-| 重複比對 | 確定重複（note 標記、id）、本機已匯入清單命中但紀錄已刪除、可能重複（±1 天、同金額、店名包含）、不同帳本不互相比對 |
+| 重複比對 | 確定重複（note 標記、id）**跨帳本**生效，並回傳既有紀錄所在帳本；**同一使用者把同一張發票分別匯入兩個帳本**時，第二次被判為確定重複；匯入他人擁有的共同帳本後，再匯入個人帳本也會被擋下；本機已匯入清單命中但紀錄已刪除；可能重複（±1 天、同金額、店名包含）只比對目標帳本 |
 | `SyncEngine` | `addCashFlowBatch` 全有或全無；60 筆分 3 次同步送完；同一檔案重複匯入時全部被歸為「確定重複」；匯入後刪除的發票在同一台裝置預設排除；兩台裝置同時匯入時，後到者得到衝突而不是重複紀錄 |
 | e2e | 兩個版本開啟匯入精靈、載入 fixture、預覽四個分頁、寫入後流水帳出現資料 |
 
