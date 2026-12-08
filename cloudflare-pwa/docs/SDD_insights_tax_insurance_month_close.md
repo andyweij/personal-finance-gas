@@ -70,7 +70,7 @@ flowchart TD
 | :--- | :--- | :--- | :--- | :--- |
 | **Pkg D** 異常偵測 | `v2.52.0` | 4 種偵測規則、首頁／總覽「留意」卡片、忽略清單（每台裝置） | `shared/insights.ts`（新）, `web/src/ui/insightsUi.ts`（新）, `homeTab.ts`, `overviewTab.ts` | 無 |
 | **Pkg E** 股利稅務試算 | `v2.53.0` | 年度股利彙整（毛額、已扣與預估補充保費、美股預扣）、合併與分開計稅比較、年度稅制設定檔 | `migrations/0038_*.sql`, `shared/taxRules.ts`（新）, `shared/dividendTax.ts`（新）, `web/src/ui/dividendTaxUi.ts`（新）, `worker/sync.ts`, `syncEngine.ts` | **`0038`**（本包建立） |
-| **Pkg F** 保單總覽 | `v2.54.0` | 保單資料、年繳保費日曆、繳費與滿期提醒、一鍵記錄保費、連結保價金資產與大額攤提 | `shared/insurance.ts`（新）, `web/src/ui/insuranceUi.ts`（新）, `shared/cashflowForecast.ts`, `shared/pushNotifications.ts`, `worker/push.ts` | 沿用 `0038` |
+| **Pkg F** 保單總覽 | `v2.54.0` | 保單資料、年繳保費日曆、繳費與滿期提醒、一鍵記錄保費、連結保價金資產與大額攤提 | `shared/insurance.ts`（新）, `web/src/ui/insuranceUi.ts`（新）, `shared/cashflowForecast.ts`, `shared/pushNotifications.ts`, `shared/constants.ts`, `web/src/sync/syncEngine.ts`, `worker/push.ts` | 沿用 `0038` |
 | **Pkg G** 月結對帳精靈 | `v2.55.0` | 6 步驟精靈：待確認項目 → 活存對帳 → 信用卡對帳 → 手動資產更新 → 異常回顧 → 更新快照；月結紀錄 | `shared/monthClose.ts`（新）, `web/src/ui/monthCloseUi.ts`（新）, `homeTab.ts`, `assetsTab.ts`, `creditCardUi.ts` | 沿用 `0038` |
 
 **建議實作順序**：D → E → F → G，每包各開一個 PR。D 不需要遷移，可以最先上線；G 會用到 D 的偵測結果，以及 F 的保價金資產（可選）。
@@ -281,7 +281,7 @@ export interface InsurancePolicy {
   status: 'active' | 'paid_up' | 'lapsed' | 'terminated';
   linkedAssetId?: string | null;   // 連結「保單(保價金)」資產（儲蓄險、投資型）
   linkedSinkingId?: string | null; // 連結大額攤提（用攤提預存保費時）
-  linkedRecurringId?: string | null; // 連結會記錄同一保費的常態收支
+  linkedRecurringId?: string | null; // 連結會記錄同一保費的常態收支（類型限制見 5.3）
   linkedAccountId?: string | null; // 預設扣款帳戶（活存或信用卡）
   ledgerId?: string;               // 記錄保費時寫入的帳本，預設 default
   note: string;                    // ≤ 500 字，例如保障內容摘要
@@ -290,6 +290,7 @@ export interface InsurancePolicy {
 ```
 
 - 最多 50 張保單（`INSURANCE_POLICIES_MAX`）。
+- `id` 由 `crypto.randomUUID()` 產生，驗證時限制為 1～36 字元、只含英數字與連字號。這是為了讓 5.3 的保費確定性 id 長度有上限，不可放寬。
 - **保單號碼只存後 4 碼**：完整號碼在報案、理賠時才需要，存在 App 裡的風險大於便利。輸入框只接受後 4 碼。
 - 繳費日推算：從 `firstDueDate` 依 `cycle` 往後推（每月 31 日這類日期依當月最後一天修正，沿用 `shared/dates.ts`），到「`firstDueDate` + `payYears`」或 `maturityDate` 為止，取較早者。`single`（躉繳）只有一期。
 
@@ -311,13 +312,25 @@ export function annualPremiumCalendar(policies: InsurancePolicy[], year: number,
 | :--- | :--- |
 | **未來 30 天預計現金流**（`shared/cashflowForecast.ts`） | `UpcomingObligation.sourceKind` 新增 `'insurance_premium'`。`ForecastInput` 加入 `insurancePolicies`，`buildUpcomingObligations` 會把期限內的保費列為支出（`isEstimate: true`）。同一期的保費依下方規則去重。刷卡保費併入信用卡帳單繳款日，直接扣款的保費在到期日列為支出 |
 | **繳費提醒推播**（`worker/push.ts`） | 推播排程已讀取 `app_settings`，所以直接解析 `insurance_policies_json`，**+0 D1 查詢**。新增 `collectInsurancePremiumAlerts(policies, today)`，在繳費日前 `remindDaysBefore` 天與前 1 天各提醒一次，沿用 `bill_alert` 開關、`BILL_ALERT_HOURS` 與 `sent_alerts_json` 去重。推播文字：「保費提醒：『OO 終身醫療』將於 3 天後繳費」，**不含金額** |
-| **記錄保費** | 保單卡片上的「記錄這期保費」：開啟記帳表單並預填類型「稅金與大額」、分類「保費」、品名、金額、日期、扣款帳戶；有連結大額攤提時一併帶入 `sinkingItemId`。使用者確認後才寫入，並關聯該保單與期別 |
+| **記錄保費** | 保單卡片上的「記錄這期保費」：開啟記帳表單並預填類型「稅金與大額」、分類「保費」、品名、金額、日期、扣款帳戶；有連結大額攤提時一併帶入 `sinkingItemId`。使用者確認後才寫入，並以 5.3 的確定性 id 關聯該保單與期別。現行 `SyncEngine.addCashFlow` 一律產生隨機 UUID，需要新增選填的 `id` 參數（只允許 `ins-` 前綴，並套用與 `addCashFlowBatch` 相同的檢查）；一般記帳不受影響 |
 | **保價金** | 連結的「保單(保價金)」資產在保單卡片上顯示目前保價金；月結精靈的「手動資產更新」步驟會優先列出它（Pkg G） |
 | **淨資產** | 保單本身**不**計入淨資產，保價金仍由既有資產計算（`NetWorthHistory.insuranceAssets` 不變） |
 
-**保費期別與去重**：以 `policy.id + 原定繳費日（YYYY-MM-DD）` 識別一期。手動確認保費時，使用保單 UUID 和原定繳費日組成的確定性流水帳 ID（`ins-<policyId>-<YYYYMMDD>`），填寫不同的付款日也沿用同一個 ID。表單若發現已有這期紀錄，開啟該筆供檢視或編輯。同步重送走現有樂觀鎖流程。同一期如已在另一帳本入帳，先顯示既有紀錄及帳本。
+**保費期別與去重**：以 `policy.id + 原定繳費日（YYYY-MM-DD）` 識別一期。手動確認保費時，使用確定性流水帳 ID：
+
+```ts
+insurancePremiumRecordId(ledgerId, policyId, dueYmd) = `ins-${ledgerHash8(ledgerId)}-${policyId}-${dueYmd.replace(/-/g, '')}`
+// 例：ins-1a2b3c4d-6f1c…（36 字元 UUID）-20270315，共 58 字元
+```
+
+- **id 必須包含帳本**：理由與前置文件 §5.6（PR 85 複審）相同。伺服器以 `user_id + id` 查找紀錄，SL-5 防搬移檢查（`worker/sync.ts` 約 1934～1949 行）對 tombstone 一樣生效。如果 id 不含帳本，某期保費記在共同帳本後刪除、再改記到個人帳本時，會用同一個 id 復活共同帳本的 tombstone 並被 SL-5 拒絕，造成「原紀錄已刪、新紀錄同步失敗」。
+- **帳本用 8 碼雜湊而不是完整 id**：`ins-` 加上完整的帳本 UUID、保單 UUID 和日期共 87 字元，超過 64 字元的 id 上限；而前置文件實作的 `addCashFlowBatch` 會把超過 64 字元的 id **直接截斷**，不會報錯。`ledgerHash8` 是 `shared/` 的同步純函式（FNV-1a 32 位元，輸出 8 碼小寫十六進位；`default` 帳本也照算），不依賴非同步的 `crypto.subtle`。雜湊只需要在同一使用者的帳本之間不碰撞，以帳本數量來說機率可以忽略；萬一碰撞，退化成跟 id 不含帳本時一樣的行為，不會產生錯誤資料。
+- 填寫不同的付款日也沿用同一個 ID（期別以原定繳費日為準）。表單若發現已有這期紀錄，開啟該筆供檢視或編輯。同步重送走現有樂觀鎖流程。
+- 「同一期只記一次」由客戶端保證：以 `/^ins-[0-9a-f]{8}-(.+)-(\d{8})$/` 解析本機快照中**所有可見帳本**的流水帳，取得保單 id 與原定繳費日建立索引。同一期如已在另一帳本入帳，先顯示既有紀錄及帳本，不直接新增。
+- **換帳本的流程**比照前置文件：刪除原紀錄後，在新帳本重新記錄。新帳本的 id 不同，伺服器會新增一筆，不會觸發 SL-5；同一帳本內刪除後重新記錄，則會復活原 tombstone（SL-5 允許）。
 
 - 已有該期未刪除的流水帳時，移除該期的額外預估。已入帳的刷卡保費仍由現有信用卡帳單彙總。
+- **連結常態收支時的類型差異**：常態收支允許的類型（`RECURRING_CASHFLOW_TYPES`）不含「稅金與大額」，所以透過常態收支自動入帳的保費會是「固定支出」，而「記錄這期保費」寫入的是「稅金與大額／保費」，兩者在統計上會分開。本階段在 `WEBAPP_CATEGORY_MAP` 的「固定支出」加入「保費」分類，連結常態收支時建議使用「固定支出／保費」，並在保單表單提示這個差異；不修改 `RECURRING_CASHFLOW_TYPES`，以免影響既有的預算計入範圍。
 - 連結的常態收支已入帳或會產生同一期預估，或連結的大額攤提已產生涵蓋同一期的到期支出時，沿用既有項目，只列一次。兩種連結同時涵蓋該期時，優先保留由實際扣款或信用卡帳單推算出的項目。常態收支的期別對應使用連結 ID 與原定週期日期，並透過現有入帳去重鍵確認。兩種連結皆失效、停用或未涵蓋該期時，恢復保單預估。
 - 尚未入帳且預計刷卡的保費，進入既有信用卡帳單預估的待入帳支出，依結帳週期計到繳款日。直接扣款計到保費到期日與對應帳戶。畫面若無有效扣款帳戶，只在全帳本支出預估顯示該期。
 
@@ -337,6 +350,8 @@ export function annualPremiumCalendar(policies: InsurancePolicy[], year: number,
 | :--- | :--- |
 | `tests/insurance.test.ts`（新） | 各繳費週期的日期推算（含 1/31、2/29）、繳費年期與滿期日取較早者、躉繳、`paid_up` 與 `lapsed` 不產生未來繳費；年度日曆的外幣換算 |
 | `tests/cashflow-forecast.test.ts` 擴充（既有檔案） | 直接扣款與刷卡保費落在正確的到期日或帳單繳款日；手動入帳、重送、常態收支與大額攤提都不重複；連結未涵蓋該期時恢復預估 |
+| Worker + D1（伺服器同步結果） | 比照前置文件 §5.8：① 擁有者把某期保費記在自己的共同帳本 → 刪除 → 改記個人帳本：新增成功、共同帳本的 tombstone 維持刪除；② 反向；③ 同一帳本刪除後重新記錄：同一個 id 復活；④ 對照組：不含帳本的 id 從共同帳本復活到個人帳本會被 SL-5 拒絕 |
+| `insurancePremiumRecordId` | 長度一律 ≤ 64（UUID 帳本、`default` 帳本）；`ledgerHash8` 對相同輸入結果穩定；解析往返；保單 id 不符合 1～36 字元格式時拒絕，而不是截斷 |
 | `tests/push-notifications.test.ts` 擴充（既有檔案） | 提醒天數、前 1 天提醒、去重、文字不含金額、`bill_alert` 關閉時不送 |
 | 驗證 | 上限 50、保單號碼只接受 4 碼、幣別必須在啟用清單內、連結的 id 不存在時清空而非拒絕 |
 
