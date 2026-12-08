@@ -72,6 +72,7 @@ import {
   validateUtilityRentsInput,
 } from '../shared/rentUtility';
 import {
+  normalizeCategoryRules,
   normalizeCustomCategories,
   normalizeCustomStockCategories,
   normalizeEnabledCurrencies,
@@ -86,6 +87,7 @@ import {
   toSafeNumber,
   validateAssetInput,
   validateCashFlowInput,
+  validateCategoryRulesInput,
   validateFinancialGoalInput,
   validateInstallmentPlanInput,
   validateLedgerInput,
@@ -147,6 +149,7 @@ export function mapAppSettingsRow(row: Record<string, unknown>): AppSettings {
     cashSplit: normalizeCashSplitState(row.cash_split_json),
     categoryBudgets: normalizeCategoryBudgets(row.category_budgets_json),
     projectBudgets: normalizeProjectBudgets(row.project_budgets_json),
+    categoryRules: normalizeCategoryRules(row.category_rules_json),
     updatedAt: String(row.updated_at),
     version: Number(row.version ?? 1),
   };
@@ -316,6 +319,7 @@ async function ensureAppSettingsWithRow(
       quickTemplates: [],
       budgetScope: { ...DEFAULT_BUDGET_SCOPE },
       cashSplit: createEmptyCashSplitState(),
+      categoryRules: [],
       updatedAt: nowIso,
       version: 1,
     },
@@ -1467,6 +1471,14 @@ async function applySingleMutation(
       p.projectBudgets !== undefined
         ? runValidation(() => validateProjectBudgetsInput(p.projectBudgets))
         : normalizeProjectBudgets(existing.projectBudgets);
+    // v2.50.0 (0037): 自動分類規則；既有已存規則若其分類被刪除仍允許保留，新規則須驗證合法分類
+    const existingRuleKeys = new Set(
+      (existing.categoryRules || []).map((r) => `${r.id}\0${r.type}\0${r.category}`)
+    );
+    const categoryRules =
+      p.categoryRules !== undefined
+        ? runValidation(() => validateCategoryRulesInput(p.categoryRules, customCategories, existingRuleKeys))
+        : normalizeCategoryRules(existing.categoryRules);
     const optionalSettingCols: Array<{
       col: string;
       hasNonDefaultPayload: boolean;
@@ -1529,6 +1541,12 @@ async function applySingleMutation(
         hasNonDefaultPayload: p.projectBudgets !== undefined && projectBudgets.length > 0,
         value: JSON.stringify(projectBudgets),
         label: '專案標籤預算',
+      },
+      {
+        col: 'category_rules_json',
+        hasNonDefaultPayload: p.categoryRules !== undefined && categoryRules.length > 0,
+        value: JSON.stringify(categoryRules),
+        label: '自動分類規則',
       },
     ];
     const extraCols: string[] = [];
@@ -4639,6 +4657,9 @@ export async function importFullSnapshot(
     const projectBudgets = validateProjectBudgetsInput(
       data.settings.projectBudgets ?? (mode === 'replace' ? [] : currentSettings.projectBudgets)
     );
+    const categoryRules = normalizeCategoryRules(
+      data.settings.categoryRules ?? (mode === 'replace' ? [] : currentSettings.categoryRules)
+    );
     const enabledCurrencies = normalizeEnabledCurrencies(
       data.settings.enabledCurrencies ?? (mode === 'replace' ? ['TWD', 'USD'] : currentSettings.enabledCurrencies)
     );
@@ -4716,6 +4737,12 @@ export async function importFullSnapshot(
         hasNonDefaultPayload: data.settings.projectBudgets !== undefined && projectBudgets.length > 0,
         value: JSON.stringify(projectBudgets),
         label: '專案標籤預算',
+      },
+      {
+        col: 'category_rules_json',
+        hasNonDefaultPayload: data.settings.categoryRules !== undefined && categoryRules.length > 0,
+        value: JSON.stringify(categoryRules),
+        label: '自動分類規則',
       },
     ];
     const importExtraCols: string[] = [];

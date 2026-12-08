@@ -18,6 +18,8 @@ import { openMonthlyWrapped } from './monthlyWrappedEntry';
 import { openYearlyWrapped } from './yearlyWrappedEntry';
 import { openProjectTagsModal } from './projectTagsEntry';
 import { openCardPickerModal } from './cardPickerEntry';
+import { openCategoryRulesModal } from './categoryRulesEntry';
+import { openEinvoiceImportModal } from './einvoiceImportEntry';
 import { buildProjectSummaries } from '../../../shared/projectTags';
 import { buildSubscriptionRadar } from '../../../shared/subscriptionRadar';
 import type { AppUiState, UiContext } from './state';
@@ -53,6 +55,7 @@ const MORE_ACTIONS: Record<MoreEntryId, (ctx: UiContext) => void> = {
   yearly_wrapped: (ctx) => openYearlyWrapped(ctx),
   projects: (ctx) => openProjectTagsModal(ctx),
   card_picker: (ctx) => openCardPickerModal(ctx),
+  category_rules: (ctx) => openCategoryRulesModal(ctx),
   budget_settings: (ctx) => scrollToSection(ctx, 'overview', 'budgetForm'),
   goals: (ctx) => scrollToSection(ctx, 'overview', 'overviewGoalsCard'),
   splits: (ctx) => scrollToSection(ctx, 'assets', 'assetsSplitsCard'),
@@ -60,6 +63,7 @@ const MORE_ACTIONS: Record<MoreEntryId, (ctx: UiContext) => void> = {
   ledgers: (ctx) => openLedgerManagerModal(ctx),
   // 經典版頂端的匯率小標籤在簡潔版是隱藏的，但點擊事件照樣有效
   fx: () => document.getElementById('fxTopPill')?.click(),
+  einvoice_import: (ctx) => openEinvoiceImportModal(ctx),
   settings: (ctx) => openSecurityModal(ctx),
   help: () => openHelpGuideModal(),
 };
@@ -136,6 +140,8 @@ export function renderMoreTab(ctx: UiContext): void {
   );
   const activeProjCount = buildProjectSummaries(snap.cashflowLogs, snap.settings.projectBudgets).filter((p) => !p.archived).length;
   setHint('moreProjectsHint', activeProjCount > 0 ? `${activeProjCount} 個進行中` : '');
+  const ruleCount = (snap.settings.categoryRules || []).filter((r) => r.enabled).length;
+  setHint('moreCategoryRulesHint', ruleCount > 0 ? `${ruleCount} 條啟用` : '');
   const sinkingNow = computeSinkingReserveForMonth(snap.sinkingItems, todayInTimeZone().slice(0, 7));
   setHint('moreSinkingHint', sinkingNow > 0 ? `本月 ${fmtMoney(sinkingNow, masked, '')}` : '');
   setHint(

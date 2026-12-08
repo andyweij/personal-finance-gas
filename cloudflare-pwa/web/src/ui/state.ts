@@ -97,6 +97,7 @@ export interface AppUiState {
   logType: string;
   logCurrency: string;
   logCategory: string;
+  logCategoryTouched: boolean;
   logLinkedAccountId: string | null;
   logLinkedAccountTouched: boolean;
   savingsExpanded: boolean;

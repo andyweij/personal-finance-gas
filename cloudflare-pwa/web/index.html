@@ -254,8 +254,13 @@
           <button type="button" class="chip-btn sm tnum" data-add="1000">+1000</button>
         </div>
 
-        <label class="section-label">分類</label>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px">
+          <label class="section-label" style="margin-bottom:0">分類</label>
+          <button type="button" class="cat-rules-entry-btn" id="openCategoryRulesBtn" title="管理記帳自動分類規則">⚙️ 自動規則</button>
+        </div>
+        <div class="rule-applied-bar" id="logRuleAppliedBar" hidden></div>
         <div class="chip-group" id="categoryChips"></div>
+        <div class="rule-save-prompt" id="logRuleSavePrompt" hidden></div>
         <div class="muted tnum" id="logCategoryBudgetHint" style="display:none;font-size:11px;margin:-4px 0 8px"></div>
 
         <div class="row-2">
@@ -426,7 +431,10 @@
         <div id="ledgerListMode" style="display:flex;flex-direction:column;gap:10px">
           <div class="section-heading">
             <span id="listRangeInfo" class="tnum">尚無紀錄</span>
-            <span>每頁 10 筆</span>
+            <span style="display:flex;align-items:center;gap:8px">
+              <button type="button" class="btn btn-outline btn-sm" id="ledgerEinvoiceImportBtn" title="匯入財政部電子發票載具 CSV">🧾 匯入發票</button>
+              <span>每頁 10 筆</span>
+            </span>
           </div>
           <div class="ledger-group-list" id="recentList"></div>
           <div class="pagination-bar" id="paginationBar" style="display:none">

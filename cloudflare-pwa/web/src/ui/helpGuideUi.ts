@@ -1,4 +1,4 @@
-import { openModal } from './helpers';
+import { openModal, showToast } from './helpers';
 import {
   APP_VERSION,
   BUILD_COMMIT,
@@ -10,6 +10,7 @@ import {
 
 export type HelpSectionId =
   | 'start'
+  | 'quick_capture'
   | 'savings'
   | 'ledgers'
   | 'recurring'
@@ -78,6 +79,36 @@ const HELP_SECTIONS: HelpSection[] = [
       {
         lead: '查找舊帳與重複記帳',
         text: '流水帳可依關鍵字、日期、類型、分類、金額、連動帳戶與帳本範圍篩選，並匯出可備份的篩選結果。常用項目可儲存範本，下次套用或一鍵直記。已失效的綁定須先更新範本才能一鍵直記。',
+      },
+    ],
+  },
+  {
+    id: 'quick_capture',
+    title: '快速記帳入口（主畫面捷徑、分享與 iPhone 捷徑）',
+    bullets: [
+      {
+        lead: 'Android 長按 App 圖示',
+        text: '將金流嶼加入主畫面後，長按主畫面圖示即可直接點選「記一筆支出」「記一筆收入」或「AI 拍照記帳」。（桌機 Chrome／Edge 在工作列或 Dock 右鍵同樣可用。）',
+      },
+      {
+        lead: 'Android 從其他 App 分享圖片或扣款通知',
+        text: '在付款 App、銀行 App 或相簿按「分享 → 金流嶼」，圖片會直接暫存在本機並送進 AI 拍照記帳，解析完成、取消或超過 10 分鐘即自動刪除；分享文字會帶入 AI 一句話記帳輸入框，讓你確認後再送出。需先設定 AI 記帳金鑰。',
+      },
+      {
+        lead: 'iPhone 使用 Apple「捷徑」App',
+        text: 'iOS Safari 不支援 PWA 長按捷徑與系統分享選單，可改在「捷徑」App 建立一個「打開 URL」動作，貼上下方任一個快速連結，再「加入主畫面」，或到 iOS「設定 → 輔助使用 → 觸控 → 背面輕點」及動作按鈕綁定該捷徑。',
+      },
+      {
+        lead: 'iPhone 首次使用提醒',
+        text: '「捷徑」的打開 URL 會在 Safari 開啟；iOS 上 Safari 與主畫面 PWA 的儲存空間是分開的，第一次從捷徑開啟時請在 Safari 登入一次帳號，之後就能直接離線秒開。有設 PIN／Face ID 鎖時，會在解鎖後才開啟對應記帳畫面。',
+      },
+      {
+        lead: '記帳自動分類規則（關鍵字 → 分類／改名）',
+        text: '在記帳表單點「⚙️ 自動規則」（簡潔版在「更多 → 規劃與工具 → 自動分類規則」）可設定最多 100 條規則，支援不分大小寫與全半形的子字串比對、由上往下第一條命中生效，並可從歷史帳本一鍵找建議。套用範圍涵蓋記帳表單、AI 記帳草稿與電子發票匯入；快速記帳範本與固定自動入帳不套用。',
+      },
+      {
+        lead: '電子發票載具 CSV 匯入',
+        text: '從財政部電子發票平台（einvoice.nat.gov.tw）下載消費明細 CSV 後，在明細頁點「🧾 匯入發票」（簡潔版在「更多 → 帳本與帳號 → 匯入電子發票」）離線解析，不上傳原檔也不留存載具號碼。每張發票僅允許存在於一個帳本（跨所有帳本排除確定重複）；若要換帳本，先刪除原紀錄再重新匯入新帳本即可。若兩台裝置同時離線把同張發票匯入不同帳本，兩邊本機無法互相偵測，下次預覽或對帳時可再清理。匯入後 24 小時內支援一鍵復原。',
       },
     ],
   },
@@ -368,6 +399,48 @@ export function openHelpGuideModal(focusSection?: HelpSectionId): void {
       ul.appendChild(li);
     }
     content.appendChild(ul);
+    if (sec.id === 'quick_capture') {
+      const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+      const linksBox = document.createElement('div');
+      linksBox.className = 'help-quick-links';
+      const title = document.createElement('div');
+      title.className = 'help-quick-links-title';
+      title.textContent = '可複製的快速連結（適用 iPhone「捷徑」打開 URL）：';
+      linksBox.appendChild(title);
+      const entries: Array<[string, string]> = [
+        ['記一筆支出', `${origin}/?action=add-expense`],
+        ['記一筆收入', `${origin}/?action=add-income`],
+        ['AI 一句話記帳', `${origin}/?action=ai-text`],
+        ['AI 拍照記帳', `${origin}/?action=ai-photo`],
+      ];
+      for (const [label, url] of entries) {
+        const row = document.createElement('div');
+        row.className = 'help-quick-link-row';
+        const info = document.createElement('div');
+        info.className = 'help-quick-link-info';
+        const strong = document.createElement('strong');
+        strong.textContent = label;
+        const code = document.createElement('code');
+        code.className = 'help-quick-link-url';
+        code.textContent = url;
+        info.appendChild(strong);
+        info.appendChild(code);
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'btn btn-outline btn-sm';
+        copyBtn.textContent = '複製';
+        copyBtn.addEventListener('click', () => {
+          void navigator.clipboard
+            ?.writeText(url)
+            .then(() => showToast(`已複製「${label}」連結`, 'success'))
+            .catch(() => showToast('複製失敗，請手動選取網址', 'error'));
+        });
+        row.appendChild(info);
+        row.appendChild(copyBtn);
+        linksBox.appendChild(row);
+      }
+      content.appendChild(linksBox);
+    }
     details.appendChild(content);
     list.appendChild(details);
   }

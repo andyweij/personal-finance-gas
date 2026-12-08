@@ -21,8 +21,10 @@ import {
 import { createCrossTabChannel } from './sync/crossTab';
 import { closeModal, el, fmtMoney, isDesktopDevice, openModal, setLoading, showToast, bindSubmit } from './ui/helpers';
 import {
+  applyAutoCategoryRuleToForm,
   bindLedgerSearchEvents,
   bindLedgerUndo,
+  clearAutoCategoryRuleUi,
   flushLedgerDeletes,
   readLedgerView,
   saveLedgerView,
@@ -36,6 +38,8 @@ import {
   updateFxPreview,
   updateSavingsPreview,
 } from './ui/logTab';
+import { openCategoryRulesModal } from './ui/categoryRulesEntry';
+import { openEinvoiceImportModal } from './ui/einvoiceImportEntry';
 import { bindQuickTemplatesAndAutocompleteEvents, closeAutocompleteDropdown } from './ui/quickTemplatesUi';
 import { assetsModule, openAccountTransferModal, openSavingsAccountModal } from './ui/assetEntries';
 import { bindDeferredUiRecovery, lazyModule, openDeferred, renderDeferred } from './ui/deferredUi';
@@ -72,6 +76,14 @@ import { bindMonthlyWrappedEntries } from './ui/monthlyWrappedEntry';
 import { bindYearlyWrappedEntries } from './ui/yearlyWrappedEntry';
 import { openCardPickerModal } from './ui/cardPickerEntry';
 import { initAiHomeEntry, initAiQuickEntry, isAiQuickEntryReady, maybeRefreshAiStatus, openAiQuickEntry } from './ui/aiUi';
+import {
+  clearPendingQuickAction,
+  clearShareInboxCache,
+  flushPendingQuickAction,
+  parseQuickActionMeta,
+  setPendingQuickAction,
+  stripQuickActionFromUrl,
+} from './ui/quickActions';
 import { bindAppearance } from './ui/appearance';
 import { renderLedgerSwitcherBar, resolveActiveLedger } from './ui/ledgerUi';
 import {
@@ -334,6 +346,8 @@ async function bootstrap(): Promise<void> {
   const resetParam = (urlParams.get('reset') || '').trim();
   const userParam = (urlParams.get('user') || '').trim();
   const joinLedgerParam = (urlParams.get('joinLedger') || '').trim();
+  const quickActionMeta = parseQuickActionMeta(window.location.search);
+  setPendingQuickAction(!inviteParam && !resetParam ? quickActionMeta : null);
 
   const validChartType: StockChartType =
     storedChartType === 'pie' || storedChartType === 'hbar' || storedChartType === 'treemap'
@@ -390,6 +404,7 @@ async function bootstrap(): Promise<void> {
     logType: '日常花費',
     logCurrency: 'TWD',
     logCategory: '餐飲',
+    logCategoryTouched: false,
     logLinkedAccountId: null,
     logLinkedAccountTouched: false,
     accountsSelectedId: null,
@@ -595,6 +610,8 @@ async function bootstrap(): Promise<void> {
       if (!msg) return;
       if (msg.type === 'logout') {
         // H3: the other tab deletes this account's local data on logout — reload into the clean state
+        clearPendingQuickAction();
+        void clearShareInboxCache();
         ctx.engine.haltForAccountMismatch();
         ctx.engine.destroy();
         ctx.state.authenticated = false;
@@ -649,11 +666,15 @@ async function bootstrap(): Promise<void> {
 
   // 網址帶入邀請碼或密碼重置碼時，直接開啟對應畫面
   if (inviteParam) {
+    clearPendingQuickAction();
+    stripQuickActionFromUrl();
     closeLockScreen(ctx);
     openAuthScreen(ctx, 'register', '', () => void ctx.engine.syncNow(true), { inviteCode: inviteParam });
     return;
   }
   if (resetParam) {
+    clearPendingQuickAction();
+    stripQuickActionFromUrl();
     closeLockScreen(ctx);
     openAuthScreen(ctx, 'reset', '', () => void ctx.engine.syncNow(true), {
       resetCode: resetParam,
@@ -670,6 +691,9 @@ async function bootstrap(): Promise<void> {
     pendingServerLogout = false;
   }
   if (pendingServerLogout) {
+    clearPendingQuickAction();
+    stripQuickActionFromUrl();
+    void clearShareInboxCache();
     const done = navigator.onLine ? await logoutSession(false, false) : false;
     if (!done) {
       closeLockScreen(ctx);
@@ -677,6 +701,16 @@ async function bootstrap(): Promise<void> {
       return;
     }
   }
+
+  const finishOfflineQuickAction = () => {
+    if (isAnyLockEnabled(ctx)) return;
+    if (remembered || ctx.engine.getMeta().lastSyncedAt) {
+      flushPendingQuickAction(ctx);
+    } else {
+      clearPendingQuickAction();
+      stripQuickActionFromUrl();
+    }
+  };
 
   // 2. 背景檢查雲端登入狀態並自動同步
   if (navigator.onLine) {
@@ -708,6 +742,8 @@ async function bootstrap(): Promise<void> {
           openJoinSharedLedgerModal(ctx, joinLedgerParam);
         }
       } else if (!auth.initialized) {
+        clearPendingQuickAction();
+        stripQuickActionFromUrl();
         await ctx.engine.updateLocalPinCache(false, null, null);
         await ctx.engine.updateLocalBiometricCache(false, []);
         applyAuthMetaToState(state, ctx.engine.getMeta());
@@ -717,6 +753,8 @@ async function bootstrap(): Promise<void> {
       } else {
         // H3: the server is reachable and says this device is not signed in (logged out or session expired).
         // Never show the cached ledger without signing in again — offline-first viewing is only for real offline.
+        clearPendingQuickAction();
+        stripQuickActionFromUrl();
         closeLockScreen(ctx);
         openAuthScreen(
           ctx,
@@ -727,7 +765,10 @@ async function bootstrap(): Promise<void> {
       }
     } catch {
       // 離線或伺服器暫時無法連線，維持本機模式運作
+      finishOfflineQuickAction();
     }
+  } else {
+    finishOfflineQuickAction();
   }
 }
 
@@ -1379,6 +1420,7 @@ function bindEvents(ctx: UiContext): void {
       document.querySelectorAll<HTMLButtonElement>('[data-copy-only]').forEach((button) => {
         button.hidden = button.dataset.type !== ctx.state.logType;
       });
+      clearAutoCategoryRuleUi(ctx);
       renderLogCategories(ctx);
       renderSinkingLinkField(ctx);
       updateSavingsPreview(ctx);
@@ -1387,6 +1429,9 @@ function bindEvents(ctx: UiContext): void {
       if (!show) el<HTMLInputElement>('makeRecurringCheckbox').checked = false;
     });
   });
+
+  el('openCategoryRulesBtn').addEventListener('click', () => openCategoryRulesModal(ctx));
+  el('ledgerEinvoiceImportBtn').addEventListener('click', () => openEinvoiceImportModal(ctx));
 
   document.querySelectorAll<HTMLButtonElement>('.curr-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1410,6 +1455,7 @@ function bindEvents(ctx: UiContext): void {
     renderSinkingLinkField(ctx);
   });
   el('itemNameInput').addEventListener('input', () => renderSinkingLinkField(ctx));
+  el('noteInput').addEventListener('blur', () => applyAutoCategoryRuleToForm(ctx));
   el('dateInput').addEventListener('change', () => updateSavingsPreview(ctx));
 
   bindSubmit(el('expenseForm'), async (e) => {
@@ -1445,6 +1491,7 @@ function bindEvents(ctx: UiContext): void {
       el<HTMLInputElement>('amountInput').value = '';
       el<HTMLInputElement>('itemNameInput').value = '';
       el<HTMLInputElement>('noteInput').value = '';
+      clearAutoCategoryRuleUi(ctx);
       delete el<HTMLSelectElement>('logSinkingSelect').dataset.touched;
       renderSinkingLinkField(ctx);
       el<HTMLInputElement>('makeRecurringCheckbox').checked = false;

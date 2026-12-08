@@ -13,6 +13,8 @@ import { bindSubmit, closeModal, el, fmtMoney, fmtNum, openModal, showToast } fr
 import { attachFxConverter } from './fxConvert';
 import { getActiveLedgers, resolveActiveLedger } from './ledgerUi';
 import {
+  applyAutoCategoryRuleToForm,
+  clearAutoCategoryRuleUi,
   getTodayYmd,
   renderLogCategories,
   renderLogCurrencyButtons,
@@ -552,6 +554,7 @@ export function renderQuickTemplatesStrip(ctx: UiContext): void {
 
       // Fill form mode
       clearManualWarranty();
+      clearAutoCategoryRuleUi();
       if (resolved.ledgerId !== ctx.state.activeLedgerId) {
         ctx.state.activeLedgerId = resolved.ledgerId;
         ctx.state.ledgerPage = 1;
@@ -559,6 +562,7 @@ export function renderQuickTemplatesStrip(ctx: UiContext): void {
       }
       ctx.state.logType = tpl.type;
       ctx.state.logCategory = tpl.category;
+      ctx.state.logCategoryTouched = true;
       ctx.state.logCurrency = tpl.currency || 'TWD';
       ctx.state.logLinkedAccountId = resolved.linkedAccountId;
       ctx.state.logLinkedAccountTouched = true;
@@ -693,6 +697,8 @@ export function bindQuickTemplatesAndAutocompleteEvents(ctx: UiContext): void {
           }
         }
         hide();
+        // v2.50.0: 自動分類規則優先於歷史推測（若使用者尚未手動改過分類）
+        applyAutoCategoryRuleToForm(ctx);
       });
       dropdown.appendChild(opt);
       currentButtons.push(opt);
@@ -714,6 +720,7 @@ export function bindQuickTemplatesAndAutocompleteEvents(ctx: UiContext): void {
   });
   input.addEventListener('blur', () => {
     hideTimer = window.setTimeout(hide, 160);
+    applyAutoCategoryRuleToForm(ctx);
   });
   input.addEventListener('keydown', (e) => {
     if (isComposing) return;

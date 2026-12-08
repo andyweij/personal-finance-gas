@@ -1093,8 +1093,79 @@ async function checkMobileFilterReset(browser, variant) {
   }
 }
 
+// v2.49.0: deep link /?action=add-expense opens the entry form with 日常花費 and strips ?action= from URL
+async function checkQuickActionDeepLink(browser, variant) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  await context.addInitScript((v) => {
+    localStorage.setItem('finance_ui_variant', v);
+    localStorage.setItem('finance_last_account_v1', JSON.stringify({ id: 'e2e-user', username: 'e2e', displayName: 'E2E' }));
+  }, variant);
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  try {
+    await page.goto(base + '/?action=add-expense', { waitUntil: 'networkidle' });
+    await page.addStyleTag({ content: '#authScreen,#lockScreen,.loading-bar{display:none!important}' });
+    await page.waitForTimeout(350);
+    const formVisible = await isVisible(page, 'expenseForm');
+    const activeType = await page.evaluate(() => document.querySelector('#logTypeChips .chip-btn.active')?.dataset?.type || '');
+    const search = await page.evaluate(() => window.location.search);
+    check(`${variant}: ?action=add-expense shows entry form`, formVisible);
+    check(`${variant}: ?action=add-expense selects 日常花費`, activeType === '日常花費', activeType);
+    check(`${variant}: ?action=add-expense clears URL query`, !search.includes('action='), search);
+    check(`${variant}: ?action=add-expense no page errors`, errors.length === 0, errors.join(' | '));
+  } finally {
+    await context.close();
+  }
+}
+
+// v2.50.0 & v2.51.0: auto category rules modal + e-invoice CSV import wizard (both variants)
+async function checkCategoryRulesAndEinvoice(page, variant) {
+  const fixturePath = resolve(dirname(fileURLToPath(import.meta.url)), '../fixtures/einvoice/mof-pipe-utf8.csv');
+  // 1. Open Auto Category Rules modal
+  if (variant === 'classic') {
+    await page.click('#bottomNav .nav-btn[data-tab="log"]');
+    await page.click('#logSubtabBar [data-log-sub="entry"]');
+    await page.click('#openCategoryRulesBtn');
+  } else {
+    await page.click('#simpleMoreBtn');
+    await page.click('#moreEntries [data-more-action="category_rules"]');
+  }
+  await page.locator('#categoryRuleForm').waitFor({ state: 'visible' });
+  await page.fill('#crKeywordInput', '全聯');
+  await page.selectOption('#crCategorySelect', '日用品');
+  await page.click('#crSaveRuleBtn');
+  await page.waitForTimeout(200);
+  await page.fill('#crTestInput', '全聯實業股份有限公司');
+  const testOut = await page.textContent('#crTestResult');
+  check(`${variant}: category rule live test matches 全聯`, (testOut || '').includes('日用品'), testOut || '');
+  await closeOverlays(page);
+
+  // 2. Open E-Invoice Import wizard, load fixture, check 4 tabs, commit, verify ledger updated
+  if (variant === 'classic') {
+    await page.click('#bottomNav .nav-btn[data-tab="log"]');
+    await page.click('#logSubtabBar [data-log-sub="ledger"]');
+    await page.click('#ledgerEinvoiceImportBtn');
+  } else {
+    await page.click('#simpleMoreBtn');
+    await page.click('#moreEntries [data-more-action="einvoice_import"]');
+  }
+  await page.locator('#einvoicePickFileBtn').waitFor({ state: 'visible' });
+  await page.setInputFiles('#einvoiceFileInput', fixturePath);
+  await page.locator('#einvoicePreviewTabs').waitFor({ state: 'visible' });
+  const tabKeys = await page.$$eval('#einvoicePreviewTabs [data-einv-tab]', (bs) => bs.map((b) => b.dataset.einvTab));
+  check(`${variant}: einvoice wizard renders 4 preview tabs`, tabKeys.join(',') === 'new,possible,imported,skipped', tabKeys.join(','));
+  await page.click('#einvoiceCommitBtn');
+  await page.locator('#einvoiceDoneBanner').waitFor({ state: 'visible' });
+  const doneTxt = await page.textContent('#einvoiceDoneBanner');
+  check(`${variant}: einvoice import writes 2 records`, (doneTxt || '').includes('已加入 2 筆'), doneTxt || '');
+  await closeOverlays(page);
+}
+
 const browser = await chromium.launch();
 try {
+  await checkQuickActionDeepLink(browser, 'classic');
+  await checkQuickActionDeepLink(browser, 'simple');
   await checkMobileFilterReset(browser, 'classic');
   await checkMobileFilterReset(browser, 'simple');
   await checkTouchFieldSizes(browser, 'classic');
@@ -1143,6 +1214,7 @@ try {
     await checkAffordability(context, page, 'classic');
     await checkStockScreenshot(page, 'classic');
     await checkMonthlyWrapped(page, 'classic');
+    await checkCategoryRulesAndEinvoice(page, 'classic');
     check('classic: no page errors', errors.length === 0, errors.join(' | '));
     await context.close();
   }
@@ -1295,6 +1367,7 @@ try {
     await checkAffordability(context, page, 'simple');
     await checkStockScreenshot(page, 'simple');
     await checkMonthlyWrapped(page, 'simple');
+    await checkCategoryRulesAndEinvoice(page, 'simple');
 
     // switch back to 經典版 from 更多
     await page.click('#simpleMoreBtn');

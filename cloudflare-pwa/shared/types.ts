@@ -74,8 +74,24 @@ export interface AppSettings {
   categoryBudgets?: CategoryBudgetsMap;
   /** v2.40.0 (0036): #專案標籤 預算與封存設定；未設定 = 空陣列 */
   projectBudgets?: ProjectBudgetConfig[];
+  /** v2.50.0 (0037): 記帳自動分類規則；未設定 = 空陣列 */
+  categoryRules?: CategoryRule[];
   updatedAt: string;
   version?: number;
+}
+
+/** v2.50.0 (0037): 記帳自動分類規則比對欄位 */
+export type CategoryRuleField = 'itemName' | 'note' | 'any';
+
+/** v2.50.0 (0037): 記帳自動分類規則（純子字串比對，順序即優先序） */
+export interface CategoryRule {
+  id: string;
+  keyword: string;
+  field: CategoryRuleField;
+  type: string;
+  category: string;
+  renameTo?: string;
+  enabled: boolean;
 }
 
 /** v2.4.0: 大額攤提計入預算的方式 */

@@ -1,10 +1,10 @@
-# 資料庫 Schema 設計架構（v2.43.0 / D1 Schema `0036`）
+# 資料庫 Schema 設計架構（v2.51.0 / D1 Schema `0037`）
 
 > **系統架構**：Cloudflare D1（SQLite）雲端主資料庫 ＋ 瀏覽器 IndexedDB 離線優先快取（`LocalFinanceDB`）
 >
-> **最新 Migration**：[`0036_budgets_projects_subs_perks.sql`](../migrations/0036_budgets_projects_subs_perks.sql)
+> **最新 Migration**：[`0037_category_rules.sql`](../migrations/0037_category_rules.sql)
 >
-> **對應版本**：`APP_VERSION = 2.43.0` / `DB_SCHEMA_VERSION = 0036` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
+> **對應版本**：`APP_VERSION = 2.51.0` / `DB_SCHEMA_VERSION = 0037` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
 
 ---
 
@@ -94,6 +94,9 @@ erDiagram
 | `version` | `INTEGER` | `NOT NULL DEFAULT 1` | 樂觀鎖版號 |
 | `budget_scope_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | JSON 物件，預算池：哪些支出類型要從每月預算扣，`{"subscription":bool,"fixedExpense":bool,"sinking":"off"\|"reserve"\|"actual"}`；空物件 = 只有日常花費（`0027`，v2.4.0） |
 | `cash_split_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | JSON 物件，現金分配計算機（`0029`，v2.7.0）。v2.10.0 起為 `{"version":2,"persons":[{id,name}],"sheets":[{id,name,date,incomes:[{id,label,amount}],excludedPersonIds,items:[{id,name,amount,bearerIds,enabled}],createdAt,updatedAt}],"activeSheetId"}`（最多 30 位人員、30 份分配單、每份 20 筆收入與 30 個項目）；舊的 version 1 讀取時自動轉成一份分配單。空物件 = 沒有資料 |
+| `category_budgets_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | JSON 物件，分類子預算月度軟上限（TWD，最多 30 個分類，`0036`，v2.39.0） |
+| `project_budgets_json` | `TEXT` | `NOT NULL DEFAULT '[]'` | JSON 陣列，`#專案標籤` 預算與封存設定（最多 50 筆，`0036`，v2.40.0） |
+| `category_rules_json` | `TEXT` | `NOT NULL DEFAULT '[]'` | JSON 陣列，記帳自動分類規則 `[{id,keyword,field,type,category,renameTo?,enabled}]`（最多 100 條、上限 16 KB，純子字串比對，順序即優先序，`0037`，v2.50.0） |
 
 ---
 
