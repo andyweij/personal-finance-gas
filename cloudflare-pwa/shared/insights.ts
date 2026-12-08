@@ -390,10 +390,11 @@ export function detectInsights(input: InsightInput, opts?: DetectInsightsOptions
     }
   >();
 
-  // D4: category -> { prevAmounts, currCandidates }
+  // D4: `${type}\0${category}` -> { category, prevAmounts, currCandidates }
   const d4Groups = new Map<
     string,
     {
+      category: string;
       prevAmounts: number[];
       currCandidates: CashFlowLog[];
     }
@@ -456,7 +457,8 @@ export function detectInsights(input: InsightInput, opts?: DetectInsightsOptions
         }
       }
 
-      // D4 收集：排除收入、稅金與大額、投資流出、有明確 sinkingItemId
+      // D4 收集：排除收入、稅金與大額、投資流出、有明確 sinkingItemId；以「類型＋分類」分組
+      // 自動入帳（recurringDedupKey）仍計入過去 6 個月中位數樣本，但不列為本月異常候選
       if (
         enabled.large_single &&
         !isCashFlowIncome(log.type) &&
@@ -466,13 +468,14 @@ export function detectInsights(input: InsightInput, opts?: DetectInsightsOptions
       ) {
         if (isCurr || prev6Set.has(ym)) {
           const cat = String(log.category || '').trim() || '其他';
-          let g = d4Groups.get(cat);
+          const d4Key = `${log.type}\0${cat}`;
+          let g = d4Groups.get(d4Key);
           if (!g) {
-            g = { prevAmounts: [], currCandidates: [] };
-            d4Groups.set(cat, g);
+            g = { category: cat, prevAmounts: [], currCandidates: [] };
+            d4Groups.set(d4Key, g);
           }
           if (isCurr) {
-            if (amt >= INSIGHT_THRESHOLDS.largeMinAmountTwd) {
+            if (!log.recurringDedupKey && amt >= INSIGHT_THRESHOLDS.largeMinAmountTwd) {
               g.currCandidates.push(log);
             }
           } else {
@@ -608,7 +611,7 @@ export function detectInsights(input: InsightInput, opts?: DetectInsightsOptions
 
   // ==================== D4: 大額單筆 ====================
   if (enabled.large_single) {
-    for (const [category, g] of d4Groups) {
+    for (const g of d4Groups.values()) {
       if (g.currCandidates.length === 0) continue;
       if (g.prevAmounts.length < INSIGHT_THRESHOLDS.largeMinSamples) continue;
 
@@ -622,7 +625,7 @@ export function detectInsights(input: InsightInput, opts?: DetectInsightsOptions
 
         const multiple = Math.round((amt / median) * 10) / 10;
         const pct = Math.round(((amt - median) / median) * 100);
-        const label = log.itemName?.trim() || category;
+        const label = log.itemName?.trim() || g.category;
         results.push({
           id: `large:${log.id}`,
           kind: 'large_single',

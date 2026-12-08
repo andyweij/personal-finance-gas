@@ -383,6 +383,104 @@ describe('v2.52.0 Pkg D — D4 大額單筆', () => {
     expect(res[0].title).not.toContain('5001');
     expect(res[1].title).not.toContain('5000');
   });
+
+  it('不同類型的同名分類各自計算中位數，不會互相觸發誤報', () => {
+    const logs: CashFlowLog[] = [
+      // 日常花費／其他：過去 6 個月 5 筆各 NT$200（中位數 200）
+      ...Array.from({ length: 5 }, (_, idx) =>
+        mkLog({
+          id: `daily-other-${idx}`,
+          date: `2026-${String(7 + idx).padStart(2, '0')}-10`,
+          type: CASHFLOW_TYPES.DAILY_EXPENSE,
+          category: '其他',
+          itemName: '雜項',
+          twdAmount: 200,
+        })
+      ),
+      // 固定支出／其他：過去 6 個月 5 筆各 NT$3,000（中位數 3,000）
+      ...Array.from({ length: 5 }, (_, idx) =>
+        mkLog({
+          id: `fixed-other-${idx}`,
+          date: `2026-${String(7 + idx).padStart(2, '0')}-05`,
+          type: CASHFLOW_TYPES.FIXED_EXPENSE,
+          category: '其他',
+          itemName: '管理費',
+          twdAmount: 3000,
+        })
+      ),
+      // 本月固定支出／其他 NT$8,000（< 3,000 × 5 = 15,000）→ 不應拿日常花費中位數 200 比較而誤報
+      mkLog({
+        id: 'fixed-other-annual',
+        date: '2026-12-06',
+        type: CASHFLOW_TYPES.FIXED_EXPENSE,
+        category: '其他',
+        itemName: '大樓管理費年繳',
+        twdAmount: 8000,
+      }),
+      // 本月日常花費／其他 NT$5,000（> 200 × 5 且 ≥ 5,000）→ 仍正確觸發
+      mkLog({
+        id: 'daily-other-big',
+        date: '2026-12-07',
+        type: CASHFLOW_TYPES.DAILY_EXPENSE,
+        category: '其他',
+        itemName: '突發大額雜支',
+        twdAmount: 5000,
+      }),
+    ];
+
+    const res = detectInsights({
+      cashflowLogs: logs,
+      ledgerScope: DEFAULT_LEDGER_ID,
+      todayYmd: today,
+    }).filter((i) => i.kind === 'large_single');
+
+    expect(res.map((r) => r.id)).toEqual(['large:daily-other-big']);
+  });
+
+  it('自動入帳（recurringDedupKey）不觸發 D4，但仍計入該組中位數樣本供手動大額單筆比對', () => {
+    const logs: CashFlowLog[] = [
+      // 訂閱扣款／其他：過去 6 個月每月自動入帳 NT$390（計入中位數樣本 → 中位數 390）
+      ...Array.from({ length: 6 }, (_, idx) =>
+        mkLog({
+          id: `sub-auto-${idx}`,
+          date: `2026-${String(6 + idx).padStart(2, '0')}-01`,
+          type: CASHFLOW_TYPES.SUBSCRIPTION,
+          category: '其他',
+          itemName: '月費訂閱',
+          twdAmount: 390,
+          recurringDedupKey: `sub:2026-${String(6 + idx).padStart(2, '0')}:1`,
+        })
+      ),
+      // 本月年繳自動入帳 NT$6,000 → 排除，不應觸發 D4
+      mkLog({
+        id: 'sub-annual-auto',
+        date: '2026-12-01',
+        type: CASHFLOW_TYPES.SUBSCRIPTION,
+        category: '其他',
+        itemName: '雲端硬碟年費',
+        twdAmount: 6000,
+        recurringDedupKey: 'sub:2026-12:annual',
+      }),
+      // 同組本月手動記錄大額單筆 NT$6,000 → 以前述自動入帳中位數 390 為基準，正常觸發 D4
+      mkLog({
+        id: 'sub-manual-big',
+        date: '2026-12-08',
+        type: CASHFLOW_TYPES.SUBSCRIPTION,
+        category: '其他',
+        itemName: '手動購買年度軟體',
+        twdAmount: 6000,
+      }),
+    ];
+
+    const res = detectInsights({
+      cashflowLogs: logs,
+      ledgerScope: DEFAULT_LEDGER_ID,
+      todayYmd: today,
+    }).filter((i) => i.kind === 'large_single');
+
+    expect(res.map((r) => r.id)).toEqual(['large:sub-manual-big']);
+    expect(res[0].detail.baselineTwd).toBe(390);
+  });
 });
 
 describe('v2.52.0 Pkg D — 穩定 ID、忽略 90 天清除、隱私遮罩、ids 篩選與 2 萬筆效能', () => {
