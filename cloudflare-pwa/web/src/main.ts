@@ -79,6 +79,7 @@ import { bindMonthlyWrappedEntries } from './ui/monthlyWrappedEntry';
 import { bindYearlyWrappedEntries } from './ui/yearlyWrappedEntry';
 import { openCardPickerModal } from './ui/cardPickerEntry';
 import { openDividendTaxModal } from './ui/dividendTaxEntry';
+import { bindSwipeToDismiss } from './ui/sheetSwipe';
 import {
   BACKGROUND_LOCK_GRACE_MS,
   canSkipColdStartLock,
@@ -1006,6 +1007,11 @@ function bindEvents(ctx: UiContext): void {
   };
   el('simpleAddBtn').addEventListener('click', () => ctx.openQuickAdd());
   el('quickAddCloseBtn').addEventListener('click', closeQuickAdd);
+  // v2.56.1: 觸控裝置可往下滑關閉「記一筆」面板
+  bindSwipeToDismiss(el('quickAddSheet'), {
+    onDismiss: closeQuickAdd,
+    isEnabled: () => quickAddBackdrop.classList.contains('open'),
+  });
   quickAddBackdrop.addEventListener('click', (e) => {
     if (e.target === quickAddBackdrop) closeQuickAdd();
   });
@@ -1309,6 +1315,11 @@ function bindEvents(ctx: UiContext): void {
 
   // Modal backdrop close (mobile closes on tap; desktop shakes to prevent accidental data loss)
   el('closeModalBtn').addEventListener('click', closeModal);
+  // v2.56.1: 觸控裝置可往下滑關閉彈窗（滑鼠點背景仍維持電腦版防誤觸）
+  bindSwipeToDismiss(el('modalSheet'), {
+    onDismiss: closeModal,
+    isEnabled: () => el('modalBackdrop').classList.contains('open'),
+  });
   el('modalBackdrop').addEventListener('click', (e) => {
     if ((e.target as HTMLElement).id !== 'modalBackdrop') return;
     if (isDesktopDevice()) {

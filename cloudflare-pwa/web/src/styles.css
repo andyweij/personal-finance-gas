@@ -789,7 +789,11 @@ body {
 .modal-backdrop { position: fixed; inset: 0; z-index: 80; background: rgba(0,0,0,0.38); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); display: none; align-items: flex-end; justify-content: center; }
 .modal-backdrop.open { display: flex; }
 .modal-sheet { width: 100%; max-width: 560px; max-height: 90vh; overflow-y: auto; background: var(--surface); border: 0.5px solid var(--border); border-radius: 24px 24px 0 0; padding: 20px 18px calc(24px + env(safe-area-inset-bottom, 0px)); box-shadow: 0 -10px 40px rgba(0,0,0,0.22); }
+/* v2.56.1: 往下滑關閉的提示把手；滑動時不要讓瀏覽器把面板的下拉當成整頁捲動 */
+.modal-handle { margin-top: -10px; }
+.modal-sheet, .qa-sheet { overscroll-behavior-y: contain; }
 @media (hover: hover) and (pointer: fine) {
+  .modal-handle { display: none; }
   .modal-backdrop { align-items: center; padding: 20px; }
   .modal-sheet { max-width: 480px; border-radius: 20px; padding: 22px 22px 24px; box-shadow: 0 24px 64px rgba(0,0,0,0.26); }
 }
