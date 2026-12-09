@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.56.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.56.1';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0040';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0040';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.56.1：修正自動鎖定提早觸發：切到背景後改依「閒置自動鎖定」設定的分鐘數判斷（原本固定 30 秒就鎖；設為「關閉」時仍保留背景 30 秒鎖定）；App 被關閉或被系統從記憶體清除後重新開啟，若距離最後一次解鎖後的操作仍在設定時間內，也不會重新要求解鎖（上鎖、手動上鎖或開啟登入畫面後重開仍須解鎖）。不需要資料庫遷移。',
+
   'v2.56.0：新增「股利二代健保補充保費與綜所稅試算」（Pkg E，100% 本機離線試算）：內建 113–116 年度（2024–2027）財政部課稅級距與健保署 2.11% 補充保費設定檔，自動彙整年度已發放的台股與美股／海外股利（排除已連動流水帳防重複，未註明來源或市場分類矛盾之紀錄歸入待確認清單），提供單次達 2 萬元門檻補充保費預估與扣費核對、合併計稅（8.5% 抵減上限 8 萬元）與分開計稅（28%）試算比較、美股預扣稅與海外所得 100 萬最低稅負門檻提醒，以及每年 4–5 月首頁報稅季提示；入口位於持股頁配息月曆下方與簡潔版「更多 → 規劃與工具」。需執行資料庫遷移 0040。',
 
   'v2.55.0：PIN 鎖安全性升級完成（Pkg H2）：伺服器 `/api/auth/status` 與 `POST /api/auth/pin` 正式停止下發 `pinSalt`／`pinHash`，徹底杜絕伺服器 PIN 雜湊透過 API 外流；缺少或低於 v2.53.0 版本標頭的裝置呼叫 `POST /api/auth/pin`（含未重整的 v2.53.0 分頁）及已啟用 PIN 時呼叫 `/api/auth/status` 會改回傳 426 要求更新，避免舊版清空本機鎖定。注意：舊版收到 `/api/auth/status` 的 426 會被視為離線而不會顯示更新提示，更新前仍沿用本機舊 PIN 快取且收不到安全通知（如管理員重設碼通知），請重新整理至新版。新版首次連線取得狀態即立即清除本機殘留的舊雜湊，若尚未以 PIN 解鎖建立本機驗證值便立即離線，須待下次連線驗證一次 PIN（或改用 Face ID／主密碼）後恢復離線解鎖。不需要資料庫遷移。',

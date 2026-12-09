@@ -54,6 +54,7 @@ import { PET_SKINS, petSpriteUrl, readPetAiTalk, writePetAiTalk } from './petLog
 import { PET_TALK_STYLES } from '../../../shared/aiPetTalk';
 import { lazyModule, renderDeferred } from './deferredUi';
 import { renderLockTheme, renderThemedPinDots } from './lockTheme';
+import { clearUnlockedActivity } from './lockGrace';
 import { readThemePack } from './themePackLogic';
 import { clearPendingQuickAction, clearShareInboxCache, flushPendingQuickAction } from './quickActions';
 import { openCategoryRulesModal } from './categoryRulesEntry';
@@ -436,6 +437,8 @@ export function openAuthScreen(
   onSuccess?: () => void,
   prefill: AuthPrefill = {}
 ): void {
+  // v2.56.1: 登入畫面開啟期間不算「已解鎖」，清除冷啟動寬限紀錄
+  clearUnlockedActivity();
   const titles: Record<AuthScreenMode, string> = {
     setup: '首次初始化金流嶼',
     login: '登入金流嶼',
@@ -867,6 +870,8 @@ export function openLockScreen(ctx: UiContext, errMsg = ''): void {
   pinVerifySeq += 1;
   pinVerifying = false;
   resetPinFeedback();
+  // v2.56.1: 上鎖後重開 App 必須重新解鎖
+  clearUnlockedActivity();
   renderLockTheme(document, readThemePack());
 
   el('pinError').textContent = errMsg;
