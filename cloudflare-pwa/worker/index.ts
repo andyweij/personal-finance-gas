@@ -343,7 +343,7 @@ export function createApp() {
       const clientVer = (c.req.header('x-client-version') || '').trim();
       if (!isClientVersionAtLeast(clientVer, PIN_VERIFIER_MIN_CLIENT_VERSION)) {
         // v2.53.0 (Pkg H1): observability signal for H2 rollout criterion #2 (no userId / IP / PIN fields)
-        console.log('[pin-compat] legacy-status', { v: clientVer || 'none' });
+        console.log('[pin-compat] legacy-status', { v: clientVer ? clientVer.slice(0, 32) : 'none' });
       }
     }
 

@@ -1543,11 +1543,11 @@ try {
     if (variant === 'simple') {
       await page.click('#simpleMoreBtn');
       await page.waitForTimeout(150);
-      await page.click('#moreEntries [data-more-action="security"]');
+      await page.click('#moreEntries [data-more-action="settings"]');
     } else {
       await page.click('#securityBtn');
     }
-    await page.locator('#secOfflinePinToggle').waitFor({ state: 'visible', timeout: 5000 });
+    await page.locator('#secOfflinePinRow').waitFor({ state: 'visible', timeout: 5000 });
     const noteText = (await page.textContent('#secPinNote')) || '';
     check(`${variant}: Pkg H1 security note explains local storage`, noteText.includes('開發者工具') && noteText.includes('離線'));
     check(`${variant}: Pkg H1 offline PIN toggle visible & checked`, await page.isChecked('#secOfflinePinToggle'));

@@ -1341,20 +1341,22 @@ async function runOnlineVerify(ctx: UiContext, candidate: string): Promise<void>
     }
 
     if (res.kind === 'not_enabled') {
-      await refreshPinStatus(ctx, { force: true });
+      const refreshRes = await refreshPinStatus(ctx, { force: true });
       if (seq !== pinVerifySeq || ctx.engine !== requestEngine) return;
-      // Fallback in case refreshPinStatus returned network error after server already said PIN_NOT_ENABLED
-      if (ctx.state.pinEnabled) {
-        const curRev = ctx.engine.getMeta().pinRev ?? 0;
-        await ctx.engine.applyServerPinState({
-          pinEnabled: false,
-          pinId: null,
-          pinRev: curRev + 1,
-          source: 'status',
-        });
-        applyAuthMetaToState(ctx.state, ctx.engine.getMeta());
-        safeUpdateSecurityButtons(ctx);
-        reconcileLockScreenAfterStatusChange(ctx);
+      if (refreshRes.status === 'unauthenticated') {
+        ctx.state.authenticated = false;
+        closeLockScreen(ctx);
+        if (typeof document !== 'undefined' && document.getElementById('authScreen')) {
+          openAuthScreen(ctx, 'login', '登入憑證已過期，請重新登入', () => void ctx.engine.syncNow());
+        }
+        return;
+      }
+      // If status refresh failed, do NOT write a fabricated pinRev to IndexedDB — leave persistence
+      // to the next server status response and only hide the PIN keypad on the current lock screen.
+      if (refreshRes.status !== 'ok' && isLockScreenOpen()) {
+        pinInput = '';
+        applyLockScreenModeDom(ctx, 'none');
+        el('pinError').textContent = '';
       }
       return;
     }

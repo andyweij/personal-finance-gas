@@ -309,6 +309,16 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
     expect(serializedCalls).not.toContain(row!.pin_salt);
     expect(serializedCalls).not.toContain(row!.pin_hash);
 
+    // Oversized legacy x-client-version header is truncated to 32 chars in log
+    logSpy.mockClear();
+    const longVer = '2.50.0-' + 'x'.repeat(80);
+    const longRes = await makeReq(app, env, '/api/auth/status', {
+      cookie,
+      clientVersion: longVer,
+    });
+    expect(longRes.status).toBe(200);
+    expect(logSpy).toHaveBeenCalledWith('[pin-compat] legacy-status', { v: longVer.slice(0, 32) });
+
     // New client (>= PIN_VERIFIER_MIN_CLIENT_VERSION) → does NOT emit compat log
     logSpy.mockClear();
     const modernRes = await makeReq(app, env, '/api/auth/status', {
@@ -1314,8 +1324,25 @@ describe('Pkg H1 (§5.2): pinLocal, transactional meta, status ordering & legacy
       expect((dom.elements.pinPad.style as Record<string, string>).display).toBe('none');
       expect((dom.elements.lockFaceIdBtn.style as Record<string, string>).display).toBe('inline-flex');
 
+      // 3b. /verify returning PIN_NOT_ENABLED when follow-up status check fails (503) must NOT fabricate pinRev
+      await eng1.applyServerPinState({ pinEnabled: true, pinId: 'pin-rev-5a', pinRev: 5, source: 'status' });
+      applyAuthMetaToState(ctx.state, eng1.getMeta());
+      fetchSpy.mockReset();
+      fetchSpy
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: '這個帳號沒有啟用 PIN 鎖。', code: 'PIN_NOT_ENABLED' }), { status: 400 })
+        )
+        .mockResolvedValueOnce(new Response('Service Unavailable', { status: 503 }));
+      openLockScreen(ctx);
+      for (const d of ['2', '5', '8', '0']) await triggerPinKey(ctx, d);
+      await triggerPinKey(ctx, 'ok');
+      expect(eng1.getMeta().pinRev).toBe(5);
+      expect(eng1.getMeta().pinEnabled).toBe(true);
+      expect(dom.isLockOpen()).toBe(true);
+      expect((dom.elements.pinPad.style as Record<string, string>).display).toBe('none');
+
       // 4. Account switches while /verify is in flight -> response discarded, pinLocal NOT created
-      await eng1.applyServerPinState({ pinEnabled: true, pinId: 'pin-rev-5', pinRev: 5, source: 'status' });
+      await eng1.applyServerPinState({ pinEnabled: true, pinId: 'pin-rev-6', pinRev: 6, source: 'status' });
       applyAuthMetaToState(ctx.state, eng1.getMeta());
       let resolveVerify!: (r: Response) => void;
       fetchSpy.mockReset();
@@ -1326,7 +1353,7 @@ describe('Pkg H1 (§5.2): pinLocal, transactional meta, status ordering & legacy
       // Switch account before server replies
       ctx.state.currentUser = user2;
       ctx.engine = eng2;
-      resolveVerify(new Response(JSON.stringify({ ok: true, userId: user1.id, pinId: 'pin-rev-5', pinRev: 5 }), { status: 200 }));
+      resolveVerify(new Response(JSON.stringify({ ok: true, userId: user1.id, pinId: 'pin-rev-6', pinRev: 6 }), { status: 200 }));
       await pending;
       expect(eng1.getMeta().pinLocal).toBeNull();
       expect(eng2.getMeta().pinLocal).toBeNull();
