@@ -1,3 +1,4 @@
+import { describeBudgetScope } from '../../../shared/budget';
 import { maskBankAccountNo } from '../../../shared/bankCodes';
 import { memoDisplayTitle } from '../../../shared/memo';
 import type { SyncConflict, SyncEntity } from '../../../shared/types';
@@ -59,6 +60,7 @@ const FIELD_LABELS: Record<string, string> = {
   loanMonthlyPayment: '每月月付金',
   loanBillingDay: '每月扣款日',
   monthlyDailyBudget: '每月消費預算',
+  budgetScope: '預算計入範圍',
   emergencyTargetMonths: '預備金目標(月)',
   usdTwdRate: 'USD/TWD 匯率',
   enabledCurrencies: '啟用幣別清單',
@@ -159,8 +161,8 @@ function computeChangedFields(conflict: SyncConflict): Array<{ label: string; lo
     diffs.push({
       label: FIELD_LABELS[key] || key,
       // v2.34.0: 帳號只顯示末 4 碼
-      localVal: key === 'bankAccountNo' && lv ? maskBankAccountNo(String(lv)) : formatDiffVal(lv),
-      serverVal: key === 'bankAccountNo' && sv ? maskBankAccountNo(String(sv)) : formatDiffVal(sv),
+      localVal: key === 'bankAccountNo' && lv ? maskBankAccountNo(String(lv)) : key === 'budgetScope' ? describeBudgetScope(lv) : formatDiffVal(lv),
+      serverVal: key === 'bankAccountNo' && sv ? maskBankAccountNo(String(sv)) : key === 'budgetScope' ? describeBudgetScope(sv) : formatDiffVal(sv),
     });
   }
   return diffs;

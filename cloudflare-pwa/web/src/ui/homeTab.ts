@@ -8,7 +8,7 @@ import { openAccountTransferModal } from './assetEntries';
  */
 import { renderHomeMemos } from './memoWidgets';
 import { renderCategoryBudgetBars } from './categoryBudgetUi';
-import { computeBudgetUsage, describeBudgetUsage } from '../../../shared/budget';
+import { computeBudgetUsage, describeBudgetUsage, resolveLedgerBudgetScope } from '../../../shared/budget';
 import { ALL_CASHFLOW_TYPES, DEFAULT_LEDGER_ID } from '../../../shared/constants';
 import { remainingDaysInMonth, todayInTimeZone } from '../../../shared/dates';
 import {
@@ -67,7 +67,7 @@ export function renderHomeTab(ctx: UiContext): void {
   const valueEl = el('homeHeroValue');
   if (hasBudget) {
     // v2.4.0: 預算池
-    const usage = computeBudgetUsage(monthly, snap.settings.budgetScope);
+    const usage = computeBudgetUsage(monthly, resolveLedgerBudgetScope(activeLedger, snap.settings.budgetScope));
     const remaining = Math.round(budget - usage.spent);
     const usagePct = budget > 0 ? (usage.spent / budget) * 100 : 0;
     const breakdown = describeBudgetUsage(usage, (n) => fmtMoney(n, masked, ''));

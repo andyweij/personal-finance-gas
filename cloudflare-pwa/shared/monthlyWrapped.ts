@@ -1,4 +1,4 @@
-import { computeBudgetUsage } from './budget';
+import { computeBudgetUsage, resolveLedgerBudgetScope } from './budget';
 import {
   aggregatePeriodMetrics, computeSinkingReserveForMonth, filterCashFlowsByLedgerScope,
   getEffectiveLedgerId, isLedgerIncludedInNetWorth,
@@ -37,7 +37,7 @@ export function buildMonthlyWrapped(
     const logs = monthLogs.filter((log) => getEffectiveLedgerId(log) === ledger.id);
     const metrics = isDefault ? metricsForMonth(yearMonth, logs) : aggregatePeriodMetrics(logs, 0, false);
     budgetLimit += limit;
-    budgetSpent += computeBudgetUsage(metrics, snapshot.settings.budgetScope).spent;
+    budgetSpent += computeBudgetUsage(metrics, resolveLedgerBudgetScope(ledger, snapshot.settings.budgetScope)).spent;
   }
   const budget = budgetLimit > 0 ? {
     percent: 100 * budgetSpent / budgetLimit,

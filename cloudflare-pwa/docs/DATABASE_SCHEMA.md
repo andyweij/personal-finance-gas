@@ -1,10 +1,10 @@
-# 資料庫 Schema 設計架構（v2.53.0 / D1 Schema `0038`）
+# 資料庫 Schema 設計架構（v2.54.0 / D1 Schema `0039`）
 
 > **系統架構**：Cloudflare D1（SQLite）雲端主資料庫 ＋ 瀏覽器 IndexedDB 離線優先快取（`LocalFinanceDB`）
 >
-> **最新 Migration**：[`0038_pin_rev.sql`](../migrations/0038_pin_rev.sql)
+> **最新 Migration**：[`0039_ledger_budget_scope.sql`](../migrations/0039_ledger_budget_scope.sql)
 >
-> **對應版本**：`APP_VERSION = 2.53.0` / `DB_SCHEMA_VERSION = 0038` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
+> **對應版本**：`APP_VERSION = 2.54.0` / `DB_SCHEMA_VERSION = 0039` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
 
 ---
 
@@ -112,6 +112,7 @@ erDiagram
 | `name` | `TEXT` | `NOT NULL` | 帳本名稱（預設 `'個人主帳本'`） |
 | `include_in_net_worth` | `INTEGER` | `NOT NULL DEFAULT 1` | `1`＝計入個人總資產／淨值與月底快照；`0`＝完全獨立隔離 |
 | `monthly_daily_budget` | `INTEGER` | `NULL` | 選填獨立月預算；`NULL` 時顯示本月收支結餘 |
+| `budget_scope_json` | `TEXT` | `NULL` | v2.54.0（`0039`）：此帳本計入預算的支出 `{"subscription","fixedExpense","sinking":"off"\|"actual"}`；`NULL`＝沿用主帳本的 `app_settings.budget_scope_json`，主帳本一律為 `NULL` |
 | `note` | `TEXT` | `NOT NULL DEFAULT ''` | 備註說明 |
 | `sort_order` | `INTEGER` | `NOT NULL DEFAULT 0` | 顯示排序 |
 | `created_at` / `updated_at` / `deleted_at` | `TEXT` | `NOT NULL` / `NULL` | 建立、更新與軟刪除時間 |

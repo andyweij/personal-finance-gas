@@ -1,3 +1,4 @@
+import { resolveLedgerBudgetScope } from '../../../shared/budget';
 /**
  * v2.19.0: AI 月度財務健檢卡片（總覽頁，跟著上方選的月份與帳本範圍）。
  *
@@ -79,7 +80,7 @@ function budgetFor(ctx: UiContext, scope: string): { limit: number; scope: unkno
   if (scope === DEFAULT_LEDGER_ID) return { limit: snap.settings.monthlyDailyBudget, scope: snap.settings.budgetScope };
   const ledger = getActiveLedgers(ctx).find((l) => l.id === scope);
   return ledger && Number(ledger.monthlyDailyBudget) > 0
-    ? { limit: Number(ledger.monthlyDailyBudget), scope: snap.settings.budgetScope }
+    ? { limit: Number(ledger.monthlyDailyBudget), scope: resolveLedgerBudgetScope(ledger, snap.settings.budgetScope) }
     : null;
 }
 
