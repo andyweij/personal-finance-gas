@@ -39,7 +39,7 @@ APP_TIMEZONE = "Asia/Taipei"
 # v2.44.0 台股即時報價：證交所即時行情會拒絕 Workers 的請求，可透過 Google Apps Script 轉接（見 docs/TWSE_MIS_PROXY.md）。
 #   用 `npx wrangler secret put TWSE_MIS_PROXY_URL`、`npx wrangler secret put TWSE_MIS_PROXY_KEY` 設定；沒設定時台股報價改用 Yahoo Finance（約延遲 20 分鐘）。
 
-# v2.54.0 (Pkg H2): 若需透過 Workers Logs 觀察是否仍有舊版裝置遭拒（搜尋 `[pin-compat] blocked-legacy-status`），
+# v2.54.0 (Pkg H2): 若需透過 Workers Logs 觀察是否仍有舊版裝置遭拒（搜尋 `[pin-compat] blocked-legacy-status` 或 `[pin-compat] blocked-legacy-pin`），
 # 可取消下列註解（使用 GitHub Actions `WRANGLER_TOML` secret 部署者請同步更新 secret）：
 # [observability]
 # enabled = true

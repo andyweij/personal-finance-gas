@@ -20,7 +20,9 @@ import {
   resetPinSessionStateForTest,
   triggerPinKey,
 } from '../web/src/ui/securityUi';
+import { savePinConfig } from '../web/src/auth/authClient';
 import { applyAuthMetaToState, type AppUiState, type UiContext } from '../web/src/ui/state';
+import { APP_VERSION } from '../web/src/version';
 import { createTestD1 } from './helpers/mockD1';
 
 /* ==================== Shared helpers ==================== */
@@ -257,7 +259,7 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
     const { cookie, userId } = await setupAdmin();
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
 
-    // Before PIN enabled: legacy client (no x-client-version) still gets 200 without [pin-compat] log
+    // Before PIN enabled: legacy client (no x-client-version) still gets 200 on status without [pin-compat] log
     const st0 = await makeReq(app, env, '/api/auth/status', { cookie });
     expect(st0.status).toBe(200);
     const j0 = (await st0.json()) as Record<string, unknown>;
@@ -268,11 +270,59 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
     expect('pinHash' in j0).toBe(false);
     expect(logSpy.mock.calls.filter(([tag]) => tag === '[pin-compat] blocked-legacy-status')).toHaveLength(0);
 
-    // Enable PIN
+    // Legacy POST /api/auth/pin (missing or < 2.53.0 x-client-version) must fail closed with 426,
+    // NEVER mutate DB, and NOT consume rate-limit budget (even repeated 6 times)
+    const longPinVer = '2.50.0-' + 'x'.repeat(80);
+    for (let i = 0; i < 4; i++) {
+      const r = await makeReq(app, env, '/api/auth/pin', {
+        method: 'POST',
+        cookie,
+        expectedUser: userId,
+        body: { enable: true, newPin: '2580' },
+      });
+      expect(r.status).toBe(426);
+      const j = (await r.json()) as Record<string, unknown>;
+      expect(j.code).toBe('CLIENT_UPDATE_REQUIRED');
+      expect(j.minVersion).toBe(PIN_VERIFIER_MIN_CLIENT_VERSION);
+    }
+    const legacyPinOld = await makeReq(app, env, '/api/auth/pin', {
+      method: 'POST',
+      cookie,
+      expectedUser: userId,
+      clientVersion: '2.52.0',
+      body: { enable: true, newPin: '2580' },
+    });
+    expect(legacyPinOld.status).toBe(426);
+    const legacyPinLong = await makeReq(app, env, '/api/auth/pin', {
+      method: 'POST',
+      cookie,
+      expectedUser: userId,
+      clientVersion: longPinVer,
+      body: { enable: true, newPin: '2580' },
+    });
+    expect(legacyPinLong.status).toBe(426);
+
+    const rowBefore = await env.DB.prepare('SELECT pin_enabled, pin_salt, pin_hash, pin_rev FROM users WHERE id = ?')
+      .bind(userId)
+      .first<{ pin_enabled: number; pin_salt: string | null; pin_hash: string | null; pin_rev: number }>();
+    expect(rowBefore).toEqual({ pin_enabled: 0, pin_salt: null, pin_hash: null, pin_rev: 0 });
+
+    const pinCompatCalls = logSpy.mock.calls.filter(([tag]) => tag === '[pin-compat] blocked-legacy-pin');
+    expect(pinCompatCalls).toHaveLength(6);
+    expect(pinCompatCalls[0]?.[1]).toEqual({ v: 'none' });
+    expect(pinCompatCalls[4]?.[1]).toEqual({ v: '2.52.0' });
+    expect(pinCompatCalls[5]?.[1]).toEqual({ v: longPinVer.slice(0, 32) });
+    for (const [, meta] of pinCompatCalls) {
+      expect(Object.keys(meta as Record<string, unknown>)).toEqual(['v']);
+    }
+
+    // Enable PIN with modern client (>= 2.53.0) succeeds (also confirms 426 did not burn rate limit)
+    logSpy.mockClear();
     const pinRes = await makeReq(app, env, '/api/auth/pin', {
       method: 'POST',
       cookie,
       expectedUser: userId,
+      clientVersion: '2.54.0',
       body: { enable: true, newPin: '2580' },
     });
     expect(pinRes.status).toBe(200);
@@ -284,6 +334,7 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
     expect(pinBody.pinRev).toBe(1);
     expect('pinSalt' in pinBody).toBe(false);
     expect('pinHash' in pinBody).toBe(false);
+    expect(logSpy.mock.calls.filter(([tag]) => tag === '[pin-compat] blocked-legacy-pin')).toHaveLength(0);
 
     const row = await env.DB.prepare('SELECT pin_salt, pin_hash, pin_rev FROM users WHERE id = ?')
       .bind(userId)
@@ -292,7 +343,21 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
     expect(pinText).not.toContain(row!.pin_salt);
     expect(pinText).not.toContain(row!.pin_hash);
 
-    // Legacy client (missing or < 2.53.0 x-client-version) with PIN enabled must fail closed with 426
+    // Legacy POST /api/auth/pin while PIN is enabled also fails closed with 426 and leaves DB untouched
+    const legacyChange = await makeReq(app, env, '/api/auth/pin', {
+      method: 'POST',
+      cookie,
+      expectedUser: userId,
+      body: { enable: true, currentPin: '2580', newPin: '9999' },
+    });
+    expect(legacyChange.status).toBe(426);
+    const rowAfterLegacyChange = await env.DB.prepare('SELECT pin_salt, pin_hash, pin_rev FROM users WHERE id = ?')
+      .bind(userId)
+      .first<{ pin_salt: string; pin_hash: string; pin_rev: number }>();
+    expect(rowAfterLegacyChange).toEqual(row);
+
+    // Legacy client (missing or < 2.53.0 x-client-version) with PIN enabled must fail closed with 426 on status
+    logSpy.mockClear();
     const legacyNoVer = await makeReq(app, env, '/api/auth/status', { cookie });
     expect(legacyNoVer.status).toBe(426);
     const legacyNoVerText = await legacyNoVer.text();
@@ -357,6 +422,7 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
       method: 'POST',
       cookie,
       expectedUser: userId,
+      clientVersion: '2.54.0',
       body: { enable: true, currentPin: '2580', newPin: '4321' },
     });
     expect(changeRes.status).toBe(200);
@@ -374,12 +440,34 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
       method: 'POST',
       cookie,
       expectedUser: userId,
+      clientVersion: '2.54.0',
       body: { enable: false, currentPin: '4321' },
     });
     expect(disableRes.status).toBe(200);
     const disableJson = (await disableRes.json()) as Record<string, unknown>;
     expect('pinSalt' in disableJson).toBe(false);
     expect('pinHash' in disableJson).toBe(false);
+  });
+
+  it('savePinConfig always sends x-client-version: APP_VERSION (with or without expectedUserId)', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      return new Response(
+        JSON.stringify({ ok: true, userId: 'u1', pinEnabled: true, pinId: '0123456789abcdef', pinRev: 1 }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    });
+    try {
+      await savePinConfig({ enable: true, newPin: '2580' }, 'u1');
+      await savePinConfig({ enable: false, currentPin: '2580' });
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      const headers1 = (fetchSpy.mock.calls[0]?.[1] as RequestInit | undefined)?.headers as Record<string, string>;
+      const headers2 = (fetchSpy.mock.calls[1]?.[1] as RequestInit | undefined)?.headers as Record<string, string>;
+      expect(headers1['x-client-version']).toBe(APP_VERSION);
+      expect(headers1['x-expected-user']).toBe('u1');
+      expect(headers2['x-client-version']).toBe(APP_VERSION);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it('POST /api/auth/pin rejects x-expected-user mismatch without mutating DB, increments pin_rev on every change & admin reset, even within same ms', async () => {
@@ -391,6 +479,7 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
       method: 'POST',
       cookie: momCookie,
       expectedUser: adminId,
+      clientVersion: '2.54.0',
       body: { enable: true, newPin: '1234' },
     });
     expect(mismatchRes.status).toBe(409);
@@ -409,6 +498,7 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
       method: 'POST',
       cookie: momCookie,
       expectedUser: momId,
+      clientVersion: '2.54.0',
       body: { enable: true, newPin: '1111' },
     });
     expect(set1.status).toBe(200);
@@ -428,6 +518,7 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
       method: 'POST',
       cookie: momCookie,
       expectedUser: momId,
+      clientVersion: '2.54.0',
       body: { enable: true, currentPin: '1111', newPin: '2222' },
     });
     expect(set2.status).toBe(200);
@@ -440,6 +531,7 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
       method: 'POST',
       cookie: momCookie,
       expectedUser: momId,
+      clientVersion: '2.54.0',
       body: { enable: false, currentPin: '2222' },
     });
     expect(off.status).toBe(200);
@@ -453,6 +545,7 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
       method: 'POST',
       cookie: momCookie,
       expectedUser: momId,
+      clientVersion: '2.54.0',
       body: { enable: true, newPin: '3333' },
     });
     const rstCodeRes = await makeReq(app, env, `/api/admin/users/${momId}/reset-code`, {
@@ -499,6 +592,7 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
         method: 'POST',
         cookie,
         expectedUser: userId,
+        clientVersion: '2.54.0',
         body: { enable: true, newPin: '2580' },
       })
     ).json()) as { pinId: string; pinRev: number };
@@ -583,6 +677,7 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
         method: 'POST',
         cookie,
         expectedUser: userId,
+        clientVersion: '2.54.0',
         body: { enable: true, currentPin: '0000', newPin: '9999' },
       });
       expect(r.status).toBe(400);
@@ -612,6 +707,7 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
       method: 'POST',
       cookie,
       expectedUser: userId,
+      clientVersion: '2.54.0',
       body: { enable: true, newPin: '2580' },
     });
     const dbRow = await env.DB.prepare('SELECT pin_salt, pin_hash FROM users WHERE id = ?')
