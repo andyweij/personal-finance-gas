@@ -400,7 +400,7 @@ mutatePinMeta(
 **PR 1（H1，`v2.56.0`）**，建議依下列順序提交 commit：
 
 1. `shared/pinId.ts`＋單元測試。
-2. 伺服器：`computePinId`、`/api/auth/status` 與 `/api/auth/pin` 加上 `pinId`（舊欄位保留並標記 deprecated）、`/api/auth/pin/verify`、型別；Worker 測試。
+2. Migration `0039_pin_rev.sql`（編號依 §前置文件說明調整）與 `DB_SCHEMA_VERSION`；伺服器：所有 PIN 寫入同時遞增 `pin_rev`、`computePinId`、`/api/auth/status` 與 `/api/auth/pin` 加上 `pinId`（舊欄位保留並標記 deprecated）、`/api/auth/pin/verify`、型別；Worker 測試。
 3. `web/src/auth/pinLocal.ts`＋單元測試。
 4. `LocalMeta`、`AUTH_META_FIELDS`、`LocalDb.mutatePinMeta`、`SyncEngine.applyServerPinState`、`state.ts`；既有測試（`tests/v1810-low-priority.test.ts`、`tests/v1815-low-priority.test.ts` 中 `pinHash` 相關斷言）改寫。
 5. 鎖定畫面、版本確認（§3.6）、舊欄位轉換（§3.4）、安全設定 UI；`tests/auth-offline.test.ts` 的「Offline PIN Auto-Unlock」改寫。
