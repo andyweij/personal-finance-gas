@@ -2,7 +2,7 @@
 
 > **適用範圍**：僅限 `cloudflare-pwa/`（不動根目錄 GAS 專案）
 > **來源**：[`reviews/2026-11-26_design_proposals.md`](./reviews/2026-11-26_design_proposals.md) 第一節「B5」，該文件建議的先後順序第 1 項。本文件把它細化成可以實作的規格，並修正原提案中幾個與現況不符的地方（見 §0.3）。
-> **前置文件**：[SDD_insights_tax_insurance_month_close.md](./SDD_insights_tax_insurance_month_close.md)（`v2.52.0`～`v2.55.0`）。本工作包與它**沒有相依**：不新增 migration、不改同步協定，可以排在 Pkg E～G 之前或之後實作；版本號依實際順序調整即可。
+> **前置文件**：[SDD_insights_tax_insurance_month_close.md](./SDD_insights_tax_insurance_month_close.md)（`v2.52.0`～`v2.55.0`）。本工作包與它**沒有功能相依**，不改同步協定，可以排在 Pkg E～G 之前或之後實作。H1 需要一個小 migration（`users.pin_rev`，§2.1）：Pkg E 已預定 `0038`，本文件暫用 **`0039`**；若 H1 先於 Pkg E 實作，改用當時下一個可用編號，Pkg E 依序順延。版本號同樣依實際順序調整。
 > **工作包代號**：Pkg H，分兩階段：H1（`v2.56.0`，主要實作）與 H2（`v2.57.0`，相容期至少 14 天且符合 §2.5 判準後停止下發舊欄位）
 >
 > **狀態**：草案，待審核。本文件只描述規格與拆分方式，不含程式碼變更。
@@ -34,7 +34,7 @@
 
 | 原提案 | 本文件 | 理由 |
 | :--- | :--- | :--- |
-| `users` 表新增 `pin_kdf_version`，舊雜湊在下次驗證時升級 | **不做，不需要 migration** | Cloudflare Workers 的 WebCrypto PBKDF2 迭代次數上限是 100,000（這也是 `PBKDF2_ITERATIONS` 停在 100k 的原因），伺服器端無法再提高。伺服器雜湊不再外流後，它只剩「擁有 D1 存取權的人」看得到，這個風險屬於設計提案第三節，不在本階段處理 |
+| `users` 表新增 `pin_kdf_version`，舊雜湊在下次驗證時升級 | **不做**（另以 `pin_rev` 欄位記錄 PIN 修訂序號，見 §2.1） | Cloudflare Workers 的 WebCrypto PBKDF2 迭代次數上限是 100,000（這也是 `PBKDF2_ITERATIONS` 停在 100k 的原因），伺服器端無法再提高。伺服器雜湊不再外流後，它只剩「擁有 D1 存取權的人」看得到，這個風險屬於設計提案第三節，不在本階段處理 |
 | 本機驗證值以 600k 次 PBKDF2 可抵擋「GPU 約數小時到數天」 | **修正為「約一分鐘等級」** | 111 萬 × 600k 次約 6.7×10¹¹ 次 HMAC-SHA256，高階顯示卡每秒可做約 10¹⁰ 次，約一到兩分鐘。4～6 位數字的熵太低，**任何存在本機、可以離線比對的驗證值都擋不住有心人**；本階段的價值是「不再遠端外流」與「外洩範圍限縮到單一裝置」，真正的靜態資料保護要等本機加密（設計提案第二節） |
 | 每使用者＋每裝置限速 | **每使用者限速**（與 `/api/auth/pin` 共用同一個鍵） | 目前沒有裝置識別碼（`auth_sessions` 只有 `token_hash`）；若各自計數，攻擊者交替呼叫兩個端點就能把次數加倍 |
 
@@ -58,14 +58,14 @@
 - **不做伺服器端的「session 鎖定」**（鎖定時拒絕同步 API）。持有 cookie 的人目前仍可直接呼叫 API，這不在本階段範圍。
 - 不改 Face ID / Passkey 的離線解鎖（`web/src/auth/offlineWebAuthn.ts`）。
 - 不改主密碼、Passkey 登入、管理員重置碼流程；重置碼清除 PIN 的行為（`worker/auth.ts` 約 730 行）維持不變。
-- 不新增 D1 資料表或欄位，不改同步協定。
+- 不新增 D1 資料表；只在 `users` 新增 `pin_rev` 一個欄位（§2.1）。不改同步協定。
 
 ---
 
 ## 1. 硬性架構準則
 
 1. **Cloudflare 免費方案預算**：`POST /api/auth/pin/verify` 單次請求的 D1 查詢數為 `requireAuth`（session 查詢與續期）＋限速 1＋成功時清除限速 1，遠低於 50。`/api/auth/status` 的查詢數不變（`pinId` 由已讀出的 `pin_salt` 計算）。
-2. **不新增 migration**，`DB_SCHEMA_VERSION` 不變。
+2. **只新增一個 migration**（暫定 `0039_pin_rev.sql`：`ALTER TABLE users ADD COLUMN pin_rev INTEGER NOT NULL DEFAULT 0;`），`web/src/version.ts` 的 `DB_SCHEMA_VERSION` 同步更新。部署流程本來就會先執行 `wrangler d1 migrations apply`（`.github/workflows/deploy.yml`）。
 3. **新增的端點與錯誤訊息不得回傳 `pin_hash`、`pin_salt`**；H2 起所有回應（包含 `/api/auth/status`、`POST /api/auth/pin`、管理員 API）都不得回傳。以測試保證（§5）。
 4. **本機驗證值只存在 IndexedDB 的 meta**，不寫入 `localStorage`、不進同步、不進匯出 / 備份檔。
 5. **不讓使用者被鎖在外面**：任何情況下至少保留一條解鎖路徑（線上 PIN、Face ID、主密碼登入）。離線且沒有本機驗證值、也沒有 Face ID 時，鎖定畫面要明確說明「需要連線」並保留「使用主密碼登入」按鈕。
@@ -84,7 +84,12 @@ export async function computePinId(pinSalt: string): Promise<string> {
 }
 ```
 
-- 每次設定 / 變更 PIN 都會產生新的 `pin_salt`（`generateRandomHex(16)`），所以 `pinId` 會跟著變，可以當作「PIN 版本」使用，不需要新增欄位。
+- 每次設定 / 變更 PIN 都會產生新的 `pin_salt`（`generateRandomHex(16)`），所以 `pinId` 會跟著變，可以用來判斷「是不是同一個 PIN」。
+- **但 `pinId` 無法判斷新舊**，所以另外新增 `users.pin_rev`（PIN 修訂序號，單調遞增）：
+  - 所有改變 PIN 狀態的寫入，都在**同一個 `UPDATE`** 中做 `pin_rev = pin_rev + 1`：`configureUserPin` 的設定 / 變更 / 關閉，以及重置碼重設密碼時清除 PIN（`worker/auth.ts` 約 730 行）。
+  - 讀取時與 `pin_enabled`、`pin_salt` 來自同一列、同一次查詢（`getUserById` 的 `SELECT *`；status 由 `verifySessionCookie` 讀出），所以回應中的 `pinRev` 一定對應同一份 PIN 狀態，與回應何時產生、何時送達無關。
+  - 既有使用者預設 `0`；同一毫秒內連續變更也會得到不同的序號。
+  - 不採用伺服器時間（`Date.now()`）：較早讀到舊狀態的請求若後續處理較慢，可能帶著較大的時間戳回來。
 - `pinId` 由鹽推導、不含雜湊，無法用來比對 PIN。
 - 客戶端也能用同一個公式從**舊版快取的 `pinSalt`** 算出 `pinId`（§3.4 升級用），所以公式要放在 `shared/pinId.ts`，Worker 與前端共用。
 
@@ -95,17 +100,17 @@ export async function computePinId(pinSalt: string): Promise<string> {
 -  pinSalt: user.pin_enabled === 1 ? user.pin_salt : null,
 -  pinHash: user.pin_enabled === 1 ? user.pin_hash : null,
 +  pinId: user.pin_enabled === 1 && user.pin_salt ? await computePinId(user.pin_salt) : null,
-+  pinStateAt: Date.now(),   // 讀取使用者列之後的伺服器時間（epoch ms），客戶端用來防止較舊的回應覆寫較新的狀態（§3.3）
++  pinRev: Number(user.pin_rev ?? 0),   // PIN 修訂序號（§2.1），客戶端用來防止較舊的回應覆寫較新的狀態（§3.3）
 ```
 
-上面的 diff 是 H2 的最終狀態。H1 只**新增** `pinId`，`pinSalt` / `pinHash` 保留並在程式中標記 `@deprecated`（§2.5）。`shared/types.ts` 的 `AuthStatusResponse` 在 H1 新增 `pinId?: string | null`、`pinStateAt?: number`，H2 移除 `pinSalt`、`pinHash`。
+上面的 diff 是 H2 的最終狀態。H1 只**新增** `pinId`，`pinSalt` / `pinHash` 保留並在程式中標記 `@deprecated`（§2.5）。`shared/types.ts` 的 `AuthStatusResponse` 在 H1 新增 `pinId?: string | null`、`pinRev?: number`，H2 移除 `pinSalt`、`pinHash`。
 
 H1 起新版客戶端呼叫 `/api/auth/status` 時帶 `x-client-version` 標頭（`web/src/version.ts` 的版本）；伺服器據此記錄相容期統計（§2.5 H2 判準），不影響回應內容。
 
 ### 2.3 `POST /api/auth/pin`（設定 / 變更 / 關閉）
 
 - 驗證邏輯不變。
-- 回應新增 `pinId`、`pinStateAt`。H1 為 `{ ok: true, pinEnabled, pinId, pinStateAt, pinSalt, pinHash }`（舊欄位給仍在執行的舊分頁），H2 改為 `{ ok: true, pinEnabled, pinId, pinStateAt }`；`configureUserPin` 的回傳型別同步調整。
+- 回應新增 `pinId`、`pinRev`。H1 為 `{ ok: true, pinEnabled, pinId, pinRev, pinSalt, pinHash }`（舊欄位給仍在執行的舊分頁），H2 改為 `{ ok: true, pinEnabled, pinId, pinRev }`；`configureUserPin` 的回傳型別同步調整。
 
 ### 2.4 新增 `POST /api/auth/pin/verify`
 
@@ -119,7 +124,7 @@ H1 起新版客戶端呼叫 `/api/auth/status` 時帶 `x-client-version` 標頭�
 | 格式錯誤（不是 4～6 位數字） | `400 { code: 'PIN_FORMAT' }`，**仍然計入限速**（避免用格式錯誤探測） |
 | 驗證失敗 | `403 { error: 'PIN 碼不正確。', code: 'PIN_INCORRECT' }` |
 | 被限速 | `429 { error: '嘗試次數過多，請稍後再試。', code: 'RATE_LIMITED', retryAfterSec }` |
-| 成功 | `200 { ok: true, userId, pinId, pinStateAt }` |
+| 成功 | `200 { ok: true, userId, pinId, pinRev }` |
 | 比對 | `constantTimeEqual(await hashSecretPbkdf2(pin, user.pin_salt), user.pin_hash)` |
 
 - 狀態碼刻意避開既有語意：`401` 只代表 session 失效、`409` 只代表帳號不符，客戶端可以只看狀態碼分流；所有錯誤另帶 `code` 欄位。
@@ -207,8 +212,8 @@ export async function checkLocalPin(pin: string, v: LocalPinVerifier): Promise<b
 +  pinLocal?: LocalPinVerifier | null;
 +  /** v2.56.0: 這台裝置是否允許離線 PIN 解鎖（預設 true） */
 +  offlinePinEnabled?: boolean;
-+  /** v2.56.0: 目前已套用的伺服器 PIN 狀態時間（伺服器的 pinStateAt），用來拒絕較舊的回應 */
-+  pinStateAt?: number | null;
++  /** v2.56.0: 目前已套用的伺服器 PIN 修訂序號（§2.1）；null 代表尚未取得伺服器狀態，用來拒絕較舊的回應 */
++  pinRev?: number | null;
 +  /**
 +   * v2.56.0: 舊欄位的使用紀錄，綁定到某一份舊雜湊（以它的 salt 識別）。
 +   * 舊分頁在 H1 期間可能寫入新的舊欄位，salt 不同就是另一份，重新計算。
@@ -228,7 +233,16 @@ export async function checkLocalPin(pin: string, v: LocalPinVerifier): Promise<b
 
 時機：`main.ts` 啟動、`finishAuthenticatedUser`、§3.6 的版本確認、`/api/auth/pin` 與 `/api/auth/pin/verify` 的成功回應。
 
-**套用前檢查**（登入 cookie 由所有分頁共用，`GET /api/auth/status` 回傳的是 cookie 目前的帳號，不一定是這個分頁的帳號）：
+登入 cookie 由所有分頁共用，`GET /api/auth/status` 回傳的是 cookie 目前的帳號，不一定是這個分頁的帳號。因此分成兩種情況：
+
+**A. 首次建立帳號綁定**（`main.ts` 啟動時 `currentUser` 還是 `null`，靠第一份狀態回應辨識帳號；以及 `finishAuthenticatedUser` 登入成功後）：
+
+1. 這份回應本身決定帳號，**不做** `requestUserId` 比對；`authenticated === false` 時走既有的登入流程，不套用任何 PIN 狀態。
+2. 依既有流程先完成 `ctx.switchAccountDb(response.user)`，設定 `ctx.state.currentUser`，**之後**才把 PIN 狀態寫進「切換完成後的」帳號資料庫（記下切換完成時的 `ctx.engine`，寫入前確認沒變）。
+3. 綁定完成前發出的其他狀態請求（例如背景確認）一律丟棄回應。
+4. 鎖定畫面需要線上驗證、但綁定尚未完成時（例如啟動時剛恢復連線），先完成一次 A 流程，再呼叫 `/api/auth/pin/verify`；`/verify` 一定要帶 `x-expected-user`，所以不能在沒有帳號時呼叫。
+
+**B. 綁定之後的所有回應**（§3.6 背景確認、`/api/auth/pin`、`/api/auth/pin/verify`）：
 
 1. 發出請求時記下 `requestUserId = ctx.state.currentUser?.id`、`requestEngine = ctx.engine`、這個分頁遞增的 `statusSeq`。
 2. 回應回來時，以下任一不符就**整份丟棄**，不改任何 PIN 狀態：
@@ -236,14 +250,14 @@ export async function checkLocalPin(pin: string, v: LocalPinVerifier): Promise<b
    - `ctx.engine === requestEngine`（沒有切換過帳號資料庫）；
    - `statusSeq` 是這個分頁目前最新的一次（同分頁較早送出的請求較晚回來時丟棄）。
 3. `authenticated === false` 不套用 PIN 狀態，改走既有的重新登入流程；帳號不符走既有的帳號切換處理。
-4. **跨分頁倒序**：以 §3.7 交易寫入，guard 為 `stored.pinStateAt == null || response.pinStateAt > stored.pinStateAt`（相等且 `pinId` 相同視為重複，不寫入也不算錯）。另一個分頁較早取得、較晚寫入的舊狀態因此不會覆寫較新的 `pinId`。
+4. **跨分頁倒序**：以 §3.7 交易寫入，guard 為 `stored.pinRev == null || response.pinRev > stored.pinRev`；相等代表同一份狀態，只更新 `pinCheckedAt`。另一個分頁較早讀到、較晚寫入的舊狀態因此不會覆寫較新的 `pinId`。
 
 **套用內容**（同一筆交易）：
 
 1. `pinEnabled === false` → 清除 `pinId`、`pinLocal`；`legacyPinState.retired = 'version_mismatch'`（H2 另外刪除舊欄位）。
 2. `pinEnabled === true` 且儲存中的 `pinLocal?.pinId !== pinId` → 清除 `pinLocal`（PIN 已在其他裝置變更，或還沒建立驗證值）。
 3. `pinEnabled === true` 且儲存中有舊欄位、由舊 `pinSalt` 推導的 `pinId` 與回應的 `pinId` 不同 → `legacyPinState.retired = 'version_mismatch'`。
-4. 寫入 `pinId`、`pinStateAt`，`pinCheckedAt = Date.now()`。
+4. 寫入 `pinId`、`pinRev`，`pinCheckedAt = Date.now()`。
 5. H2：刪除舊欄位與 `legacyPinState`。H1：不動舊欄位本身。
 
 `isAnyLockEnabled` 改為 `ctx.state.pinEnabled || (biometricLockEnabled && passkeys.length > 0)`，**不再依賴本機有沒有雜湊**。這修正了舊邏輯「拿不到雜湊就自動關閉鎖定畫面」的問題（`main.ts` 約 730 行的 `closeLockScreen`）。
@@ -270,11 +284,12 @@ export async function checkLocalPin(pin: string, v: LocalPinVerifier): Promise<b
 
 | 結果 | 交易內處理 | 解鎖 |
 | :--- | :--- | :--- |
-| 比對成功、條件仍成立 | 寫入 `pinLocal`（`pinId` 由舊鹽推導）；`legacyPinState = { salt, failCount: 0, retired: 'converted' }`；H2 同時刪除舊欄位 | 解鎖 |
+| 比對成功、條件仍成立 | 寫入 `pinLocal`（`pinId` 由舊鹽推導）；**若儲存中的頂層 `pinId` 為 `null`，同一筆交易也寫入頂層 `pinId` = 推導值**（`pinRev` 維持 `null`，代表「由舊雜湊推得、尚未經伺服器確認」，下一次取得伺服器狀態時一定會被覆寫並依 §3.3 驗證）；`legacyPinState = { salt, failCount: 0, retired: 'converted' }`；H2 同時刪除舊欄位 | 解鎖 |
 | 比對成功，但另一個分頁剛以**同一份舊雜湊**轉換完成（`retired === 'converted'` 且 `salt` 相同，儲存中的 `pinLocal.pinId` 等於推導的 `pinId`） | 不寫入，保留對方的 `pinLocal` | **解鎖**（同一份雜湊、同一個 PIN 版本，結果仍然有效） |
 | 比對成功，但條件已不成立（另一分頁關閉離線 PIN、PIN 已換版、舊雜湊已因錯誤次數停用或被替換） | 不寫入 | **不解鎖**，依目前狀態重新顯示鎖定畫面 |
 | 比對失敗 | 以儲存中的值 `failCount + 1`（舊欄位已被替換則不計）；達 10 次 `retired = 'fail_limit'`；H2 同時刪除舊欄位 | 不解鎖 |
 
+- **轉換後完全離線也能繼續用**：因為頂層 `pinId` 與 `pinLocal.pinId` 在同一筆交易中設成相同值，下一次（仍然離線）開啟時 `pinLocal` 符合 §3.5「有符合 pinId 的 pinLocal」，直接走本機驗證值；舊雜湊已停用也沒關係。
 - **舊雜湊只會成功轉換一次**：轉換後 `retired = 'converted'`，即使之後新的 `pinLocal` 錯滿 10 次被刪除，也不會回頭使用同一份舊雜湊（條件 3）。重新載入不影響，因為 `legacyPinState` 存在 IndexedDB。
 - 舊分頁在 H1 期間取得狀態後可能寫入**新的**舊欄位（新 salt）；它代表伺服器目前的 PIN，條件 3、4 會重新評估，計數從 0 開始。
 - 同一台裝置上的其他帳號（`switchAccountDb` 各自一個 IndexedDB）會在切換到該帳號時依同樣規則處理。
@@ -334,7 +349,7 @@ interface PinMetaGuard {
   pinId?: string | null;          // 期望儲存中的 pinId
   legacyPinHash?: string | null;  // 期望儲存中的舊 pinHash
   requireOfflineEnabled?: boolean; // 期望 offlinePinEnabled !== false
-  newerThanPinStateAt?: number;   // 伺服器狀態的 pinStateAt 必須比儲存中的新
+  minPinRev?: number;             // 伺服器狀態的 pinRev 不得比儲存中的舊
 }
 mutatePinMeta(
   guard: PinMetaGuard,
@@ -346,11 +361,11 @@ mutatePinMeta(
 | :--- | :--- | :--- |
 | 本機比對失敗 | `verifierSalt` | `failCount = stored.failCount + 1`；達 10 次 `pinLocal = null` |
 | 本機比對成功 | `verifierSalt`＋`requireOfflineEnabled`＋儲存中的 `pinId === pinLocal.pinId` | `failCount = 0` |
-| 線上驗證成功 | 帳號檢查（§3.3）＋`pinStateAt` 不得比儲存中的舊 | 套用狀態；`offlinePinEnabled !== false` 時建立 `pinLocal`（已有相同 `pinId` 的不覆寫） |
+| 線上驗證成功 | 帳號檢查（§3.3）＋`pinRev` 不得比儲存中的舊 | 套用狀態；`offlinePinEnabled !== false` 時建立 `pinLocal`（已有相同 `pinId` 的不覆寫） |
 | 設定 / 變更 PIN 成功 | 同上 | 同上 |
 | 舊欄位轉換成功 / 失敗 | 見 §3.4 | 見 §3.4 |
 | 關閉離線 PIN | 無 | 同一筆交易寫入 `offlinePinEnabled = false`、`pinLocal = null` |
-| 套用伺服器狀態（§3.3） | `pinStateAt` 較新 | 依 §3.3 規則 |
+| 套用伺服器狀態（§3.3） | `pinRev` 較新（相等只更新 `pinCheckedAt`） | 依 §3.3 規則 |
 
 **解鎖必須以交易結果為準**：`mutatePinMeta` 回傳 `{ applied, unlock, meta }`，`unlock` 在交易內依**儲存中的狀態**決定，呼叫端只有 `unlock === true` 才關閉鎖定畫面；否則依回傳的 `meta` 重新顯示鎖定畫面（例如「設定已在其他分頁變更，請重新輸入」）。
 
@@ -399,12 +414,13 @@ mutatePinMeta(
 
 ### 5.1 Worker（`tests/pin-verify.test.ts`，新檔）
 
-- H1：`/api/auth/status` 已登入且有 PIN 時回應有 `pinEnabled: true`、16 字元的 `pinId`、數字 `pinStateAt`，且 `pinId` 等於 `shared/pinId.ts` 對資料庫 `pin_salt` 的計算結果；舊欄位仍存在（相容測試）。
+- H1：`/api/auth/status` 已登入且有 PIN 時回應有 `pinEnabled: true`、16 字元的 `pinId`、數字 `pinRev`，且 `pinId` 等於 `shared/pinId.ts` 對資料庫 `pin_salt` 的計算結果；舊欄位仍存在（相容測試）。
 - H1：啟用 PIN 的帳號以不帶 `x-client-version` 的請求呼叫 status 時輸出 `[pin-compat] legacy-status` log，帶 `2.56.0` 時不輸出；log 內容不含使用者 id、IP、PIN 欄位（以 `vi.spyOn(console, 'log')` 驗證）。
 - H2：同上，但**沒有** `pinSalt`、`pinHash` 這兩個鍵（否定斷言），並對整份 JSON 字串比對不含資料庫中的 `pin_hash` 與 `pin_salt` 值。
-- `POST /api/auth/pin` 設定成功：回應含 `pinId`；變更 PIN 後 `pinId` 改變。H2 起不含雜湊與鹽。
+- `POST /api/auth/pin` 設定成功：回應含 `pinId`、`pinRev`；變更 PIN 後 `pinId` 改變、`pinRev` 加 1；關閉 PIN 也加 1；重置碼重設密碼清除 PIN 時加 1。H2 起不含雜湊與鹽。
+- `pin_rev`：同一毫秒內連續兩次變更（固定 `Date.now`）仍得到不同且遞增的 `pinRev`；status 回應的 `pinRev` 與 `pinEnabled` / `pinId` 取自同一列（先讀狀態、再變更 PIN，較早的回應 `pinRev` 較小）。
 - `POST /api/auth/pin/verify`：
-  - 正確 PIN → 200，`userId`、`pinId` 與 status 一致，含 `pinStateAt`，限速計數被清除。
+  - 正確 PIN → 200，`userId`、`pinId` 與 status 一致，含 `pinRev`，限速計數被清除。
   - 錯誤 PIN → 403 `PIN_INCORRECT`；連續 5 次錯誤後第 6 次（即使正確）→ 429 `RATE_LIMITED`，帶 `retryAfterSec`。
   - **共用限速**：在 `/api/auth/pin` 用錯誤的 `currentPin` 失敗 3 次後，`/verify` 只剩 2 次機會。
   - 格式錯誤（`'12'`、`'abcd'`、`'1234567'`）→ 400 `PIN_FORMAT` 且計入限速。
@@ -419,13 +435,16 @@ mutatePinMeta(
 - `shared/pinId.ts`：Worker 與前端對同一 `pin_salt` 算出相同結果。
 - 狀態處理（§3.3）：`pinEnabled=false` 清除全部；`pinId` 不一致清除 `pinLocal`；`pinCheckedAt` 更新；H1 不動舊欄位、H2 刪除舊欄位（以旗標或常數切換測兩種行為）。
 - 伺服器狀態套用前檢查（§3.3）：
+  - **首次綁定**：啟動時 `currentUser === null`，第一份狀態回應被接受、完成 `switchAccountDb` 後才寫入 PIN 狀態，且寫入的是切換後的帳號資料庫；綁定完成前送出的背景確認回應被丟棄。
+  - 綁定前在鎖定畫面按 ✓：先完成綁定再呼叫 `/verify`，請求帶 `x-expected-user`。
   - 回應的 `user.id` 與分頁帳號不同（模擬另一分頁切換帳號）→ 整份丟棄，PIN 狀態不變。
   - 請求送出後切換了 `ctx.engine` → 丟棄。
   - 同一分頁兩次請求倒序回來 → 只套用較新的 `statusSeq`。
-  - **跨分頁倒序**：兩個 `LocalDb` 實例，B 先寫入 `pinStateAt = 200` 的新 `pinId`，A 再以 `pinStateAt = 100` 的舊 `pinId` 套用 → 不覆寫。
+  - **跨分頁倒序**：兩個 `LocalDb` 實例，B 先寫入 `pinRev = 2` 的新 `pinId`，A 再以 `pinRev = 1` 的舊 `pinId` 套用（模擬較早讀到舊資料、較晚完成）→ 不覆寫。
   - `pinEnabled=false` 且裝置啟用生物辨識鎖 → 鎖定畫面維持，PIN 鍵盤隱藏、Face ID 與主密碼按鈕顯示；沒有生物辨識鎖 → 關閉鎖定畫面。`PIN_NOT_ENABLED` 回應同樣驗證。
 - 舊欄位轉換（§3.4）：
-  - 離線、只有舊欄位、`pinId` 為 `null`：成功 → 建立 `pinLocal`（`pinId` 由舊鹽推導），`legacyPinState.retired === 'converted'`。
+  - 離線、只有舊欄位、`pinId` 為 `null`：成功 → 建立 `pinLocal`（`pinId` 由舊鹽推導），頂層 `pinId` 同值、`pinRev` 仍為 `null`，`legacyPinState.retired === 'converted'`。
+  - **連續兩次完全離線的啟動與解鎖**：第一次以舊雜湊轉換並解鎖；重新建立 `LocalDb` / `SyncEngine` 後仍離線，第二次以 `pinLocal` 解鎖成功。之後恢復連線，伺服器的 `pinRev` 會覆寫 `null`，`pinId` 相同時 `pinLocal` 保留。
   - 儲存中的 `pinId` 與舊鹽推導的不同（已知換版）→ 不使用舊欄位；比對過程中另一分頁套用換版 → 交易不成立，**不解鎖**。
   - 轉換後新的 `pinLocal` 錯滿 10 次被刪除 → 不會回頭使用同一份舊雜湊。
   - 失敗累計 10 次 → `retired === 'fail_limit'`；重新建立 `LocalDb` / `SyncEngine`（模擬重新載入）後計數與狀態仍在。
@@ -475,7 +494,7 @@ e2e 沒有後端（`/api/` 一律 503，依 §3.6 視為無法連線），以 `a
 | 本機驗證值不外流 | 只存在 IndexedDB meta；不進同步、匯出、備份、`localStorage`、log |
 | 本機錯誤次數上限 | `pinLocal.failCount` 與 `legacyPinState.failCount` 各 10 次，跨分頁以交易累計；舊雜湊轉換後永久停用 |
 | 驗證結果失效 | 解鎖以交易內的判定為準（§3.7），其他分頁剛撤銷或換版時維持鎖定 |
-| 伺服器狀態錯帳號或倒序 | §3.3 帳號、資料庫、`statusSeq` 與 `pinStateAt` 檢查 |
+| 伺服器狀態錯帳號或倒序 | §3.3 帳號、資料庫、`statusSeq` 與 `pinRev` 檢查 |
 | 停用 PIN 不繞過其他鎖 | 仍有生物辨識鎖時維持鎖定（§3.3） |
 | 相容期 log 的隱私 | `[pin-compat]` 只記版本字串，不含使用者 id、IP 或 PIN 欄位 |
 | 在別處變更 PIN 後舊 PIN 失效 | 連線時依 §3.6 確認；已知換版後舊雜湊也停用（§3.4 條件 4）；離線期間的限制已說明 |
