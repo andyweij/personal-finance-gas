@@ -1,6 +1,7 @@
 import { DEFAULT_LEDGER_ID } from '../../../shared/constants';
 import { ensureActiveLedgers, getEffectiveLedgerId } from '../../../shared/calculations';
-import type { Ledger } from '../../../shared/types';
+import { describeBudgetScope, normalizeBudgetScope, normalizeLedgerBudgetScope } from '../../../shared/budget';
+import type { BudgetScope, Ledger } from '../../../shared/types';
 import { closeModal, el, makeInputField, openModal, showToast, bindSubmit } from './helpers';
 import { openJoinSharedLedgerModal, openSharedLedgerManageModal } from './sharedLedgerUi';
 import type { UiContext } from './state';
@@ -157,7 +158,7 @@ export function openLedgerManagerModal(ctx: UiContext): void {
     sub.className = 'item-sub tnum';
     const budgetHint =
       l.monthlyDailyBudget !== null && l.monthlyDailyBudget !== undefined
-        ? ` · 月預算 NT$ ${l.monthlyDailyBudget.toLocaleString('zh-TW')}`
+        ? ` · 月預算 NT$ ${l.monthlyDailyBudget.toLocaleString('zh-TW')}${l.budgetScope ? `（${describeBudgetScope(l.budgetScope)}）` : ''}`
         : '';
     sub.textContent = `${assetCount} 筆資產 · ${logCount} 筆流水 · ${recCount} 筆常態${budgetHint}${l.note ? ' · ' + l.note : ''}`;
     main.appendChild(title);
@@ -213,6 +214,77 @@ export function openLedgerManagerModal(ctx: UiContext): void {
   body.appendChild(footer);
 }
 
+/** v2.54.0: 帳本自己的預算計入範圍；預設勾「沿用主帳本」，取消後才可各自設定 */
+function buildLedgerBudgetScopeFieldset(ctx: UiContext, existing: Ledger | null): HTMLFieldSetElement {
+  const own = normalizeLedgerBudgetScope(existing?.budgetScope);
+  const mainScope = normalizeBudgetScope(ctx.engine.getSnapshot().settings.budgetScope);
+  const fs = document.createElement('fieldset');
+  fs.className = 'budget-scope';
+  fs.id = 'lgBudgetScopeFieldset';
+  fs.style.marginBottom = '14px';
+  const legend = document.createElement('legend');
+  legend.className = 'section-label';
+  legend.textContent = '此帳本計入預算的支出';
+  fs.appendChild(legend);
+
+  const makeRow = (id: string, name: string, hint: string, checked: boolean): HTMLLabelElement => {
+    const row = document.createElement('label');
+    row.className = 'budget-scope-row';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.id = id;
+    cb.checked = checked;
+    const nm = document.createElement('span');
+    nm.className = 'budget-scope-name';
+    nm.textContent = name;
+    row.appendChild(cb);
+    row.appendChild(nm);
+    if (hint) {
+      const h = document.createElement('span');
+      h.className = 'muted';
+      h.textContent = hint;
+      row.appendChild(h);
+    }
+    return row;
+  };
+
+  fs.appendChild(makeRow('lgScopeInherit', '沿用主帳本', `目前：${describeBudgetScope(mainScope)}`, own === null));
+  const opts = document.createElement('div');
+  opts.id = 'lgScopeOptions';
+  const base = own ?? { ...mainScope, sinking: mainScope.sinking === 'actual' ? 'actual' : 'off' };
+  opts.appendChild(makeRow('lgScopeDaily', '日常花費', '固定計入', true));
+  opts.appendChild(makeRow('lgScopeSubscription', '訂閱扣款', '', base.subscription));
+  opts.appendChild(makeRow('lgScopeFixed', '固定支出', '', base.fixedExpense));
+  opts.appendChild(makeRow('lgScopeLarge', '稅金與大額', '記在哪個月就扣在哪個月', base.sinking === 'actual'));
+  fs.appendChild(opts);
+  const daily = opts.querySelector<HTMLInputElement>('#lgScopeDaily');
+  if (daily) daily.disabled = true;
+
+  const note = document.createElement('div');
+  note.className = 'muted budget-scope-hint';
+  note.textContent = '只有設定了每月預算才會用到；留空預算時顯示收支結餘，不受此設定影響。';
+  fs.appendChild(note);
+
+  const inherit = fs.querySelector<HTMLInputElement>('#lgScopeInherit')!;
+  const sync = () => {
+    opts.hidden = inherit.checked;
+  };
+  inherit.addEventListener('change', sync);
+  sync();
+  return fs;
+}
+
+function readLedgerBudgetScope(): BudgetScope | null {
+  const inherit = document.getElementById('lgScopeInherit') as HTMLInputElement | null;
+  if (!inherit || inherit.checked) return null;
+  const checked = (id: string) => Boolean((document.getElementById(id) as HTMLInputElement | null)?.checked);
+  return {
+    subscription: checked('lgScopeSubscription'),
+    fixedExpense: checked('lgScopeFixed'),
+    sinking: checked('lgScopeLarge') ? 'actual' : 'off',
+  };
+}
+
 export function openLedgerEditModal(ctx: UiContext, existing: Ledger | null): void {
   const isDefault = existing?.id === DEFAULT_LEDGER_ID;
   const body = openModal(existing ? `編輯帳本 · ${existing.name}` : '新增帳本');
@@ -257,6 +329,7 @@ export function openLedgerEditModal(ctx: UiContext, existing: Ledger | null): vo
         '留空表示不設預算上限'
       )
     );
+    form.appendChild(buildLedgerBudgetScopeFieldset(ctx, existing));
   }
 
   form.appendChild(
@@ -356,6 +429,7 @@ export function openLedgerEditModal(ctx: UiContext, existing: Ledger | null): vo
           : rawBudget !== ''
             ? Number(rawBudget)
             : null,
+        budgetScope: isDefault ? null : readLedgerBudgetScope(),
         note: el<HTMLInputElement>('lgNote').value.trim(),
       });
       if (!existing) {

@@ -164,6 +164,8 @@ export interface Ledger {
   name: string;
   includeInNetWorth: boolean;
   monthlyDailyBudget?: number | null;
+  /** v2.54.0: 此帳本自己的預算計入範圍；null／未設定＝沿用主帳本（settings.budgetScope）。主帳本一律為 null */
+  budgetScope?: BudgetScope | null;
   note: string;
   sortOrder?: number;
   createdAt: string;

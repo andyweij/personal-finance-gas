@@ -57,6 +57,7 @@ import {
   type FxRateSource,
 } from './currency';
 import { roundTo } from './format';
+import { normalizeLedgerBudgetScope } from './budget';
 
 export interface ParsedLocalDate {
   year: number;
@@ -79,6 +80,8 @@ export interface LedgerInputPayload {
   name: string;
   includeInNetWorth?: boolean;
   monthlyDailyBudget?: number | string | null;
+  /** v2.54.0: null＝沿用主帳本 */
+  budgetScope?: unknown;
   note?: string;
   sortOrder?: number;
 }
@@ -102,7 +105,8 @@ export function validateLedgerInput(payload: LedgerInputPayload) {
   }
   const note = String(payload.note || '').trim().slice(0, 120);
   const sortOrder = normalizeSortOrder(payload.sortOrder, 0);
-  return { name, includeInNetWorth, monthlyDailyBudget, note, sortOrder };
+  const budgetScope = normalizeLedgerBudgetScope(payload.budgetScope);
+  return { name, includeInNetWorth, monthlyDailyBudget, budgetScope, note, sortOrder };
 }
 
 export function normalizePnlColorScheme(value: unknown): PnlColorScheme {

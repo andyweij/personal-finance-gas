@@ -1,5 +1,5 @@
 import { normalizeRecurringPostDay } from '../shared/recurring';
-import { DEFAULT_BUDGET_SCOPE, isDefaultBudgetScope, normalizeBudgetScope } from '../shared/budget';
+import { DEFAULT_BUDGET_SCOPE, isDefaultBudgetScope, normalizeBudgetScope, normalizeLedgerBudgetScope } from '../shared/budget';
 import { isEmptyCategoryBudgets, normalizeCategoryBudgets, validateCategoryBudgetsInput } from '../shared/categoryBudget';
 import { normalizeProjectBudgets, validateProjectBudgetsInput } from '../shared/projectTags';
 import { normalizeCardPerks } from '../shared/cardPerks';
@@ -373,6 +373,8 @@ function mapLedgerRow(r: Record<string, unknown>): Ledger {
       r.monthly_daily_budget !== null && r.monthly_daily_budget !== undefined
         ? Number(r.monthly_daily_budget)
         : null,
+    // v2.54.0: null＝沿用主帳本（欄位不存在的舊 schema 也是 null）
+    budgetScope: String(r.id) === DEFAULT_LEDGER_ID ? null : normalizeLedgerBudgetScope(r.budget_scope_json),
     note: String(r.note || ''),
     sortOrder: Number(r.sort_order ?? 0),
     createdAt: String(r.created_at),
@@ -949,6 +951,19 @@ async function hasAssetBankColumns(db: D1Database): Promise<boolean> {
     return false;
   }
 }
+
+/** v2.54.0: whether migration 0039 (ledgers.budget_scope_json) has been applied */
+async function hasLedgerBudgetScopeColumn(db: D1Database): Promise<boolean> {
+  try {
+    await db.prepare('SELECT budget_scope_json FROM ledgers LIMIT 0').all();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const LEDGER_BUDGET_SCOPE_MIGRATION_ERROR =
+  '伺服器資料庫尚未完成升級（缺少「帳本預算計入範圍」欄位），請先執行 0039 資料庫遷移後再重試。';
 
 const ASSET_BANK_MIGRATION_ERROR =
   '伺服器資料庫尚未完成升級（缺少銀行帳號／定存欄位），請先執行 0035 資料庫遷移後再重試。';
@@ -2084,7 +2099,7 @@ const ROW_ENTITY_HANDLERS: Readonly<Record<RowSyncEntity, RowEntityHandler>> = {
         },
       };
     },
-    prepareUpsert({ mutation, recordId, existing }) {
+    async prepareUpsert({ db, mutation, recordId, existing }) {
       const p = mutation.payload || {};
       const v = runValidation(() =>
         validateLedgerInput({
@@ -2103,6 +2118,13 @@ const ROW_ENTITY_HANDLERS: Readonly<Record<RowSyncEntity, RowEntityHandler>> = {
               : existing?.monthly_daily_budget !== undefined && existing?.monthly_daily_budget !== null
                 ? Number(existing.monthly_daily_budget)
                 : null,
+          // v2.54.0: a client older than v2.54.0 does not send budgetScope — keep the stored value
+          budgetScope:
+            recordId === DEFAULT_LEDGER_ID
+              ? null
+              : p.budgetScope !== undefined
+                ? p.budgetScope
+                : (existing?.budget_scope_json ?? null),
           note: String(p.note || ''),
           sortOrder:
             p.sortOrder !== undefined
@@ -2112,6 +2134,14 @@ const ROW_ENTITY_HANDLERS: Readonly<Record<RowSyncEntity, RowEntityHandler>> = {
                 : 0,
         })
       );
+      const hasScopeCol = existing
+        ? 'budget_scope_json' in existing
+        : v.budgetScope === null
+          ? false
+          : await hasLedgerBudgetScopeColumn(db);
+      if (!hasScopeCol && v.budgetScope !== null) {
+        throw new RejectError(LEDGER_BUDGET_SCOPE_MIGRATION_ERROR);
+      }
       return {
         columns: [
           { col: 'name', value: v.name },
@@ -2119,6 +2149,9 @@ const ROW_ENTITY_HANDLERS: Readonly<Record<RowSyncEntity, RowEntityHandler>> = {
           { col: 'monthly_daily_budget', value: v.monthlyDailyBudget },
           { col: 'note', value: v.note },
           { col: 'sort_order', value: v.sortOrder },
+          ...(hasScopeCol
+            ? [{ col: 'budget_scope_json', value: v.budgetScope ? JSON.stringify(v.budgetScope) : null }]
+            : []),
         ],
       };
     },
@@ -4593,17 +4626,22 @@ export async function importFullSnapshot(
       )
   );
 
+  // v2.54.0: 帳本計入範圍只在備份有值時才偵測欄位；舊 schema 時略過（等同沿用主帳本），不讓匯入失敗
+  const hasLedgerScopeColImport =
+    validatedLedgers.some((l) => l.id !== DEFAULT_LEDGER_ID && l.v.budgetScope !== null) &&
+    (await hasLedgerBudgetScopeColumn(db));
   for (const { id: lid, v, createdAt } of validatedLedgers) {
+    const scopeJson = lid !== DEFAULT_LEDGER_ID && v.budgetScope ? JSON.stringify(v.budgetScope) : null;
     stmts.push(
       db
         .prepare(
           `INSERT INTO ledgers
-            (user_id, id, name, include_in_net_worth, monthly_daily_budget, note, sort_order, created_at, updated_at, deleted_at, version, change_seq)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ${CURR_SEQ_SQL})
+            (user_id, id, name, include_in_net_worth, monthly_daily_budget, note, sort_order, created_at, updated_at, deleted_at, version, change_seq${hasLedgerScopeColImport ? ', budget_scope_json' : ''})
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ${CURR_SEQ_SQL}${hasLedgerScopeColImport ? ', ?' : ''})
            ON CONFLICT(user_id, id) DO UPDATE SET
              name = excluded.name,
              include_in_net_worth = excluded.include_in_net_worth,
-             monthly_daily_budget = excluded.monthly_daily_budget,
+             monthly_daily_budget = excluded.monthly_daily_budget,${hasLedgerScopeColImport ? '\n             budget_scope_json = excluded.budget_scope_json,' : ''}
              note = excluded.note,
              sort_order = excluded.sort_order,
              updated_at = excluded.updated_at,
@@ -4621,7 +4659,8 @@ export async function importFullSnapshot(
           v.sortOrder,
           createdAt,
           nowIso,
-          uid
+          uid,
+          ...(hasLedgerScopeColImport ? [scopeJson] : [])
         )
     );
   }
