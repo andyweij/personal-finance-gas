@@ -271,6 +271,13 @@ export const SNAPSHOT_LAYOUT = {
   - **範圍**：所有寫入快照的交易，不只是 `commitLocalMutation`。包括 `acknowledgeOutboxAndSave`、`freezeOutboxAndApplySnapshot`、`quarantineOutboxMutation`、`resolveConflictKeepServerTx`、`resolveConflictKeepLocalTx`、`saveSnapshot`。
   - **做法**：交易一開始讀取 `snapshot_rev`。值不等於 `lastSnapshotRev`，代表其他分頁在這個分頁上次讀取後寫入過，這時中止交易並丟出 `StaleSnapshotError`。`outbox`、`meta`、`kv` 都不會有任何變更。
   - **目前的差異**：目前只有 `commitLocalMutation` 會比對。其他方法不比對，直接覆寫整份快照。
+  - **同步狀態清單也納入同一個修訂號**：`kv` 的 `frozen_outbox`、`rejections`、`conflicts` 三個清單，同步寫入時也是以記憶體中的內容整份寫回。
+    - 單獨修改它們的方法（`saveFrozenOutbox`、`saveRejections`、`saveConflicts`）目前不推進 `snapshot_rev`，因此擋不住這種情況：A 的同步讀到 `frozen_outbox` 後，B 清除凍結異動，A 再把舊內容寫回。這是現有的競爭條件。
+    - 本工作包一併修正：這三個方法也在交易開始時比對 `snapshot_rev`，不一致就中止；寫入時推進 `snapshot_rev`。
+    - engine 的呼叫端（`discardFrozenOutbox`、拒絕紀錄的清除與略過等）同樣包進下方的重讀後重算迴圈。
+    - 這樣 A 的同步寫入會因為修訂號已被 B 推進而中止，重讀後以「已清除」的 `frozen_outbox` 重算，不會把舊內容寫回。
+    - 這些寫入沒有改到 `records`，跨分頁訊息中的寫入紀錄為 `keys: []`，修訂號鏈照常連續（§3.7）。
+    - `meta` 不納入：它有自己的鎖定欄位保護規則（`putMetaKeepingAuth`、`patchAuthMeta`），而且同步游標只由同步流程寫入。
   - **為什麼不能照寫、只事後補救**：過時的基準不只會漏掉「其他分頁改了什麼」，也會漏掉「這次回應要求刪除的、本分頁不知道的紀錄」。
     - 例：A 讀取快照後，B 新增 X，並寫入 outbox。A 取到這筆異動送出，伺服器拒絕新增。
     - A 的舊基準與計算結果都沒有 X，差異寫入不會刪除磁碟上的 X，卻會清掉 X 的 outbox。
@@ -317,7 +324,7 @@ export const SNAPSHOT_LAYOUT = {
 
 沿用 §2.1 的開啟流程：I2 讀到的 `layout` 不存在或為 `'snapshot-v1'` 時，以「目前版本 + 1」開啟，在版本變更交易中轉換。
 
-1. 建立 `records` store。
+1. 建立 `records` store。若它已經存在（例如標記遺失的資料庫），改為清空它，不重新建立，避免 `ConstraintError` 造成轉換失敗。轉換一律以 `kv` 的 `snapshot` 為來源。
 2. 讀取 `kv` 的 `snapshot`。若存在，依 `SNAPSHOT_LAYOUT` 逐欄位處理，不做正規化（讀取時才正規化）：
    - 單一值欄位：寫入 `{ f, k: '_', v }`。
    - 陣列欄位：依陣列順序逐筆取得鍵。
@@ -385,7 +392,10 @@ export const SNAPSHOT_LAYOUT = {
 
 ### 3.8 其他方法
 
-- `clearAll()` 一併清除 `records`，並把 `baseline` 設為 `null`。
+- `clearAll()`：
+  - 一併清除 `records`，但**保留 `kv` 的 `layout`**：在同一筆交易中清空 `kv` 後，立即寫回 `layout = SUPPORTED_LAYOUT`。
+  - 清除後把 `baseline` 設為 `null`，`lastSnapshotRev` 設為 0。
+  - 否則下次開啟時會把缺少標記的資料庫當成 `'snapshot-v1'` 再轉換一次。
 - `getKv` / `setKv` / `deleteKv` 的雜項 key 不變。
 - `deleteDatabase()`（登出）不變。
 
@@ -464,6 +474,13 @@ export const SNAPSHOT_LAYOUT = {
   - 訊息缺漏（修訂號不連續）、`keys === null`、重讀期間又有寫入：三種情況都會整份重讀。
   - 漏收一次寫快照的通知後，只收到一則 `writes: []` 的通知，例如清除拒絕紀錄：比對到磁碟上的 `snapshot_rev` 不同，於是整份重讀，畫面顯示最新快照。
 - **`localStorage` 退回路徑**：訊息內容只有鍵，不含任何紀錄欄位值。
+- **同步狀態清單**：
+  - A 的同步讀到 `frozen_outbox` 後，B 清除凍結異動，然後 A 寫入。A 的寫入中止並重算；同步完成後，凍結異動仍維持清除。
+  - 同樣的情境套用到 `rejections`：B 清除一筆拒絕紀錄後，A 的同步不會把它寫回。
+  - 三個清單的單獨寫入方法在 `snapshot_rev` 不一致時中止，成功時推進 `snapshot_rev`。
+- **`clearAll()`**：
+  - 呼叫後關閉、重新開啟：`layout` 仍是 `'records-v2'`，不會觸發轉換，可以正常讀寫。
+  - 防呆：手動刪除 `layout`，但保留已存在的 `records` store，重新開啟後轉換成功，不會丟出 `ConstraintError`。
 - **新增快照欄位**：型別測試（`expectTypeOf`）確認 `SNAPSHOT_LAYOUT` 涵蓋全部 `FinanceSnapshot` 欄位。
 
 ### 5.3 e2e（`tests/e2e/ui-variants.e2e.mjs`，兩種介面）
@@ -482,6 +499,8 @@ export const SNAPSHOT_LAYOUT = {
 | 升級或降版失敗、中斷 | 轉換只在版本變更交易中進行，交易是原子的；失敗或中斷時資料庫維持原狀，並提供重試（§1 第 7 點、§2.1） |
 | 轉換期間其他分頁寫入 | 版本變更交易開始前，其他連線都已關閉、已開始的交易都已完成；之後的開啟請求會排隊等候（§1 第 7 點） |
 | 交錯轉換讓開啟請求收到 `VersionError` | 重新探查版本與 `layout`，最多 5 次（§2.1） |
+| 清空資料後標記遺失，下次開啟轉換失敗 | `clearAll()` 保留 `layout`；轉換時 `records` 已存在就清空，不重新建立（§3.6、§3.8） |
+| 同步把其他分頁已清除的凍結異動、拒絕紀錄寫回 | 三個同步狀態清單的寫入也比對並推進 `snapshot_rev`，過時就重算（§3.4） |
 | 基準過時時寫入，漏掉其他分頁的變更或回應要求的刪除 | 所有寫入快照的交易先比對修訂號，不一致就中止，重讀後以最新狀態重算（§3.4） |
 | 其他分頁持續寫入，使同步一直重算 | 最多 3 次，之後依現有的「回應未套用」路徑重送（§3.4） |
 | 舊資料中有缺鍵或重複鍵的紀錄 | 升級時原樣保留到 `upgrade_orphans`，不遺失（§3.6） |
