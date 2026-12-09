@@ -79,6 +79,13 @@ import { bindMonthlyWrappedEntries } from './ui/monthlyWrappedEntry';
 import { bindYearlyWrappedEntries } from './ui/yearlyWrappedEntry';
 import { openCardPickerModal } from './ui/cardPickerEntry';
 import { openDividendTaxModal } from './ui/dividendTaxEntry';
+import {
+  BACKGROUND_LOCK_GRACE_MS,
+  canSkipColdStartLock,
+  readUnlockedActivity,
+  UNLOCKED_ACTIVITY_WRITE_THROTTLE_MS,
+  writeUnlockedActivity,
+} from './ui/lockGrace';
 import { initAiHomeEntry, initAiQuickEntry, isAiQuickEntryReady, maybeRefreshAiStatus, openAiQuickEntry } from './ui/aiUi';
 import {
   clearPendingQuickAction,
@@ -659,7 +666,13 @@ async function bootstrap(): Promise<void> {
   ctx.renderAll();
 
   if (!inviteParam && !resetParam && isAnyLockEnabled(ctx)) {
-    openLockScreen(ctx, '');
+    // v2.56.1: App 被關閉或被系統清除後重開，若距離最後一次已解鎖的操作仍在寬限時間內（依閒置設定），不重新上鎖
+    const coldStartRecord = readUnlockedActivity();
+    if (canSkipColdStartLock(coldStartRecord, remembered?.id, state.idleMinutes, Date.now()) && coldStartRecord) {
+      state.lastActivityAt = coldStartRecord.at;
+    } else {
+      openLockScreen(ctx, '');
+    }
   }
 
   // 申請瀏覽器持久化儲存（降低 iOS 清理機率）
@@ -1857,8 +1870,20 @@ function bindEvents(ctx: UiContext): void {
     }
   };
 
+  // v2.56.1: 只在「已解鎖、未開啟登入畫面」時記錄操作時間，供冷啟動寬限判斷
+  const isUnlockedForeground = () =>
+    !el('lockScreen').classList.contains('open') && !el('authScreen').classList.contains('open');
+  let lastPersistedActivityAt = 0;
+  const persistUnlockedActivity = (force = false) => {
+    if (!isUnlockedForeground()) return;
+    const at = ctx.state.lastActivityAt;
+    if (!force && at - lastPersistedActivityAt < UNLOCKED_ACTIVITY_WRITE_THROTTLE_MS) return;
+    lastPersistedActivityAt = at;
+    writeUnlockedActivity(ctx.state.currentUser?.id || getRememberedAccount()?.id, at);
+  };
   const touchActivity = () => {
     ctx.state.lastActivityAt = Date.now();
+    persistUnlockedActivity();
   };
   ['pointerdown', 'keydown', 'touchstart'].forEach((evt) => {
     window.addEventListener(evt, touchActivity, { passive: true });
@@ -1876,13 +1901,14 @@ function bindEvents(ctx: UiContext): void {
       state: 'offline',
     });
   });
-  const BACKGROUND_LOCK_GRACE_MS = 30_000;
+  window.addEventListener('pagehide', () => persistUnlockedActivity(true));
   let hiddenAt = 0;
   document.addEventListener('visibilitychange', () => {
     // M11: when the app goes to the background, conceal it at once (the OS app-switcher snapshot must not show
     // balances) but only lock if it stays away for a while — a quick switch to copy an OTP or a file picker
     // must not discard the open form or force an unlock.
     if (document.visibilityState === 'hidden') {
+      persistUnlockedActivity(true);
       if (isAnyLockEnabled(ctx)) {
         hiddenAt = Date.now();
         document.body.classList.add('app-backgrounded');
@@ -1893,7 +1919,10 @@ function bindEvents(ctx: UiContext): void {
       const awayMs = hiddenAt ? Date.now() - hiddenAt : 0;
       hiddenAt = 0;
       document.body.classList.remove('app-backgrounded');
+      // v2.56.1: 有設定閒置分鐘數時，背景時間視同閒置，由下方 checkIdle 依最後操作時間判斷；
+      // 閒置保護設為「關閉」時，仍保留背景超過 30 秒即鎖定
       if (
+        ctx.state.idleMinutes <= 0 &&
         awayMs > BACKGROUND_LOCK_GRACE_MS &&
         isAnyLockEnabled(ctx) &&
         !el('lockScreen').classList.contains('open') &&
