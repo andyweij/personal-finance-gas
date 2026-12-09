@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.53.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.54.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0038';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0038';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.54.0：PIN 鎖安全性升級完成（Pkg H2）：伺服器 `/api/auth/status` 與 `POST /api/auth/pin` 正式停止下發 `pinSalt`／`pinHash`，客戶端在連線取得狀態或完成舊雜湊轉換後自動清除本機舊欄位，徹底杜絕伺服器 PIN 雜湊透過 API 外流。請確認所有裝置都已更新到新版；仍在使用舊版（v2.53.0 之前）的裝置會暫時失去 PIN 鎖，更新後即恢復。不需要資料庫遷移。',
+
   'v2.53.0：PIN 鎖安全性升級（Pkg H1）：新增伺服器端 PIN 驗證端點（與變更 PIN 共用每帳號 5 次／15 分鐘限速），改以每台裝置各自產生的隨機鹽與 600,000 次 PBKDF2 本機驗證值提供離線解鎖（連續錯 10 次自動清除），安全設定新增「這台裝置可離線用 PIN 解鎖」開關並清楚說明 PIN 鎖不加密本機資料；每台裝置第一次在新版解鎖時，連線狀態下需輸入 PIN 並按「解鎖」確認一次（之後輸入到正確位數即自動解鎖）。需執行資料庫遷移 0038。',
 
   'v2.52.0：新增「異常與漲價留意」（100% 本機離線偵測，不推播、不上傳）：自動辨識疑似重複記帳（含跨帳本重複電子發票）、固定費用漲價／變動、日常花費分類暴增（已設子預算的分類不重複提醒，含月初保護）與大額單筆支出；顯示於簡潔版首頁與經典版總覽頂部，點擊直達對應流水帳明細，重複項目支援選刪其中一筆（含樂觀鎖與權限檢查），忽略清單與規則開關皆獨立存於本機。不需要資料庫遷移。',

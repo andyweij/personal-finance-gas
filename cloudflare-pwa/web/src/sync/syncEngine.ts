@@ -993,19 +993,23 @@ export class SyncEngine {
     source: 'status' | 'pin_config' | 'pin_verify';
     newVerifier?: LocalPinVerifier | null;
     now?: number;
-    /** Default false in H1 (keep legacy pinSalt/pinHash); true in H2 (delete legacy fields unconditionally). */
+    /** Default true from H2 (delete legacy pinSalt/pinHash/legacyPinState unconditionally); false keeps H1 behavior. */
     dropLegacyFields?: boolean;
   }): Promise<PinMetaMutationResult & { inconsistentPinId: boolean }> {
     const now = input.now ?? Date.now();
-    const dropLegacy = Boolean(input.dropLegacyFields);
+    const dropLegacy = input.dropLegacyFields ?? true;
     const incomingRev =
       typeof input.pinRev === 'number' && Number.isFinite(input.pinRev) ? input.pinRev : null;
     const targetPinId = input.pinEnabled ? (input.pinId ?? null) : null;
 
-    // Precompute legacy pinId outside the IndexedDB transaction (SHA-256 is async).
-    let preMeta = await this.db.getMeta();
-    let knownLegacySalt: string | null = preMeta.pinSalt ?? null;
-    let knownLegacyPinId: string | null = knownLegacySalt ? await computePinId(knownLegacySalt) : null;
+    // Precompute legacy pinId outside the IndexedDB transaction (SHA-256 is async) only when keeping legacy fields (H1).
+    let knownLegacySalt: string | null = null;
+    let knownLegacyPinId: string | null = null;
+    if (!dropLegacy) {
+      const preMeta = await this.db.getMeta();
+      knownLegacySalt = preMeta.pinSalt ?? null;
+      knownLegacyPinId = knownLegacySalt ? await computePinId(knownLegacySalt) : null;
+    }
 
     for (let attempt = 0; attempt < 2; attempt++) {
       let needRecomputeLegacy = false;
@@ -1131,8 +1135,7 @@ export class SyncEngine {
       });
 
       if (needRecomputeLegacy) {
-        preMeta = res.meta;
-        knownLegacySalt = preMeta.pinSalt ?? null;
+        knownLegacySalt = res.meta.pinSalt ?? null;
         knownLegacyPinId = knownLegacySalt ? await computePinId(knownLegacySalt) : null;
         continue;
       }
@@ -1188,7 +1191,7 @@ export class SyncEngine {
     });
   }
 
-  /** v2.53.0 (Pkg H1 §3.4): One-time offline conversion from legacy pinSalt/pinHash to per-device pinLocal. */
+  /** v2.53.0/v2.54.0 (Pkg H1/H2 §3.4): One-time offline conversion from legacy pinSalt/pinHash to per-device pinLocal. */
   async recordLegacyPinConversion(params: {
     legacySalt: string;
     legacyHash: string;
@@ -1196,7 +1199,8 @@ export class SyncEngine {
     newVerifier: LocalPinVerifier;
     dropLegacyFields?: boolean;
   }): Promise<PinMetaMutationResult> {
-    const { legacySalt, legacyHash, derivedPinId, newVerifier, dropLegacyFields } = params;
+    const { legacySalt, legacyHash, derivedPinId, newVerifier } = params;
+    const dropLegacy = params.dropLegacyFields ?? true;
     return this.runPinMetaTx({}, (stored) => {
       // Another tab just finished converting this exact legacy hash → do not overwrite its pinLocal, still unlock.
       const alreadyConvertedSameHash =
@@ -1230,18 +1234,19 @@ export class SyncEngine {
       return {
         patch,
         unlock: true,
-        ...(dropLegacyFields ? { deleteKeys: ['pinSalt', 'pinHash'] as Array<keyof LocalMeta> } : {}),
+        ...(dropLegacy ? { deleteKeys: ['pinSalt', 'pinHash'] as Array<keyof LocalMeta> } : {}),
       };
     });
   }
 
-  /** v2.53.0 (Pkg H1 §3.4): Record a failed legacy offline PIN attempt (retires at 10 failures). */
+  /** v2.53.0/v2.54.0 (Pkg H1/H2 §3.4): Record a failed legacy offline PIN attempt (retires & deletes legacy fields at 10 failures). */
   async recordLegacyPinFailure(params: {
     legacySalt: string;
     legacyHash: string;
     dropLegacyFields?: boolean;
   }): Promise<PinMetaMutationResult> {
-    const { legacySalt, legacyHash, dropLegacyFields } = params;
+    const { legacySalt, legacyHash } = params;
+    const dropLegacy = params.dropLegacyFields ?? true;
     return this.runPinMetaTx({ legacyPinHash: legacyHash }, (stored) => {
       if (stored.pinSalt !== legacySalt || stored.pinHash !== legacyHash) {
         return { patch: null, unlock: false };
@@ -1262,7 +1267,7 @@ export class SyncEngine {
           },
         },
         unlock: false,
-        ...(hitLimit && dropLegacyFields ? { deleteKeys: ['pinSalt', 'pinHash'] as Array<keyof LocalMeta> } : {}),
+        ...(hitLimit && dropLegacy ? { deleteKeys: ['pinSalt', 'pinHash'] as Array<keyof LocalMeta> } : {}),
       };
     });
   }

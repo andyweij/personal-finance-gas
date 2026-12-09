@@ -253,18 +253,18 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
     expect(isClientVersionAtLeast('', PIN_VERIFIER_MIN_CLIENT_VERSION)).toBe(false);
   });
 
-  it('H1 /api/auth/status returns pinId, pinRev, keeps deprecated pinSalt/pinHash, and logs legacy clients safely', async () => {
+  it('H2 /api/auth/status and POST /api/auth/pin return pinId/pinRev and NEVER expose pinSalt or pinHash', async () => {
     const { cookie, userId } = await setupAdmin();
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
 
-    // Before PIN enabled: no compat log even without x-client-version
+    // Before PIN enabled
     const st0 = await makeReq(app, env, '/api/auth/status', { cookie });
     expect(st0.status).toBe(200);
     const j0 = (await st0.json()) as Record<string, unknown>;
     expect(j0.pinEnabled).toBe(false);
     expect(j0.pinId).toBeNull();
     expect(j0.pinRev).toBe(0);
-    expect(logSpy).not.toHaveBeenCalledWith('[pin-compat] legacy-status', expect.anything());
+    expect('pinSalt' in j0).toBe(false);
+    expect('pinHash' in j0).toBe(false);
 
     // Enable PIN
     const pinRes = await makeReq(app, env, '/api/auth/pin', {
@@ -274,59 +274,66 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
       body: { enable: true, newPin: '2580' },
     });
     expect(pinRes.status).toBe(200);
-    const pinBody = (await pinRes.json()) as {
-      userId: string;
-      pinEnabled: boolean;
-      pinId: string;
-      pinRev: number;
-      pinSalt: string;
-      pinHash: string;
-    };
+    const pinText = await pinRes.text();
+    const pinBody = JSON.parse(pinText) as Record<string, unknown>;
     expect(pinBody.userId).toBe(userId);
     expect(pinBody.pinEnabled).toBe(true);
     expect(pinBody.pinId).toMatch(/^[0-9a-f]{16}$/);
     expect(pinBody.pinRev).toBe(1);
+    expect('pinSalt' in pinBody).toBe(false);
+    expect('pinHash' in pinBody).toBe(false);
 
     const row = await env.DB.prepare('SELECT pin_salt, pin_hash, pin_rev FROM users WHERE id = ?')
       .bind(userId)
       .first<{ pin_salt: string; pin_hash: string; pin_rev: number }>();
     expect(pinBody.pinId).toBe(await sharedComputePinId(row!.pin_salt));
+    expect(pinText).not.toContain(row!.pin_salt);
+    expect(pinText).not.toContain(row!.pin_hash);
 
-    // Legacy client (no x-client-version) → emits compat log with NO userId, IP, or PIN fields
-    const legacyRes = await makeReq(app, env, '/api/auth/status', { cookie, ip: '203.0.113.9' });
-    expect(legacyRes.status).toBe(200);
-    const legacyJson = (await legacyRes.json()) as Record<string, unknown>;
-    expect(legacyJson.pinEnabled).toBe(true);
-    expect(legacyJson.pinId).toBe(pinBody.pinId);
-    expect(legacyJson.pinRev).toBe(1);
-    expect(legacyJson.pinSalt).toBe(row!.pin_salt);
-    expect(legacyJson.pinHash).toBe(row!.pin_hash);
-
-    expect(logSpy).toHaveBeenCalledWith('[pin-compat] legacy-status', { v: 'none' });
-    const serializedCalls = JSON.stringify(logSpy.mock.calls);
-    expect(serializedCalls).not.toContain(userId);
-    expect(serializedCalls).not.toContain('203.0.113.9');
-    expect(serializedCalls).not.toContain(row!.pin_salt);
-    expect(serializedCalls).not.toContain(row!.pin_hash);
-
-    // Oversized legacy x-client-version header is truncated to 32 chars in log
-    logSpy.mockClear();
-    const longVer = '2.50.0-' + 'x'.repeat(80);
-    const longRes = await makeReq(app, env, '/api/auth/status', {
+    // Authenticated GET /api/auth/status must NOT contain pinSalt/pinHash keys or DB values
+    const statusRes = await makeReq(app, env, '/api/auth/status', {
       cookie,
-      clientVersion: longVer,
+      clientVersion: '2.54.0',
     });
-    expect(longRes.status).toBe(200);
-    expect(logSpy).toHaveBeenCalledWith('[pin-compat] legacy-status', { v: longVer.slice(0, 32) });
+    expect(statusRes.status).toBe(200);
+    const statusText = await statusRes.text();
+    const statusJson = JSON.parse(statusText) as Record<string, unknown>;
+    expect(statusJson.pinEnabled).toBe(true);
+    expect(statusJson.pinId).toBe(pinBody.pinId);
+    expect(statusJson.pinRev).toBe(1);
+    expect('pinSalt' in statusJson).toBe(false);
+    expect('pinHash' in statusJson).toBe(false);
+    expect(statusText).not.toContain(row!.pin_salt);
+    expect(statusText).not.toContain(row!.pin_hash);
 
-    // New client (>= PIN_VERIFIER_MIN_CLIENT_VERSION) → does NOT emit compat log
-    logSpy.mockClear();
-    const modernRes = await makeReq(app, env, '/api/auth/status', {
+    // Change PIN and Disable PIN also never expose pinSalt or pinHash
+    const changeRes = await makeReq(app, env, '/api/auth/pin', {
+      method: 'POST',
       cookie,
-      clientVersion: PIN_VERIFIER_MIN_CLIENT_VERSION,
+      expectedUser: userId,
+      body: { enable: true, currentPin: '2580', newPin: '4321' },
     });
-    expect(modernRes.status).toBe(200);
-    expect(logSpy).not.toHaveBeenCalledWith('[pin-compat] legacy-status', expect.anything());
+    expect(changeRes.status).toBe(200);
+    const changeText = await changeRes.text();
+    const changeJson = JSON.parse(changeText) as Record<string, unknown>;
+    const row2 = await env.DB.prepare('SELECT pin_salt, pin_hash FROM users WHERE id = ?')
+      .bind(userId)
+      .first<{ pin_salt: string; pin_hash: string }>();
+    expect('pinSalt' in changeJson).toBe(false);
+    expect('pinHash' in changeJson).toBe(false);
+    expect(changeText).not.toContain(row2!.pin_salt);
+    expect(changeText).not.toContain(row2!.pin_hash);
+
+    const disableRes = await makeReq(app, env, '/api/auth/pin', {
+      method: 'POST',
+      cookie,
+      expectedUser: userId,
+      body: { enable: false, currentPin: '4321' },
+    });
+    expect(disableRes.status).toBe(200);
+    const disableJson = (await disableRes.json()) as Record<string, unknown>;
+    expect('pinSalt' in disableJson).toBe(false);
+    expect('pinHash' in disableJson).toBe(false);
   });
 
   it('POST /api/auth/pin rejects x-expected-user mismatch without mutating DB, increments pin_rev on every change & admin reset, even within same ms', async () => {
@@ -623,33 +630,51 @@ describe('Pkg H1 (§5.2): pinLocal, transactional meta, status ordering & legacy
     });
     await engine.reloadFromIndexedDb();
 
-    // H1: same pinRev GET only updates pinCheckedAt, preserves pinLocal and legacy fields
+    // H1 flag mode (dropLegacyFields: false): same pinRev GET only updates pinCheckedAt, preserves pinLocal and legacy fields
     const rSameGet = await engine.applyServerPinState({
       pinEnabled: true,
       pinId: legacyPinId,
       pinRev: 1,
       source: 'status',
       now: 1000,
+      dropLegacyFields: false,
     });
     expect(rSameGet.applied).toBe(true);
     expect(rSameGet.meta.pinCheckedAt).toBe(1000);
     expect(rSameGet.meta.pinLocal?.salt).toBe(v1.salt);
     expect(rSameGet.meta.pinSalt).toBe(legacySalt);
 
-    // H1 -> H2 upgrade with UNCHANGED PIN (same pinRev = 1): deletes pinSalt/pinHash/legacyPinState, keeps pinLocal
+    // H1 -> H2 upgrade with UNCHANGED PIN (same pinRev = 1, default H2 behavior): deletes pinSalt/pinHash/legacyPinState, keeps pinLocal
     const rH2Same = await engine.applyServerPinState({
       pinEnabled: true,
       pinId: legacyPinId,
       pinRev: 1,
       source: 'status',
       now: 2000,
-      dropLegacyFields: true,
     });
     expect(rH2Same.applied).toBe(true);
     expect('pinSalt' in rH2Same.meta).toBe(false);
     expect('pinHash' in rH2Same.meta).toBe(false);
     expect('legacyPinState' in rH2Same.meta).toBe(false);
     expect(rH2Same.meta.pinLocal?.salt).toBe(v1.salt);
+
+    // H2 also deletes legacy fields even when incoming pinRev is OLDER (independent of version comparison, §3.3)
+    await db.patchAuthMeta({ pinSalt: legacySalt, pinHash: 'stale-legacy-hash', legacyPinState: { salt: legacySalt, failCount: 1, retired: null } });
+    await engine.reloadFromIndexedDb();
+    const rH2Older = await engine.applyServerPinState({
+      pinEnabled: true,
+      pinId: 'older-pin-id',
+      pinRev: 0,
+      source: 'status',
+      now: 2500,
+    });
+    expect(rH2Older.applied).toBe(true);
+    expect('pinSalt' in rH2Older.meta).toBe(false);
+    expect('pinHash' in rH2Older.meta).toBe(false);
+    expect('legacyPinState' in rH2Older.meta).toBe(false);
+    // PIN version itself was NOT overwritten by older pinRev
+    expect(rH2Older.meta.pinRev).toBe(1);
+    expect(rH2Older.meta.pinId).toBe(legacyPinId);
 
     // Background GET receives newer pinRev = 2 (new pinId) -> clears old pinLocal
     const newPinId = 'bbbbbbbbbbbbbbbb';
@@ -784,6 +809,8 @@ describe('Pkg H1 (§5.2): pinLocal, transactional meta, status ordering & legacy
     const storedAfterConv = await freshDb.getMeta();
     expect(storedAfterConv.pinId).toBe(derivedPinId);
     expect(storedAfterConv.pinRev).toBeNull();
+    expect('pinSalt' in storedAfterConv).toBe(false);
+    expect('pinHash' in storedAfterConv).toBe(false);
     expect(storedAfterConv.legacyPinState).toEqual({
       salt: legacySalt,
       failCount: 0,
@@ -817,7 +844,7 @@ describe('Pkg H1 (§5.2): pinLocal, transactional meta, status ordering & legacy
     expect(eng3.getMeta().pinLocal).toBeNull();
     expect(canUseLegacyPin(eng3.getMeta(), derivedPinId)).toBe(false);
 
-    // If an old tab writes a NEW legacy salt/hash, fail count starts from 0 and reaches fail_limit at 10
+    // If an old tab writes a NEW legacy salt/hash, fail count starts from 0 and reaches fail_limit at 10 (H2 deletes pinSalt/pinHash)
     const newLegacySalt = '99887766554433229988776655443322';
     const newLegacyPinId = await sharedComputePinId(newLegacySalt);
     await eng3.applyServerPinState({ pinEnabled: true, pinId: newLegacyPinId, pinRev: 6, source: 'status' });
@@ -828,7 +855,7 @@ describe('Pkg H1 (§5.2): pinLocal, transactional meta, status ordering & legacy
     for (let i = 0; i < 10; i++) {
       await eng3.recordLegacyPinFailure({ legacySalt: newLegacySalt, legacyHash: 'new-legacy-hash' });
     }
-    // Reload with fresh DB/engine: fail_limit persists
+    // Reload with fresh DB/engine: fail_limit persists and H2 deleted pinSalt/pinHash
     const { db: db4, engine: eng4 } = makeEngine(dbName);
     await eng4.init();
     expect(eng4.getMeta().legacyPinState).toEqual({
@@ -836,6 +863,8 @@ describe('Pkg H1 (§5.2): pinLocal, transactional meta, status ordering & legacy
       failCount: 10,
       retired: 'fail_limit',
     });
+    expect('pinSalt' in eng4.getMeta()).toBe(false);
+    expect('pinHash' in eng4.getMeta()).toBe(false);
     expect(canUseLegacyPin(eng4.getMeta(), newLegacyPinId)).toBe(false);
 
     // Known PIN version change disables legacy hash

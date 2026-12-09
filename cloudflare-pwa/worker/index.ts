@@ -39,7 +39,6 @@ import {
   verifySessionCookie,
   verifyUserPassword,
 } from './auth';
-import { isClientVersionAtLeast, PIN_VERIFIER_MIN_CLIENT_VERSION } from '../shared/pinId';
 import {
   ensureAppSettings,
   exportFullSnapshot,
@@ -339,13 +338,6 @@ export function createApp() {
     const pinEnabled = Boolean(user.pin_enabled === 1 && user.pin_hash && user.pin_salt);
     const pinId = pinEnabled ? await computePinId(user.pin_salt!) : null;
     const pinRev = Number(user.pin_rev ?? 0);
-    if (pinEnabled) {
-      const clientVer = (c.req.header('x-client-version') || '').trim();
-      if (!isClientVersionAtLeast(clientVer, PIN_VERIFIER_MIN_CLIENT_VERSION)) {
-        // v2.53.0 (Pkg H1): observability signal for H2 rollout criterion #2 (no userId / IP / PIN fields)
-        console.log('[pin-compat] legacy-status', { v: clientVer ? clientVer.slice(0, 32) : 'none' });
-      }
-    }
 
     return c.json({
       initialized,
@@ -354,10 +346,6 @@ export function createApp() {
       pinEnabled,
       pinId,
       pinRev,
-      /** @deprecated H1 compat for old tabs; removed in H2 */
-      pinSalt: user.pin_enabled === 1 ? user.pin_salt : null,
-      /** @deprecated H1 compat for old tabs; removed in H2 */
-      pinHash: user.pin_enabled === 1 ? user.pin_hash : null,
       passkeyCount: passkeyRows.results.length,
       passkeys: passkeyRows.results.map((p) => ({
         id: p.credential_id,
