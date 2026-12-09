@@ -426,39 +426,115 @@ describe('TaxProfile 驗證與報稅季提示判斷', () => {
 });
 
 describe('PR 97 審查修正回歸測試（已刪除持股、共同帳本預設排除、空自訂範圍、跨年預設、小寫代碼）', () => {
-  it('已刪除持股的歷史配息仍保留市場分類與帳本歸屬並計入國內股利與可抵減稅額', () => {
-    const soldAsset = mkAsset({
-      id: 'a-sold-tsmc',
+  it('真實執行 SyncEngine.deleteAsset() 刪除持股後，本裝置、重開 DB 與同步收到刪除 delta 的另一台裝置皆仍可正確辨識歷史配息', async () => {
+    const db = createTestD1();
+    const uid = 'user-deleted-stock';
+    const fetchImpl = (async (_i: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      return new Response(JSON.stringify(await processSyncRequest(db, uid, body)), { status: 200 });
+    }) as typeof fetch;
+
+    const dbNameA = `div-del-a-${crypto.randomUUID()}`;
+    const engineA = new SyncEngine(new LocalFinanceDB(dbNameA), { isOnline: () => true, fetchImpl });
+    engineA.setExpectedUserId(uid);
+    await engineA.init();
+    expect((await engineA.syncNow(true)).ok).toBe(true);
+
+    // 1. 裝置 A 建立台積電持股並登錄 2025 現金股利 20,000（淨額 19,578 + 補充保費 422）
+    const asset = await engineA.saveAsset({
+      updateMode: '自動更新',
+      majorType: '資產',
       subCategory: '台股',
+      liquidity: '中流動',
       itemName: '台積電',
       ticker: '2330',
+      quantityOrAmount: 1000,
+      currency: 'TWD',
+      unitPrice: 1000,
+      note: '',
       ledgerId: DEFAULT_LEDGER_ID,
-      deletedAt: '2025-12-20T00:00:00Z',
     });
-    const report = computeDividendTaxReport({
-      assets: [soldAsset],
-      stockTransactions: [
-        mkDivTx({
-          id: 'tx-sold-div',
-          assetId: soldAsset.id,
-          date: '2025-06-15',
-          totalAmount: 19_578,
-          fee: 422,
-        }),
-      ],
-      cashflowLogs: [],
-      ledgers: [DEFAULT_LEDGER],
-      fxSource: FX,
+    await engineA.addStockTransaction({
+      assetId: asset.id,
+      date: '2025-06-15',
+      txType: STOCK_TX_TYPES.CASH_DIVIDEND,
+      shares: 0,
+      totalAmount: 19_578,
+      fee: 422,
+      note: '',
+    });
+    expect((await engineA.syncNow(true)).ok).toBe(true);
+
+    // 2. 裝置 B 同步取得持股與配息
+    const engineB = new SyncEngine(new LocalFinanceDB(`div-del-b-${crypto.randomUUID()}`), {
+      isOnline: () => true,
+      fetchImpl,
+    });
+    engineB.setExpectedUserId(uid);
+    await engineB.init();
+    expect((await engineB.syncNow(true)).ok).toBe(true);
+    expect(engineB.getSnapshot().assetItems.some((a) => a.id === asset.id)).toBe(true);
+
+    // 3. 裝置 A 真實呼叫 deleteAsset() 刪除持股並同步
+    await engineA.deleteAsset(asset.id);
+    expect((await engineA.syncNow(true)).ok).toBe(true);
+
+    // 驗證真實快照中已無該持股，但試算搭配 engineA.getDeletedStockMeta() 仍能正確歸入國內股利
+    const snapA = engineA.getSnapshot();
+    expect(snapA.assetItems.some((a) => a.id === asset.id)).toBe(false);
+    const reportA = computeDividendTaxReport({
+      assets: snapA.assetItems,
+      stockTransactions: snapA.stockTransactions || [],
+      cashflowLogs: snapA.cashflowLogs,
+      ledgers: snapA.ledgers,
+      fxSource: snapA.settings,
       incomeYear: 2025,
       referenceDateYmd: '2026-05-01',
       taxProfile: { netIncomeExDividendTwd: 500_000 },
+      archivedAssets: engineA.getDeletedStockMeta(),
     });
+    expect(reportA.unconfirmed.totalCount).toBe(0);
+    expect(reportA.domestic.totalCount).toBe(1);
+    expect(reportA.domestic.totalGrossTwd).toBe(20_000);
+    expect(reportA.domestic.totalEstimatedNhiTwd).toBe(422);
+    expect(reportA.incomeTax?.combined.dividendCreditTwd).toBe(1_700);
 
-    expect(report.unconfirmed.totalCount).toBe(0);
-    expect(report.domestic.totalCount).toBe(1);
-    expect(report.domestic.totalGrossTwd).toBe(20_000);
-    expect(report.domestic.totalEstimatedNhiTwd).toBe(422);
-    expect(report.incomeTax?.combined.dividendCreditTwd).toBe(1_700);
+    // 4. 裝置 A 重新開啟同一個 IndexedDB，確認封存資料持久存在
+    await engineA.destroy();
+    const engineAReloaded = new SyncEngine(new LocalFinanceDB(dbNameA), { isOnline: () => false, fetchImpl });
+    engineAReloaded.setExpectedUserId(uid);
+    await engineAReloaded.init();
+    const snapAReloaded = engineAReloaded.getSnapshot();
+    expect(snapAReloaded.assetItems.some((a) => a.id === asset.id)).toBe(false);
+    const reportAReloaded = computeDividendTaxReport({
+      assets: snapAReloaded.assetItems,
+      stockTransactions: snapAReloaded.stockTransactions || [],
+      cashflowLogs: snapAReloaded.cashflowLogs,
+      ledgers: snapAReloaded.ledgers,
+      fxSource: snapAReloaded.settings,
+      incomeYear: 2025,
+      referenceDateYmd: '2026-05-01',
+      archivedAssets: engineAReloaded.getDeletedStockMeta(),
+    });
+    expect(reportAReloaded.unconfirmed.totalCount).toBe(0);
+    expect(reportAReloaded.domestic.totalGrossTwd).toBe(20_000);
+
+    // 5. 裝置 B 同步收到刪除 delta，快照移除該持股，但封存生效仍歸國內股利
+    expect((await engineB.syncNow(true)).ok).toBe(true);
+    const snapB = engineB.getSnapshot();
+    expect(snapB.assetItems.some((a) => a.id === asset.id)).toBe(false);
+    const reportB = computeDividendTaxReport({
+      assets: snapB.assetItems,
+      stockTransactions: snapB.stockTransactions || [],
+      cashflowLogs: snapB.cashflowLogs,
+      ledgers: snapB.ledgers,
+      fxSource: snapB.settings,
+      incomeYear: 2025,
+      referenceDateYmd: '2026-05-01',
+      archivedAssets: engineB.getDeletedStockMeta(),
+    });
+    expect(reportB.unconfirmed.totalCount).toBe(0);
+    expect(reportB.domestic.totalGrossTwd).toBe(20_000);
   });
 
   it('預設範圍排除他人擁有的共同帳本（即使 includeInNetWorth 為 true），保留本人擁有帳本；自訂勾選時才計入', () => {

@@ -103,6 +103,7 @@ export function openDividendTaxModal(ctx: UiContext, initialYear?: number): void
       incomeYear: draft.incomeYear,
       referenceDateYmd: todayYmd,
       taxProfile: activeProfile,
+      archivedAssets: ctx.engine.getDeletedStockMeta(),
       ...(draft.useCustomLedgers ? { selectedLedgerIds: Array.from(draft.customLedgerIds) } : {}),
     });
 

@@ -240,7 +240,7 @@ export type IncomeSourceReason =
 
 export function classifyDividendIncomeSource(params: {
   detailText?: string;
-  asset?: AssetItem | null;
+  asset?: Pick<AssetItem, 'itemName' | 'ticker' | 'subCategory'> | null;
   recordKind: 'stock_tx' | 'cashflow';
 }): { source: DividendIncomeSource; reason: IncomeSourceReason } {
   const detail = String(params.detailText || '').trim();
@@ -289,7 +289,10 @@ export function classifyDividendIncomeSource(params: {
   return { source: 'unconfirmed', reason: 'unknown_asset' };
 }
 
-function isLikelyEtfAsset(asset?: AssetItem | null, fallbackName?: string): boolean {
+function isLikelyEtfAsset(
+  asset?: Pick<AssetItem, 'itemName' | 'ticker' | 'stockCategory'> | null,
+  fallbackName?: string
+): boolean {
   if (asset?.stockCategory === 'ETF') return true;
   const ticker = String(asset?.ticker || '').trim();
   if (ticker && TW_ETF_TICKER_RE.test(ticker)) return true;
@@ -406,6 +409,57 @@ export interface IncomeTaxComparison {
   savingsTwd: number;
 }
 
+export interface ArchivedStockAssetMeta {
+  id: string;
+  itemName: string;
+  ticker: string;
+  subCategory: string;
+  stockCategory?: string;
+  currency: string;
+  ledgerId?: string;
+  isWatchlist?: boolean;
+}
+
+export const ARCHIVED_STOCK_META_MAX = 200;
+
+/**
+ * 擷取已刪除持股供股利稅務試算辨識市場分類、幣別與帳本所需的精簡中繼資料（排除觀察清單）。
+ */
+export function extractArchivedStockAssetMeta(asset: AssetItem | null | undefined): ArchivedStockAssetMeta | null {
+  if (!asset || !asset.id || asset.isWatchlist) return null;
+  return {
+    id: asset.id,
+    itemName: String(asset.itemName || ''),
+    ticker: String(asset.ticker || ''),
+    subCategory: String(asset.subCategory || ''),
+    ...(asset.stockCategory ? { stockCategory: String(asset.stockCategory) } : {}),
+    currency: String(asset.currency || 'TWD'),
+    ...(asset.ledgerId ? { ledgerId: String(asset.ledgerId) } : {}),
+  };
+}
+
+export function normalizeArchivedStockAssets(raw: unknown): Record<string, ArchivedStockAssetMeta> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, ArchivedStockAssetMeta> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+    const obj = val as Record<string, unknown>;
+    const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : key.trim();
+    if (!id || obj.isWatchlist === true) continue;
+    out[id] = {
+      id,
+      itemName: typeof obj.itemName === 'string' ? obj.itemName : '',
+      ticker: typeof obj.ticker === 'string' ? obj.ticker : '',
+      subCategory: typeof obj.subCategory === 'string' ? obj.subCategory : '',
+      ...(typeof obj.stockCategory === 'string' && obj.stockCategory ? { stockCategory: obj.stockCategory } : {}),
+      currency: typeof obj.currency === 'string' && obj.currency ? obj.currency : 'TWD',
+      ...(typeof obj.ledgerId === 'string' && obj.ledgerId ? { ledgerId: obj.ledgerId } : {}),
+    };
+    if (Object.keys(out).length >= ARCHIVED_STOCK_META_MAX) break;
+  }
+  return out;
+}
+
 export interface DividendTaxInput {
   assets: AssetItem[];
   stockTransactions: StockTransaction[];
@@ -419,6 +473,11 @@ export interface DividendTaxInput {
    * 明確指定本次試算的帳本清單（例如 UI 自訂勾選模式；傳入空陣列代表未勾選任何帳本，不退回預設範圍）。
    */
   selectedLedgerIds?: string[];
+  /**
+   * 本機保留之已刪除持股中繼資料（由 SyncEngine 在 deleteAsset 或同步刪除時保存），
+   * 讓已出清刪除之持股其歷史配息仍可正確辨識市場分類、幣別與帳本。
+   */
+  archivedAssets?: Record<string, ArchivedStockAssetMeta> | ArchivedStockAssetMeta[];
 }
 
 export interface DividendTaxReport {
@@ -529,11 +588,24 @@ export function computeDividendTaxReport(input: DividendTaxInput): DividendTaxRe
   const nhiExempt = Boolean(profile.nhiExempt);
   const includedLedgerSet = resolveIncludedLedgerSet(input.ledgers, profile, input.selectedLedgerIds);
 
-  // 保留已軟刪除（deletedAt）之資產供歷史配息辨識市場分類、幣別與所屬帳本（Review #2）；觀察清單於迴圈內排除
-  const assetById = new Map<string, AssetItem>();
+  // 優先採用現行資產；若持股已被刪除，回退至本機封存之 archivedAssets（或含 deletedAt 的資產）辨識市場分類、幣別與帳本
+  const assetById = new Map<string, Pick<AssetItem, 'id' | 'itemName' | 'ticker' | 'subCategory' | 'stockCategory' | 'currency' | 'ledgerId' | 'isWatchlist'>>();
   for (const a of input.assets || []) {
-    if (!a) continue;
+    if (!a || a.deletedAt) continue;
     assetById.set(a.id, a);
+  }
+  for (const a of input.assets || []) {
+    if (!a || !a.deletedAt || assetById.has(a.id)) continue;
+    assetById.set(a.id, a);
+  }
+  if (input.archivedAssets) {
+    const list = Array.isArray(input.archivedAssets)
+      ? input.archivedAssets
+      : Object.values(input.archivedAssets);
+    for (const arch of list) {
+      if (!arch || !arch.id || assetById.has(arch.id)) continue;
+      assetById.set(arch.id, arch);
+    }
   }
 
   const cashflowById = new Map<string, CashFlowLog>();

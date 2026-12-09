@@ -4,7 +4,14 @@ import { getCashFlowEditPolicy, type CashFlowEditableField } from '../../../shar
 import { normalizeBudgetScope, normalizeLedgerBudgetScope } from '../../../shared/budget';
 import { validateCategoryBudgetsInput } from '../../../shared/categoryBudget';
 import { validateProjectBudgetsInput } from '../../../shared/projectTags';
-import { normalizeTaxProfile, validateTaxProfileInput } from '../../../shared/dividendTax';
+import {
+  ARCHIVED_STOCK_META_MAX,
+  extractArchivedStockAssetMeta,
+  normalizeArchivedStockAssets,
+  normalizeTaxProfile,
+  validateTaxProfileInput,
+  type ArchivedStockAssetMeta,
+} from '../../../shared/dividendTax';
 import { normalizeCashSplitState, type CashSplitState } from '../../../shared/cashSplit';
 import { compareMemos, memoDisplayTitle, validateMemoInput } from '../../../shared/memo';
 import { mergeTaskToggles } from '../../../shared/memoMarkdown';
@@ -584,6 +591,83 @@ export class SyncEngine {
     await this.runSerialized(() => this.reloadStateUnlocked());
   }
 
+  private deletedStockMeta: Record<string, ArchivedStockAssetMeta> = {};
+
+  private deletedStockMetaKey(): string {
+    return 'deleted_stock_meta';
+  }
+
+  private async loadDeletedStockMeta(): Promise<void> {
+    const raw = await this.db.getKv<Record<string, ArchivedStockAssetMeta>>(this.deletedStockMetaKey()).catch(() => null);
+    this.deletedStockMeta = normalizeArchivedStockAssets(raw);
+  }
+
+  /** v2.56.0 (Pkg E): 本機保留之已刪除持股精簡中繼資料，供股利稅務試算辨識歷史配息來源與帳本 */
+  getDeletedStockMeta(): Record<string, ArchivedStockAssetMeta> {
+    return { ...this.deletedStockMeta };
+  }
+
+  private collectRemovedStockCandidates(
+    prevAssets: AssetItem[],
+    nextAssets: AssetItem[],
+    deltaAssets?: AssetItem[]
+  ): AssetItem[] {
+    const nextIds = new Set(nextAssets.map((a) => a.id));
+    const byId = new Map<string, AssetItem>();
+    for (const a of prevAssets) {
+      if (a && !nextIds.has(a.id)) byId.set(a.id, a);
+    }
+    for (const a of deltaAssets || []) {
+      if (a && a.deletedAt && !byId.has(a.id)) byId.set(a.id, a);
+    }
+    return Array.from(byId.values());
+  }
+
+  private async archiveDeletedStockAssets(
+    assets: AssetItem[],
+    revokedLedgerIds?: ReadonlySet<string>
+  ): Promise<void> {
+    let changed = false;
+    const next: Record<string, ArchivedStockAssetMeta> = { ...this.deletedStockMeta };
+
+    if (revokedLedgerIds && revokedLedgerIds.size > 0) {
+      for (const [id, meta] of Object.entries(next)) {
+        const lid = meta.ledgerId || DEFAULT_LEDGER_ID;
+        if (revokedLedgerIds.has(lid)) {
+          delete next[id];
+          changed = true;
+        }
+      }
+    }
+
+    const dividendAssetIds = new Set(
+      (this.snapshot.stockTransactions || [])
+        .filter((t) => !t.deletedAt && t.txType === STOCK_TX_TYPES.CASH_DIVIDEND)
+        .map((t) => t.assetId)
+    );
+
+    for (const a of assets) {
+      if (!a || !a.id || a.isWatchlist) continue;
+      const lid = getEffectiveLedgerId(a);
+      if (revokedLedgerIds && revokedLedgerIds.has(lid)) continue;
+      if (!isStockAsset({ ...a, deletedAt: null }) && !dividendAssetIds.has(a.id)) continue;
+      const extracted = extractArchivedStockAssetMeta(a);
+      if (!extracted) continue;
+      next[extracted.id] = extracted;
+      changed = true;
+    }
+
+    if (!changed) return;
+
+    const entries = Object.entries(next);
+    const trimmed =
+      entries.length > ARCHIVED_STOCK_META_MAX
+        ? Object.fromEntries(entries.slice(entries.length - ARCHIVED_STOCK_META_MAX))
+        : next;
+    this.deletedStockMeta = trimmed;
+    await this.db.setKv(this.deletedStockMetaKey(), trimmed).catch(() => undefined);
+  }
+
   /** Reloads in-memory state from IndexedDB. Caller must already hold the runSerialized lock. */
   private async reloadStateUnlocked(): Promise<void> {
     if (this.destroyed) return;
@@ -592,6 +676,7 @@ export class SyncEngine {
     this.conflicts = await this.db.getConflicts();
     this.rejections = await this.db.getRejections();
     this.frozenOutbox = await this.db.getFrozenOutbox();
+    await this.loadDeletedStockMeta();
     const outbox = await this.db.getOutbox();
     this.emitSnapshot();
     this.updateStatus(this.computeStatus(outbox.length));
@@ -657,6 +742,7 @@ export class SyncEngine {
       this.conflicts = await this.db.getConflicts();
       this.rejections = await this.db.getRejections();
       this.frozenOutbox = await this.db.getFrozenOutbox();
+      await this.loadDeletedStockMeta();
       const outbox = await this.db.getOutbox();
       this.updateStatus(this.computeStatus(outbox.length));
     });
@@ -4605,6 +4691,9 @@ export class SyncEngine {
         baseVersion: existing?.version ?? null,
       },
     ]);
+    if (existing) {
+      await this.archiveDeletedStockAssets([existing]);
+    }
   }
 
   async saveUtilityRecord(payload: UtilityRecordInputPayload): Promise<RentUtilityRecord> {
@@ -5668,11 +5757,16 @@ export class SyncEngine {
               annotateItem: (item) => this.annotateFrozenMutation(item, restoredSnap),
             }
           );
+          const prevAssets = this.snapshot.assetItems;
           this.snapshot = restoredSnap;
           this.meta = nextMeta;
           this.frozenOutbox = mergedFrozen;
           this.conflicts = conflicts;
           this.rejections = rejections;
+          await this.archiveDeletedStockAssets(
+            this.collectRemovedStockCandidates(prevAssets, restoredSnap.assetItems, data.delta.assetItems),
+            revokedSharedSet
+          );
           this.emitSnapshot();
           this.broadcastDbChanged();
           this.updateStatus(this.computeStatus(0));
@@ -5705,11 +5799,16 @@ export class SyncEngine {
         await this.db.acknowledgeOutboxAndSave(
           [...clearedIds], overlaid, nextMeta, conflicts, rejections, undefined, frozen
         );
+        const prevAssets = this.snapshot.assetItems;
         this.snapshot = overlaid;
         this.meta = nextMeta;
         this.frozenOutbox = frozen;
         this.conflicts = conflicts;
         this.rejections = rejections;
+        await this.archiveDeletedStockAssets(
+          this.collectRemovedStockCandidates(prevAssets, overlaid.assetItems, data.delta.assetItems),
+          revokedSharedSet
+        );
         this.emitSnapshot();
         this.broadcastDbChanged();
       });
@@ -5981,10 +6080,15 @@ export class SyncEngine {
                 annotateItem: (item) => this.annotateFrozenMutation(item, restoredSnap),
               }
             );
+            const prevAssets = this.snapshot.assetItems;
             this.snapshot = restoredSnap;
             this.meta = nextMeta;
             this.conflicts = nextConflicts;
             this.frozenOutbox = mergedFrozen;
+            await this.archiveDeletedStockAssets(
+              this.collectRemovedStockCandidates(prevAssets, restoredSnap.assetItems, data.delta.assetItems),
+              revokedSharedSet
+            );
             this.setPoisonSearch(false);
             this.emitSnapshot();
             this.broadcastDbChanged();
@@ -6303,11 +6407,16 @@ export class SyncEngine {
             nextFrozen
           );
 
+          const prevAssets = this.snapshot.assetItems;
           this.snapshot = merged;
           this.meta = nextMeta;
           this.conflicts = nextConflicts;
           this.rejections = nextRejections;
           this.frozenOutbox = nextFrozen;
+          await this.archiveDeletedStockAssets(
+            this.collectRemovedStockCandidates(prevAssets, merged.assetItems, data.delta.assetItems),
+            revokedSharedSet
+          );
 
           const remainingOutbox = await this.db.getOutbox();
           if (remainingOutbox.length === 0) {

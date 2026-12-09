@@ -1959,7 +1959,14 @@ export function openStockBaselineModal(
     del.className = 'btn btn-danger';
     del.textContent = '刪除持股';
     del.addEventListener('click', async () => {
-      if (!confirm(`確定刪除持股「${existing.itemName}」？`)) return;
+      const divCount = (ctx.engine.getSnapshot().stockTransactions || []).filter(
+        (t) => !t.deletedAt && t.assetId === existing.id && t.txType === STOCK_TX_TYPES.CASH_DIVIDEND
+      ).length;
+      const msg =
+        divCount > 0
+          ? `確定刪除持股「${existing.itemName}」？\n\n此持股尚有 ${divCount} 筆現金配息紀錄。若只是出清，建議改為記「賣出」保留 0 股持股，以完整保留跨裝置配息與稅務試算資訊；刪除後本裝置會保留市場分類供稅務試算，但換新裝置或重新登入時，無對應持股的配息將列為「所得來源待確認」（除非在配息備註註明所得來源）。`
+          : `確定刪除持股「${existing.itemName}」？`;
+      if (!confirm(msg)) return;
       await ctx.engine.deleteAsset(existing.id);
       closeModal();
       showToast(`已刪除持股：${existing.itemName}`, 'success');
