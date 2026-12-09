@@ -1,5 +1,7 @@
 import { summarizeCashAccounts } from '../../../shared/cashAccounts';
+import { shouldShowTaxSeasonBanner } from '../../../shared/dividendTax';
 import { renderCashflowForecast } from './cashflowForecastUi';
+import { openDividendTaxModal } from './dividendTaxEntry';
 import { renderInsightsCard } from './insightsEntry';
 import { openAccountTransferModal } from './assetEntries';
 /**
@@ -26,6 +28,54 @@ import { createLedgerRow, getSelectedYearMonth, linkableAccountNames } from './l
 import { createDefaultLedgerSearchState, type UiContext } from './state';
 
 const RECENT_COUNT = 5;
+const TAX_SEASON_DISMISS_KEY = 'finance_tax_season_banner_dismissed_year';
+
+function renderTaxSeasonBanner(ctx: UiContext, todayYmd: string): void {
+  const banner = document.getElementById('homeTaxSeasonBanner');
+  if (!banner) return;
+  let dismissedYear: number | null = null;
+  try {
+    const raw = localStorage.getItem(TAX_SEASON_DISMISS_KEY);
+    if (raw) {
+      const n = Number(raw);
+      if (Number.isInteger(n)) dismissedYear = n;
+    }
+  } catch {
+    /* ignore storage restrictions */
+  }
+  const check = shouldShowTaxSeasonBanner(todayYmd, dismissedYear);
+  if (!check.show) {
+    banner.hidden = true;
+    banner.replaceChildren();
+    return;
+  }
+  banner.hidden = false;
+  banner.replaceChildren();
+
+  const textBtn = document.createElement('button');
+  textBtn.type = 'button';
+  textBtn.className = 'tax-season-banner-cta';
+  textBtn.textContent = '💰 報稅季：看看股利怎麼計稅比較划算';
+  textBtn.addEventListener('click', () => openDividendTaxModal(ctx, check.filingIncomeYear));
+
+  const dismissBtn = document.createElement('button');
+  dismissBtn.type = 'button';
+  dismissBtn.className = 'tax-season-banner-close';
+  dismissBtn.setAttribute('aria-label', '關閉報稅季提示');
+  dismissBtn.textContent = '✕';
+  dismissBtn.addEventListener('click', () => {
+    try {
+      localStorage.setItem(TAX_SEASON_DISMISS_KEY, String(check.calendarYear));
+    } catch {
+      /* ignore */
+    }
+    banner.hidden = true;
+    banner.replaceChildren();
+  });
+
+  banner.appendChild(textBtn);
+  banner.appendChild(dismissBtn);
+}
 
 export function renderHomeTab(ctx: UiContext): void {
   const snap = ctx.engine.getSnapshot();
@@ -38,6 +88,7 @@ export function renderHomeTab(ctx: UiContext): void {
   renderInsightsCard(ctx, 'homeInsightsCard', activeLedger.id);
   const ym = getSelectedYearMonth(ctx.state.selectedYear, ctx.state.selectedMonth);
   const today = todayInTimeZone();
+  renderTaxSeasonBanner(ctx, today);
 
   renderLedgerSwitcherBar(ctx, el('homeLedgerBar'), {
     mode: 'single',

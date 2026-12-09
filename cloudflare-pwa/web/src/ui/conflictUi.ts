@@ -72,6 +72,7 @@ const FIELD_LABELS: Record<string, string> = {
   customCategories: '自訂記帳分類',
   quickTemplates: '常用記帳範本',
   categoryRules: '自動分類規則',
+  taxProfile: '股利稅務設定',
   cashSplit: '現金分配計算機',
   stockCategory: '持股分類',
   sortOrder: '排序順序',

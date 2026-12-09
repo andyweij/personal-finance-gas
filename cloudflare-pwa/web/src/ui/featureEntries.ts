@@ -175,6 +175,18 @@ export const FEATURE_ENTRIES = [
     },
   },
   {
+    id: 'dividend_tax',
+    label: '股利稅務試算',
+    classic: { tab: 'stocks', elementId: 'openDividendTaxBtn' },
+    simple: {
+      kind: 'more',
+      group: 'planning',
+      color: '#0F766E',
+      icon: '<path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
+      outcome: { kind: 'modal' },
+    },
+  },
+  {
     id: 'assets',
     label: '資產負債',
     classic: { tab: 'assets', elementId: 'assetsHeroCard' },

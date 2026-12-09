@@ -1,4 +1,5 @@
 import { DEFAULT_BUDGET_SCOPE } from '../../../shared/budget';
+import { normalizeTaxProfile } from '../../../shared/dividendTax';
 import {
   DEFAULT_EMERGENCY_MONTHS,
   DEFAULT_LEDGER_ID,
@@ -54,6 +55,7 @@ export function createEmptySnapshot(): FinanceSnapshot {
       customCategories: {},
       quickTemplates: [],
       categoryRules: [],
+      taxProfile: {},
       budgetScope: { ...DEFAULT_BUDGET_SCOPE },
       updatedAt: '',
     },
@@ -329,6 +331,7 @@ export class LocalFinanceDB {
                 quickTemplates: Array.isArray(raw.settings.quickTemplates)
                   ? raw.settings.quickTemplates
                   : [],
+                taxProfile: normalizeTaxProfile(raw.settings.taxProfile),
                 enabledCurrencies: Array.isArray(raw.settings.enabledCurrencies)
                   ? raw.settings.enabledCurrencies
                   : ['TWD', 'USD'],
@@ -1177,6 +1180,40 @@ export class LocalFinanceDB {
       const tx = db.transaction(STORE_KV, 'readwrite');
       tx.objectStore(STORE_KV).put(value, key);
       tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+    });
+  }
+
+  /**
+   * Atomically reads, transforms, and conditionally writes a key in STORE_KV within a single
+   * readwrite IndexedDB transaction so concurrent tabs cannot clobber each other's updates.
+   */
+  async updateKv<T = unknown>(
+    key: string,
+    updater: (current: T | null) => { write: boolean; value: T }
+  ): Promise<T> {
+    const db = this.getDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_KV, 'readwrite');
+      const store = tx.objectStore(STORE_KV);
+      let finalValue!: T;
+      const req = store.get(key);
+      req.onsuccess = () => {
+        const current = (req.result as T | undefined) ?? null;
+        try {
+          const decision = updater(current);
+          finalValue = decision.value;
+          if (decision.write) {
+            store.put(decision.value, key);
+          }
+        } catch (err) {
+          reject(err);
+          tx.abort();
+        }
+      };
+      req.onerror = () => reject(req.error);
+      tx.oncomplete = () => resolve(finalValue);
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });

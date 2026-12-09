@@ -78,6 +78,7 @@ import { clearManualWarranty, readManualWarranty, saveWarrantyMemo, syncManualWa
 import { bindMonthlyWrappedEntries } from './ui/monthlyWrappedEntry';
 import { bindYearlyWrappedEntries } from './ui/yearlyWrappedEntry';
 import { openCardPickerModal } from './ui/cardPickerEntry';
+import { openDividendTaxModal } from './ui/dividendTaxEntry';
 import { initAiHomeEntry, initAiQuickEntry, isAiQuickEntryReady, maybeRefreshAiStatus, openAiQuickEntry } from './ui/aiUi';
 import {
   clearPendingQuickAction,
@@ -1830,6 +1831,7 @@ function bindEvents(ctx: UiContext): void {
   bindMonthlyWrappedEntries(ctx);
   bindYearlyWrappedEntries(ctx);
   document.getElementById('openCardPickerBtn')?.addEventListener('click', () => openCardPickerModal(ctx));
+  document.getElementById('openDividendTaxBtn')?.addEventListener('click', () => openDividendTaxModal(ctx));
   for (const fieldId of ['amountInput', 'itemNameInput', 'noteInput', 'dateInput']) {
     document.getElementById(fieldId)?.addEventListener('input', () => renderCardRecommendBar(ctx));
   }

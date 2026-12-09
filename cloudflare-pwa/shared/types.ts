@@ -76,8 +76,19 @@ export interface AppSettings {
   projectBudgets?: ProjectBudgetConfig[];
   /** v2.50.0 (0037): 記帳自動分類規則；未設定 = 空陣列 */
   categoryRules?: CategoryRule[];
+  /** v2.56.0 (0040): 股利稅務試算設定（所得淨額、補充保費免扣身分、帳本範圍等） */
+  taxProfile?: TaxProfile;
   updatedAt: string;
   version?: number;
+}
+
+/** v2.56.0 (0040, Pkg E §4.3): 股利稅務試算設定 */
+export interface TaxProfile {
+  incomeYear?: number;
+  netIncomeExDividendTwd?: number | null;
+  householdNote?: string;
+  nhiExempt?: boolean;
+  includeLedgerIds?: string[];
 }
 
 /** v2.50.0 (0037): 記帳自動分類規則比對欄位 */

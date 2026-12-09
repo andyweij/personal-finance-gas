@@ -2,6 +2,7 @@ import { normalizeRecurringPostDay } from '../shared/recurring';
 import { DEFAULT_BUDGET_SCOPE, isDefaultBudgetScope, normalizeBudgetScope, normalizeLedgerBudgetScope } from '../shared/budget';
 import { isEmptyCategoryBudgets, normalizeCategoryBudgets, validateCategoryBudgetsInput } from '../shared/categoryBudget';
 import { normalizeProjectBudgets, validateProjectBudgetsInput } from '../shared/projectTags';
+import { isEmptyTaxProfile, normalizeTaxProfile, validateTaxProfileInput } from '../shared/dividendTax';
 import { normalizeCardPerks } from '../shared/cardPerks';
 import { MEMO_MAX_PER_USER, normalizeMemoColor, normalizeMemoLinks, normalizeMemoTags, validateMemoInput } from '../shared/memo';
 import { createEmptyCashSplitState, isEmptyCashSplitState, normalizeCashSplitState } from '../shared/cashSplit';
@@ -150,6 +151,7 @@ export function mapAppSettingsRow(row: Record<string, unknown>): AppSettings {
     categoryBudgets: normalizeCategoryBudgets(row.category_budgets_json),
     projectBudgets: normalizeProjectBudgets(row.project_budgets_json),
     categoryRules: normalizeCategoryRules(row.category_rules_json),
+    taxProfile: normalizeTaxProfile(row.tax_profile_json),
     updatedAt: String(row.updated_at),
     version: Number(row.version ?? 1),
   };
@@ -320,6 +322,7 @@ async function ensureAppSettingsWithRow(
       budgetScope: { ...DEFAULT_BUDGET_SCOPE },
       cashSplit: createEmptyCashSplitState(),
       categoryRules: [],
+      taxProfile: {},
       updatedAt: nowIso,
       version: 1,
     },
@@ -1494,6 +1497,11 @@ async function applySingleMutation(
       p.categoryRules !== undefined
         ? runValidation(() => validateCategoryRulesInput(p.categoryRules, customCategories, existingRuleKeys))
         : normalizeCategoryRules(existing.categoryRules);
+    // v2.56.0 (0040, Pkg E): 股利稅務試算設定；舊版客戶端未送欄位時保留伺服器上的值
+    const taxProfile =
+      p.taxProfile !== undefined
+        ? runValidation(() => validateTaxProfileInput(p.taxProfile))
+        : normalizeTaxProfile(existing.taxProfile);
     const optionalSettingCols: Array<{
       col: string;
       hasNonDefaultPayload: boolean;
@@ -1562,6 +1570,12 @@ async function applySingleMutation(
         hasNonDefaultPayload: p.categoryRules !== undefined && categoryRules.length > 0,
         value: JSON.stringify(categoryRules),
         label: '自動分類規則',
+      },
+      {
+        col: 'tax_profile_json',
+        hasNonDefaultPayload: p.taxProfile !== undefined && !isEmptyTaxProfile(taxProfile),
+        value: JSON.stringify(taxProfile),
+        label: '股利稅務設定',
       },
     ];
     const extraCols: string[] = [];
@@ -4699,6 +4713,9 @@ export async function importFullSnapshot(
     const categoryRules = normalizeCategoryRules(
       data.settings.categoryRules ?? (mode === 'replace' ? [] : currentSettings.categoryRules)
     );
+    const taxProfile = normalizeTaxProfile(
+      data.settings.taxProfile ?? (mode === 'replace' ? {} : currentSettings.taxProfile)
+    );
     const enabledCurrencies = normalizeEnabledCurrencies(
       data.settings.enabledCurrencies ?? (mode === 'replace' ? ['TWD', 'USD'] : currentSettings.enabledCurrencies)
     );
@@ -4782,6 +4799,12 @@ export async function importFullSnapshot(
         hasNonDefaultPayload: data.settings.categoryRules !== undefined && categoryRules.length > 0,
         value: JSON.stringify(categoryRules),
         label: '自動分類規則',
+      },
+      {
+        col: 'tax_profile_json',
+        hasNonDefaultPayload: data.settings.taxProfile !== undefined && !isEmptyTaxProfile(taxProfile),
+        value: JSON.stringify(taxProfile),
+        label: '股利稅務設定',
       },
     ];
     const importExtraCols: string[] = [];

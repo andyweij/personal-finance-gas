@@ -5386,3 +5386,298 @@ body { isolation: isolate; }
   flex-shrink: 0;
 }
 
+/* ==================== v2.56.0 (Pkg E): 股利稅務試算與報稅季提示 ==================== */
+.stocks-dividend-tax-btn {
+  width: 100%;
+  margin-bottom: 12px;
+}
+.tax-season-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-color: var(--accent, #0f766e);
+  background: var(--surface-alt);
+}
+.tax-season-banner[hidden] {
+  display: none;
+}
+.tax-season-banner-cta {
+  flex: 1;
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tax-season-banner-close {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+.dividend-tax-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.dtax-disclaimer {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 0.5px solid var(--sep);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.dtax-disclaimer-lead {
+  font-weight: 600;
+  color: var(--text);
+}
+.dtax-disclaimer-meta {
+  color: var(--text-secondary);
+}
+.dtax-fallback-warn {
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(217, 119, 6, 0.14);
+  color: var(--text);
+  font-weight: 600;
+}
+.dtax-source-details summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+.dtax-source-body {
+  margin-top: 4px;
+  color: var(--text-muted);
+  line-height: 1.5;
+  word-break: break-word;
+}
+.dtax-card {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--surface-alt);
+  border: 0.5px solid var(--sep);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dtax-card-warn {
+  border-color: rgba(217, 119, 6, 0.45);
+}
+.dtax-section-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+.dtax-ctrl-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+@media (max-width: 460px) {
+  .dtax-ctrl-row {
+    grid-template-columns: 1fr;
+  }
+}
+.dtax-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text);
+  cursor: pointer;
+}
+.dtax-ledger-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dtax-ledger-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-left: 20px;
+}
+.dtax-ledger-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 0.5px solid var(--sep);
+  font-size: 12px;
+  cursor: pointer;
+}
+.dtax-ctrl-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.dtax-scope-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 0.5px solid var(--sep);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.dtax-scope-line {
+  font-weight: 600;
+  color: var(--text);
+}
+.dtax-hints-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.dtax-empty-hint {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  padding: 6px 0;
+}
+.dtax-compare-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+@media (max-width: 460px) {
+  .dtax-compare-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.dtax-compare-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--sep);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.dtax-compare-box.recommended {
+  border-color: var(--pos, #16a34a);
+}
+.dtax-compare-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.dtax-compare-val {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+}
+.dtax-compare-detail {
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.dtax-recommend-bar {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(15, 118, 110, 0.12);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.dtax-mof-note {
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.dtax-table-wrap {
+  overflow-x: auto;
+}
+.dtax-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.dtax-table th,
+.dtax-table td {
+  padding: 6px 6px;
+  text-align: left;
+  border-bottom: 0.5px solid var(--sep);
+}
+.dtax-table th:not(:first-child),
+.dtax-table td:not(:first-child) {
+  text-align: right;
+  white-space: nowrap;
+}
+.dtax-row-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+.dtax-tag {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 0.5px solid var(--sep);
+  color: var(--text-secondary);
+}
+.dtax-tag.warn {
+  border-color: rgba(217, 119, 6, 0.55);
+  color: #b45309;
+}
+.dtax-sub-details {
+  font-size: 12px;
+}
+.dtax-sub-details summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+.dtax-check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+.dtax-check-item {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--surface);
+}
+.dtax-amt-warn {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(217, 119, 6, 0.14);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+}
+.dtax-simple-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dtax-simple-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 12.5px;
+}
+
+
