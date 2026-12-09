@@ -1,10 +1,10 @@
-# SDD：PIN 改由伺服器驗證，離線解鎖改用每台裝置的驗證資料（H1 `v2.53.0`，H2 `v2.54.0`）
+# SDD：PIN 改由伺服器驗證，離線解鎖改用每台裝置的驗證資料（H1 `v2.53.0`，H2 `v2.55.0`）
 
 > **適用範圍**：僅限 `cloudflare-pwa/`（不動根目錄 GAS 專案）
 > **來源**：[`reviews/2026-11-26_design_proposals.md`](./reviews/2026-11-26_design_proposals.md) 第一節「B5」，該文件建議的先後順序第 1 項。本文件把它細化成可以實作的規格，並修正原提案中幾個與現況不符的地方（見 §0.3）。
 > **前置文件**：[SDD_insights_tax_insurance_month_close.md](./SDD_insights_tax_insurance_month_close.md)。本工作包與它**沒有功能相依**，不改同步協定。
-> **實際版本**：H1 使用 **`v2.53.0`** 與 migration **`0038_pin_rev.sql`**（PR 91）；H2 使用 **`v2.54.0`**（PR 93，不需要 migration）；Pkg E～G 依序順延為 `v2.55.0`～`v2.57.0`、migration `0039`。
-> **工作包代號**：Pkg H，分兩階段：H1（`v2.53.0`，主要實作）與 H2（`v2.54.0`，停止下發舊欄位、拒絕舊版 status 請求並清除本機舊欄位）
+> **實際版本**：H1 使用 **`v2.53.0`** 與 migration **`0038_pin_rev.sql`**（PR 91）；H2 使用 **`v2.55.0`**（PR 93，不需要 migration；`v2.54.0` 與 migration `0039` 已由 PR 95「每個帳本各自的預算範圍」使用）；Pkg E～G 依序順延為 `v2.56.0`～`v2.58.0`、migration `0040`。
+> **工作包代號**：Pkg H，分兩階段：H1（`v2.53.0`，主要實作）與 H2（`v2.55.0`，停止下發舊欄位、拒絕舊版 status 請求並清除本機舊欄位）
 >
 > **狀態**：H1（PR 91）與 H2（PR 93）皆已實作。
 
@@ -147,9 +147,9 @@ H1 起新版客戶端呼叫 `/api/auth/status` 時帶 `x-client-version` 標頭�
 | 階段 | 版本 | 伺服器 | 新版客戶端對舊欄位的處理 |
 | :--- | :--- | :--- | :--- |
 | **H1** | `v2.53.0` | 新增 `pinId` 與 `/api/auth/pin/verify`；`/api/auth/status`、`POST /api/auth/pin` **仍回傳** `pinSalt` / `pinHash`（標記 deprecated） | 不讀取回應中的舊欄位，也**不寫入、不刪除** meta 裡的舊欄位（留給仍在執行的舊分頁使用）；只在 §3.4 的條件下拿來做一次性轉換 |
-| **H2** | `v2.54.0` | 停止回傳 `pinSalt` / `pinHash`；對缺少或低於 `2.53.0` `x-client-version` 的 `POST /api/auth/pin`（一律）及已啟用 PIN 的 `/api/auth/status` 回傳 `426 CLIENT_UPDATE_REQUIRED`（避免舊版 fail-open 清空本機鎖定）並輸出 `[pin-compat] blocked-legacy-pin`／`blocked-legacy-status` | `savePinConfig` 送出 `x-client-version: APP_VERSION`；在線取得狀態後、或轉換成功／滿 10 次退役時，在同一筆交易中刪除舊欄位（§3.3、§3.4） |
+| **H2** | `v2.55.0` | 停止回傳 `pinSalt` / `pinHash`；對缺少或低於 `2.53.0` `x-client-version` 的 `POST /api/auth/pin`（一律）及已啟用 PIN 的 `/api/auth/status` 回傳 `426 CLIENT_UPDATE_REQUIRED`（避免舊版 fail-open 清空本機鎖定）並輸出 `[pin-compat] blocked-legacy-pin`／`blocked-legacy-status` | `savePinConfig` 送出 `x-client-version: APP_VERSION`；在線取得狀態後、或轉換成功／滿 10 次退役時，在同一筆交易中刪除舊欄位（§3.3、§3.4） |
 
-- **H2 的發布判準**（H1 原定最短相容期 14 天；H2 已於 `v2.54.0`／PR 93 提前實作，並以 HTTP `426` 防止舊版裝置 fail-open）：
+- **H2 的發布判準**（H1 原定最短相容期 14 天；H2 已於 `v2.55.0`／PR 93 提前實作，並以 HTTP `426` 防止舊版裝置 fail-open）：
 
   | # | 條件 | 怎麼驗證 |
   | :--- | :--- | :--- |
@@ -420,7 +420,7 @@ mutatePinMeta(
 5. 鎖定畫面、版本確認（§3.6）、舊欄位轉換（§3.4）、安全設定 UI；`tests/auth-offline.test.ts` 的「Offline PIN Auto-Unlock」改寫。
 6. e2e、版本號與文件。
 
-**PR 2（H2，`v2.54.0`，PR 93）**：伺服器移除 `pinSalt` / `pinHash`、對舊版 PIN 啟用帳號的 `/api/auth/status` 及缺少或低於 `2.53.0` 版本標頭的 `POST /api/auth/pin` 回傳 `426 CLIENT_UPDATE_REQUIRED` 並輸出 `[pin-compat] blocked-legacy-status`／`blocked-legacy-pin`；前端 `savePinConfig` 送出 `x-client-version: APP_VERSION`；客戶端在 §3.3、§3.4 預設刪除舊欄位；§5.1 的「不含舊欄位」與 `426` 測試生效。
+**PR 2（H2，`v2.55.0`，PR 93）**：伺服器移除 `pinSalt` / `pinHash`、對舊版 PIN 啟用帳號的 `/api/auth/status` 及缺少或低於 `2.53.0` 版本標頭的 `POST /api/auth/pin` 回傳 `426 CLIENT_UPDATE_REQUIRED` 並輸出 `[pin-compat] blocked-legacy-status`／`blocked-legacy-pin`；前端 `savePinConfig` 送出 `x-client-version: APP_VERSION`；客戶端在 §3.3、§3.4 預設刪除舊欄位；§5.1 的「不含舊欄位」與 `426` 測試生效。
 
 ---
 
@@ -538,7 +538,7 @@ e2e 沒有後端（`/api/` 一律 503，依 §3.6 視為無法連線），以 `a
 
 ## 8. 版本與文件更新清單
 
-- `package.json`、`web/src/version.ts`：H1 → `2.53.0`；H2 → `2.54.0`。
+- `package.json`、`web/src/version.ts`：H1 → `2.53.0`；H2 → `2.55.0`。
 - `README.md` 安全性段落：PIN 的驗證方式、離線解鎖開關、離線期間接受上次確認的 PIN 等限制。
 - `docs/SDD_multi_tenant.md` 信任模型（H2）：補一句「PIN 雜湊不再下發到客戶端」。
 - `docs/reviews/2026-11-26_design_proposals.md` 第一節開頭加註：「已細化為 `docs/SDD_pin_device_verifier.md`」。

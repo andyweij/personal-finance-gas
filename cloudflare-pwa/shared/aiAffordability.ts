@@ -1,4 +1,4 @@
-import { computeBudgetUsage } from './budget';
+import { computeBudgetUsage, resolveLedgerBudgetScope } from './budget';
 import {
   aggregatePeriodMetrics, computeAllSavingsSummary, computeEmergencyMonths, computeNetWorthSummary,
   computeSinkingReserveForMonth, getEffectiveLedgerId,
@@ -76,7 +76,7 @@ export function computeAffordability(
   const sinkingItems = isMain ? snapshot.sinkingItems : [];
   const monthly = aggregatePeriodMetrics(logs, computeSinkingReserveForMonth(sinkingItems, ym), isMain, sinkingItems);
   const limit = isMain ? settings.monthlyDailyBudget : Number(ledger.monthlyDailyBudget || 0);
-  const remaining = limit > 0 ? limit - computeBudgetUsage(monthly, settings.budgetScope).spent : null;
+  const remaining = limit > 0 ? limit - computeBudgetUsage(monthly, resolveLedgerBudgetScope(ledger, settings.budgetScope)).spent : null;
   const daily = (budget: number | null) => budget === null ? null : Math.max(0, Math.floor(budget / days));
   const savings = computeAllSavingsSummary(snapshot.assetItems, snapshot.cashflowLogs, snapshot.savingsAdjustments, settings, ledger.id);
   const account = savings.accounts.find((candidate) => candidate.account.id === savings.defaultAccountId);

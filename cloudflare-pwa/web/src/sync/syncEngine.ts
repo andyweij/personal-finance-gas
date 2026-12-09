@@ -1,7 +1,7 @@
 import { matchStockScreenshotHoldings, type StockScreenshotMarket } from '../../../shared/aiStockTx';
 import { normalizeRecurringPostDay } from '../../../shared/recurring';
 import { getCashFlowEditPolicy, type CashFlowEditableField } from '../../../shared/cashflowEdit';
-import { normalizeBudgetScope } from '../../../shared/budget';
+import { normalizeBudgetScope, normalizeLedgerBudgetScope } from '../../../shared/budget';
 import { validateCategoryBudgetsInput } from '../../../shared/categoryBudget';
 import { validateProjectBudgetsInput } from '../../../shared/projectTags';
 import { normalizeCashSplitState, type CashSplitState } from '../../../shared/cashSplit';
@@ -1191,7 +1191,7 @@ export class SyncEngine {
     });
   }
 
-  /** v2.53.0/v2.54.0 (Pkg H1/H2 §3.4): One-time offline conversion from legacy pinSalt/pinHash to per-device pinLocal. */
+  /** v2.53.0/v2.55.0 (Pkg H1/H2 §3.4): One-time offline conversion from legacy pinSalt/pinHash to per-device pinLocal. */
   async recordLegacyPinConversion(params: {
     legacySalt: string;
     legacyHash: string;
@@ -1239,7 +1239,7 @@ export class SyncEngine {
     });
   }
 
-  /** v2.53.0/v2.54.0 (Pkg H1/H2 §3.4): Record a failed legacy offline PIN attempt (retires & deletes legacy fields at 10 failures). */
+  /** v2.53.0/v2.55.0 (Pkg H1/H2 §3.4): Record a failed legacy offline PIN attempt (retires & deletes legacy fields at 10 failures). */
   async recordLegacyPinFailure(params: {
     legacySalt: string;
     legacyHash: string;
@@ -1340,6 +1340,13 @@ export class SyncEngine {
       name: v.name,
       includeInNetWorth,
       monthlyDailyBudget: v.monthlyDailyBudget,
+      // v2.54.0: 沒帶 budgetScope 時保留原本的設定；主帳本一律沿用 settings.budgetScope
+      budgetScope:
+        id === DEFAULT_LEDGER_ID
+          ? null
+          : payload.budgetScope !== undefined
+            ? v.budgetScope
+            : normalizeLedgerBudgetScope(existing?.budgetScope),
       note: v.note,
       sortOrder,
       createdAt: existing?.createdAt || nowIso,

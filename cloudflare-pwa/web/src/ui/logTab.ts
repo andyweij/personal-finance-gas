@@ -6,7 +6,7 @@ import { computeMonthDailyCalendar, groupLogsByDate } from '../../../shared/ledg
 import { getCashFlowEditPolicy } from '../../../shared/cashflowEdit';
 import { createLedgerDeleteQueue } from './ledgerDeleteQueue';
 import { todayInTimeZone } from '../../../shared/dates';
-import { computeBudgetUsage, describeBudgetUsage } from '../../../shared/budget';
+import { computeBudgetUsage, describeBudgetUsage, resolveLedgerBudgetScope } from '../../../shared/budget';
 import { computeCategoryBudgetStatuses } from '../../../shared/categoryBudget';
 import { extractProjectTags, listSuggestedProjectTags } from '../../../shared/projectTags';
 import { recommendCreditCards } from '../../../shared/cardPerks';
@@ -1583,7 +1583,7 @@ export function renderLogTab(ctx: UiContext): void {
   const progressTrack = el('budgetProgressTrack');
   if (hasBudgetLimit) {
     // v2.4.0: 預算池 —— spending that counts against the budget (daily, plus whatever the pool includes)
-    const usage = computeBudgetUsage(monthly, snap.settings.budgetScope);
+    const usage = computeBudgetUsage(monthly, resolveLedgerBudgetScope(activeLedger, snap.settings.budgetScope));
     const remaining = Math.round(budget - usage.spent);
     const usagePct = budget > 0 ? Math.round((usage.spent / budget) * 1000) / 10 : 0;
     const breakdown = describeBudgetUsage(usage, (n) => fmtMoney(n, ctx.state.masked, ''));

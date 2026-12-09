@@ -313,7 +313,7 @@ export function createApp() {
     return next();
   });
 
-  // v2.54.0 (Pkg H2): fail closed for clients without >= 2.53.0 x-client-version so legacy clients
+  // v2.55.0 (Pkg H2): fail closed for clients without >= 2.53.0 x-client-version so legacy clients
   // (< 2.53.0) cannot overwrite their local pinHash with null and silently disable the lock screen.
   const rejectLegacyPinClient = (c: AppContext, tag: 'blocked-legacy-status' | 'blocked-legacy-pin') => {
     const clientVer = (c.req.header('x-client-version') || '').trim();

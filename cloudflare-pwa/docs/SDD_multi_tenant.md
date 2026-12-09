@@ -97,7 +97,7 @@
 > - 每次重設都會留下稽核紀錄（重設時間、由哪位 Admin 產生重置碼）；
 > - 成員在之後 30 天內每次登入都會看到「帳號安全通知」；
 > - 重設會清除成員所有 Passkey 與 PIN、撤銷所有 Session：使用重置碼的人無法靠事先註冊的 Passkey 長期潛伏，成員也會因為自己的 Passkey / 舊密碼失效而發現。
-> - PIN 雜湊不再下發到客戶端（v2.54.0 Pkg H2 起，詳見 `docs/SDD_pin_device_verifier.md`）。
+> - PIN 雜湊不再下發到客戶端（v2.55.0 Pkg H2 起，詳見 `docs/SDD_pin_device_verifier.md`）。
 > 若需要 Admin 也無法讀取的資料，必須改為客戶端加密（以成員自己的密碼衍生金鑰），目前未實作。
 
 ---

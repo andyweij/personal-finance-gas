@@ -17,7 +17,7 @@
  * 「蹲下蓄力 → 起跳拉長 → 空中弧線＋身體前傾 → 落地壓扁回彈」，只有在空中時水平移動。
  * 只用換圖、inline style 與 Web Animations，不需要放寬 CSP；系統開了「減少動態效果」時不跳、不走，只換表情。
  */
-import { computeBudgetUsage } from '../../../shared/budget';
+import { computeBudgetUsage, resolveLedgerBudgetScope } from '../../../shared/budget';
 import { pickChenSaying } from '../../../shared/aiPetTalk';
 import {
   aggregatePeriodMetrics,
@@ -398,7 +398,7 @@ export function currentBudgetUsagePct(ctx: UiContext): number | null {
     );
     const sinking = isDefault ? computeSinkingReserveForMonth(snap.sinkingItems, ym) : 0;
     const monthly = aggregatePeriodMetrics(logs, sinking, isDefault, isDefault ? snap.sinkingItems : undefined);
-    return (computeBudgetUsage(monthly, snap.settings.budgetScope).spent / budget) * 100;
+    return (computeBudgetUsage(monthly, resolveLedgerBudgetScope(ledger, snap.settings.budgetScope)).spent / budget) * 100;
   } catch {
     return null;
   }
