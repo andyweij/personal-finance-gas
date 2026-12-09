@@ -581,3 +581,34 @@ describe('Phase 2 (v1.10.0) — Analytics, Dividend Calendar & Rebalance', () =>
     });
   });
 });
+
+describe('computeDividendCalendar 預估股利（Pkg J1）', () => {
+  const asset = {
+    id: 'a1', itemName: '元大台灣50', updateMode: '自動報價', majorType: '資產', subCategory: '台股', liquidity: '中',
+    ticker: '0050', quantityOrAmount: 1000, currency: 'TWD', unitPrice: 100, note: '',
+    createdAt: '2025-01-01T00:00:00Z', updatedAt: '2025-01-01T00:00:00Z',
+  } as AssetItem;
+  const projected = (date: string, twdAmount: number) => ({
+    assetId: 'a1', sourceTxId: 't', date, currency: 'TWD', amountNative: twdAmount, twdAmount,
+    perShareNative: 1, shares: 1000, accountId: null,
+  });
+
+  it('月份分成已入帳與預估，年度合計含預估', () => {
+    const cal = computeDividendCalendar([asset], [], 32, 2026, 0, {
+      projected: [projected('2026-01-10', 300), projected('2026-01-20', 200), projected('2026-04-05', 100)],
+    });
+    expect(cal.months[0]).toMatchObject({ totalTwd: 0, projectedTotalTwd: 500 });
+    expect(cal.annualTotalTwd).toBe(0);
+    expect(cal.annualWithProjectedTwd).toBe(600);
+    expect(cal.projectedCount).toBe(3);
+    expect(cal.maxMonthWithProjectedTwd).toBe(500);
+  });
+
+  it('沒有預估時行為不變；跨年的預估年度出現在年份選單', () => {
+    expect(computeDividendCalendar([asset], [], 32, 2026).projectedCount).toBe(0);
+    const cal = computeDividendCalendar([asset], [], 32, 2026, 0, { projectedYears: [2027, 2026] });
+    expect(cal.availableYears).toEqual([2027, 2026]);
+    const next = computeDividendCalendar([asset], [], 32, 2027, 0, { projected: [projected('2027-01-08', 400)] });
+    expect(next.months[0].projectedItems).toHaveLength(1);
+  });
+});

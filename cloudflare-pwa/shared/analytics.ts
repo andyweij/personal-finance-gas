@@ -1,6 +1,9 @@
 import { STOCK_TX_TYPES } from './constants';
 import { resolveFxRate, type FxRateSource } from './currency';
+import type { ProjectedDividend } from './dividendForecast';
 import { roundTo } from './format';
+
+const YM_PREFIX = /^(\d{4})-(\d{2})-\d{2}$/;
 import { computeCustomNetWorth, type NetWorthCustomSelection } from './netWorthCustom';
 import type {
   AssetItem,
@@ -179,6 +182,19 @@ export interface DividendMonthBucket {
   totalTwd: number;
   count: number;
   items: DividendDetailItem[];
+  /** Pkg J1: 預估（尚未入帳）的股利，與已入帳分開 */
+  projectedTotalTwd: number;
+  projectedItems: ProjectedDividendDetail[];
+}
+
+export interface ProjectedDividendDetail {
+  assetId: string;
+  assetName: string;
+  ticker: string;
+  date: string;
+  currency: string;
+  rawAmount: number;
+  twdAmount: number;
 }
 
 export interface DividendCalendarSummary {
@@ -186,6 +202,11 @@ export interface DividendCalendarSummary {
   availableYears: number[];
   months: DividendMonthBucket[];
   annualTotalTwd: number;
+  /** 已入帳 + 預估 */
+  annualWithProjectedTwd: number;
+  projectedCount: number;
+  /** 含預估的單月最大值（長條圖比例用） */
+  maxMonthWithProjectedTwd: number;
   averageMonthsCount: number;
   monthlyAverageTwd: number;
   maxMonthTwd: number;
@@ -198,6 +219,10 @@ export interface DividendCalendarSummary {
 export interface DividendCalendarOptions {
   cashflowLogs?: CashFlowLog[];
   referenceDateYmd?: string;
+  /** Pkg J1: 所選年度內的預估股利（呼叫端以 projectDividends 計算） */
+  projected?: ProjectedDividend[];
+  /** Pkg J1: 有預估股利的年度，併入年份選單 */
+  projectedYears?: number[];
 }
 
 export function computeDividendCalendar(
@@ -229,6 +254,8 @@ export function computeDividendCalendar(
       totalTwd: 0,
       count: 0,
       items: [],
+      projectedTotalTwd: 0,
+      projectedItems: [],
     };
   });
 
@@ -284,7 +311,23 @@ export function computeDividendCalendar(
     txCount += 1;
   }
 
+  let projectedCount = 0;
+  for (const p of options?.projected || []) {
+    const match = YM_PREFIX.exec(p.date);
+    const asset = assetById.get(p.assetId);
+    if (!match || !asset || Number(match[1]) !== year) continue;
+    const bucket = months[Number(match[2]) - 1];
+    if (!bucket) continue;
+    bucket.projectedItems.push({
+      assetId: asset.id, assetName: asset.itemName, ticker: asset.ticker || '', date: p.date,
+      currency: p.currency, rawAmount: p.amountNative, twdAmount: p.twdAmount,
+    });
+    projectedCount += 1;
+  }
+
   let annualRaw = 0;
+  let annualProjectedRaw = 0;
+  let maxMonthWithProjectedTwd = 0;
   let maxMonthTwd = 0;
   let peakMonth: number | null = null;
   for (const bucket of months) {
@@ -293,7 +336,11 @@ export function computeDividendCalendar(
       bucket.items.reduce((s, it) => s + it.twdAmount, 0),
       0
     );
+    bucket.projectedItems.sort((a, b) => a.date.localeCompare(b.date) || b.twdAmount - a.twdAmount);
+    bucket.projectedTotalTwd = roundTo(bucket.projectedItems.reduce((s, it) => s + it.twdAmount, 0), 0);
     annualRaw += bucket.totalTwd;
+    annualProjectedRaw += bucket.projectedTotalTwd;
+    maxMonthWithProjectedTwd = Math.max(maxMonthWithProjectedTwd, bucket.totalTwd + bucket.projectedTotalTwd);
     if (bucket.totalTwd > maxMonthTwd) {
       maxMonthTwd = bucket.totalTwd;
       peakMonth = bucket.month;
@@ -333,6 +380,7 @@ export function computeDividendCalendar(
     Number.isFinite(cons) && cons > 0 ? roundTo((monthlyAverageTwd / cons) * 100, 1) : null;
 
   yearSet.add(year);
+  for (const y of options?.projectedYears || []) yearSet.add(y);
   const availableYears = Array.from(yearSet).sort((a, b) => b - a);
 
   return {
@@ -340,6 +388,9 @@ export function computeDividendCalendar(
     availableYears,
     months,
     annualTotalTwd,
+    annualWithProjectedTwd: roundTo(annualTotalTwd + annualProjectedRaw, 0),
+    projectedCount,
+    maxMonthWithProjectedTwd,
     averageMonthsCount,
     monthlyAverageTwd,
     maxMonthTwd,
