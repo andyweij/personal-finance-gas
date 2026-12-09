@@ -537,6 +537,123 @@ describe('PR 97 審查修正回歸測試（已刪除持股、共同帳本預設�
     expect(reportB.domestic.totalGrossTwd).toBe(20_000);
   });
 
+  it('同裝置多分頁並發刪除不同持股時，本機封存會原子重讀合併而不互相覆寫', async () => {
+    const dbName = `div-del-multitab-${crypto.randomUUID()}`;
+    const noFetch = (async () => {
+      throw new Error('offline');
+    }) as typeof fetch;
+
+    const tab1 = new SyncEngine(new LocalFinanceDB(dbName), {
+      isOnline: () => false,
+      fetchImpl: noFetch,
+      requestLock: async (_n, fn) => fn(),
+    });
+    const tab2 = new SyncEngine(new LocalFinanceDB(dbName), {
+      isOnline: () => false,
+      fetchImpl: noFetch,
+      requestLock: async (_n, fn) => fn(),
+    });
+
+    await tab1.init();
+    const asset1 = await tab1.saveAsset({
+      updateMode: '自動更新',
+      majorType: '資產',
+      subCategory: '台股',
+      liquidity: '中流動',
+      itemName: '台積電',
+      ticker: '2330',
+      quantityOrAmount: 1000,
+      currency: 'TWD',
+      unitPrice: 1000,
+      note: '',
+      ledgerId: DEFAULT_LEDGER_ID,
+    });
+    const asset2 = await tab1.saveAsset({
+      updateMode: '自動更新',
+      majorType: '資產',
+      subCategory: '台股',
+      liquidity: '中流動',
+      itemName: '元大台灣50',
+      ticker: '0050',
+      quantityOrAmount: 500,
+      currency: 'TWD',
+      unitPrice: 180,
+      note: '',
+      ledgerId: DEFAULT_LEDGER_ID,
+    });
+    await tab1.addStockTransaction({
+      assetId: asset1.id,
+      date: '2025-06-15',
+      txType: STOCK_TX_TYPES.CASH_DIVIDEND,
+      shares: 0,
+      totalAmount: 10_000,
+      fee: 0,
+      note: '',
+    });
+    await tab1.addStockTransaction({
+      assetId: asset2.id,
+      date: '2025-07-15',
+      txType: STOCK_TX_TYPES.CASH_DIVIDEND,
+      shares: 0,
+      totalAmount: 8_000,
+      fee: 0,
+      note: '',
+    });
+
+    // tab2 在尚未有封存紀錄時初始化，使兩分頁記憶體中皆持有空的 deletedStockMeta
+    await tab2.init();
+
+    // 模擬第三個分頁已先寫入一筆封存紀錄到 kv（而 tab1 / tab2 記憶體中皆仍為空）
+    const siblingDb = new LocalFinanceDB(dbName);
+    await siblingDb.open();
+    await siblingDb.setKv('deleted_stock_meta', {
+      'sibling-stock-1': {
+        id: 'sibling-stock-1',
+        itemName: '中華電',
+        ticker: '2412',
+        subCategory: '台股',
+        currency: 'TWD',
+        note: '',
+        ledgerId: DEFAULT_LEDGER_ID,
+      },
+    });
+    siblingDb.close();
+
+    // 並發刪除不同持股
+    await Promise.all([tab1.deleteAsset(asset1.id), tab2.deleteAsset(asset2.id)]);
+
+    // 驗證 IndexedDB 中的封存同時保留先前分頁與兩筆並發刪除的持股，沒有後寫蓋掉先寫
+    await tab1.destroy();
+    await tab2.destroy();
+    const tabFresh = new SyncEngine(new LocalFinanceDB(dbName), {
+      isOnline: () => false,
+      fetchImpl: noFetch,
+      requestLock: async (_n, fn) => fn(),
+    });
+    await tabFresh.init();
+    const archived = tabFresh.getDeletedStockMeta();
+    expect(archived['sibling-stock-1']?.ticker).toBe('2412');
+    expect(archived[asset1.id]?.ticker).toBe('2330');
+    expect(archived[asset2.id]?.ticker).toBe('0050');
+
+    const snap = tabFresh.getSnapshot();
+    expect(snap.assetItems.some((a) => a.id === asset1.id || a.id === asset2.id)).toBe(false);
+    const report = computeDividendTaxReport({
+      assets: snap.assetItems,
+      stockTransactions: snap.stockTransactions || [],
+      cashflowLogs: snap.cashflowLogs,
+      ledgers: snap.ledgers,
+      fxSource: snap.settings,
+      incomeYear: 2025,
+      referenceDateYmd: '2026-05-01',
+      archivedAssets: archived,
+    });
+    expect(report.unconfirmed.totalCount).toBe(0);
+    expect(report.domestic.totalCount).toBe(2);
+    expect(report.domestic.totalGrossTwd).toBe(18_000);
+    await tabFresh.destroy();
+  });
+
   it('預設範圍排除他人擁有的共同帳本（即使 includeInNetWorth 為 true），保留本人擁有帳本；自訂勾選時才計入', () => {
     const othersShared: Ledger = {
       ...DEFAULT_LEDGER,

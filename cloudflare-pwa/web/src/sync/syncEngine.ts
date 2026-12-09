@@ -626,46 +626,79 @@ export class SyncEngine {
   private async archiveDeletedStockAssets(
     assets: AssetItem[],
     revokedLedgerIds?: ReadonlySet<string>
-  ): Promise<void> {
-    let changed = false;
-    const next: Record<string, ArchivedStockAssetMeta> = { ...this.deletedStockMeta };
-
-    if (revokedLedgerIds && revokedLedgerIds.size > 0) {
-      for (const [id, meta] of Object.entries(next)) {
-        const lid = meta.ledgerId || DEFAULT_LEDGER_ID;
-        if (revokedLedgerIds.has(lid)) {
-          delete next[id];
-          changed = true;
-        }
-      }
-    }
-
+  ): Promise<boolean> {
+    const hasRevoked = Boolean(revokedLedgerIds && revokedLedgerIds.size > 0);
     const dividendAssetIds = new Set(
       (this.snapshot.stockTransactions || [])
         .filter((t) => !t.deletedAt && t.txType === STOCK_TX_TYPES.CASH_DIVIDEND)
         .map((t) => t.assetId)
     );
 
+    const additions: ArchivedStockAssetMeta[] = [];
     for (const a of assets) {
       if (!a || !a.id || a.isWatchlist) continue;
       const lid = getEffectiveLedgerId(a);
       if (revokedLedgerIds && revokedLedgerIds.has(lid)) continue;
       if (!isStockAsset({ ...a, deletedAt: null }) && !dividendAssetIds.has(a.id)) continue;
       const extracted = extractArchivedStockAssetMeta(a);
-      if (!extracted) continue;
-      next[extracted.id] = extracted;
-      changed = true;
+      if (extracted) additions.push(extracted);
     }
 
-    if (!changed) return;
+    if (additions.length === 0 && !hasRevoked) return false;
 
-    const entries = Object.entries(next);
-    const trimmed =
-      entries.length > ARCHIVED_STOCK_META_MAX
-        ? Object.fromEntries(entries.slice(entries.length - ARCHIVED_STOCK_META_MAX))
-        : next;
-    this.deletedStockMeta = trimmed;
-    await this.db.setKv(this.deletedStockMetaKey(), trimmed).catch(() => undefined);
+    const applyUpdates = (
+      base: Record<string, ArchivedStockAssetMeta>
+    ): { write: boolean; value: Record<string, ArchivedStockAssetMeta> } => {
+      let changed = false;
+      const next: Record<string, ArchivedStockAssetMeta> = { ...base };
+
+      if (hasRevoked && revokedLedgerIds) {
+        for (const [id, meta] of Object.entries(next)) {
+          const lid = meta.ledgerId || DEFAULT_LEDGER_ID;
+          if (revokedLedgerIds.has(lid)) {
+            delete next[id];
+            changed = true;
+          }
+        }
+      }
+
+      for (const extracted of additions) {
+        if (Object.prototype.hasOwnProperty.call(next, extracted.id)) {
+          delete next[extracted.id];
+        }
+        next[extracted.id] = extracted;
+        changed = true;
+      }
+
+      if (!changed) {
+        return { write: false, value: next };
+      }
+
+      const entries = Object.entries(next);
+      const trimmed =
+        entries.length > ARCHIVED_STOCK_META_MAX
+          ? Object.fromEntries(entries.slice(entries.length - ARCHIVED_STOCK_META_MAX))
+          : next;
+      return { write: true, value: trimmed };
+    };
+
+    try {
+      let wrote = false;
+      const persisted = await this.db.updateKv<Record<string, ArchivedStockAssetMeta>>(
+        this.deletedStockMetaKey(),
+        (raw) => {
+          const decision = applyUpdates(normalizeArchivedStockAssets(raw));
+          wrote = decision.write;
+          return decision;
+        }
+      );
+      this.deletedStockMeta = persisted;
+      return wrote;
+    } catch {
+      const decision = applyUpdates(this.deletedStockMeta);
+      this.deletedStockMeta = decision.value;
+      return false;
+    }
   }
 
   /** Reloads in-memory state from IndexedDB. Caller must already hold the runSerialized lock. */
@@ -4691,8 +4724,8 @@ export class SyncEngine {
         baseVersion: existing?.version ?? null,
       },
     ]);
-    if (existing) {
-      await this.archiveDeletedStockAssets([existing]);
+    if (existing && (await this.archiveDeletedStockAssets([existing]))) {
+      this.broadcastDbChanged();
     }
   }
 
