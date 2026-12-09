@@ -7,7 +7,7 @@
 >
 > **工作包代號**：Pkg J，分兩階段：
 > - **J1**：依使用者自己的股利紀錄推估。完全離線，不需要 D1 migration，D1 查詢 +0。
-> - **J2**：串接官方除權息預告並推播提醒。資料來源尚未驗證，本文件只列出設計方向，**實作前需先修訂本文件**（§4）。
+> - **J2**：串接官方除權息預告，提供除息提醒。上市（TWSE）的欄位已依實際回應確認；上櫃（TPEx）端點、Worker 連線與更新時間仍待確認，完成前不實作（§4.1）。
 >
 > **版本**：取實作時的下一個可用版本。目前 `main` 為 `v2.56.1`，Pkg F、G 預定 `v2.57.0`、`v2.58.0`。
 > **狀態**：草案，待審核。本文件只描述規格與拆分方式，不含程式碼變更。
@@ -184,36 +184,100 @@ export function projectDividends(params: {
 
 ---
 
-## 4. J2：官方除權息預告與除息提醒（方向，待確認後修訂）
+## 4. J2：官方除權息預告與除息提醒（上市部分已驗證，其餘待確認）
 
-J1 只知道入帳日。要提供除息日與「除息前提醒」，需要官方的除權息預告資料。以下是設計方向，**資料來源驗證完成並修訂本節後才能實作**。
+J1 只知道入帳日。要提供除息日與「除息前提醒」，需要官方的除權息預告資料。
 
-### 4.1 候選資料來源（尚未驗證）
+### 4.1 資料來源與驗證狀態
 
-| 市場 | 候選端點 | 狀態 |
+| 市場 | 端點 | 狀態 |
 |---|---|---|
-| 上市 | TWSE OpenAPI 的除權除息預告表（`openapi.twse.com.tw`） | 未驗證：撰寫本文件的環境無法連線，端點路徑、欄位名稱、日期格式（民國或西元）都未確認 |
-| 上櫃 | 櫃買中心 OpenAPI 的除權除息預告（`www.tpex.org.tw/openapi`） | 同上 |
-| 美股 | 暫不支援 | Yahoo 的公開 chart API 只有已發生的配息事件；預告資料需要其他來源 |
+| 上市 | TWSE OpenAPI `https://openapi.twse.com.tw/v1/exchangeReport/TWT48U_ALL`（除權除息預告表） | **欄位已確認**（2026-12-09 取得的實際回應，見 §4.2）。Worker 能否連線、資料更新時間仍待確認 |
+| 上櫃 | 櫃買中心 OpenAPI 的除權除息預告（`www.tpex.org.tw/openapi`） | **未驗證**：端點路徑與欄位都未確認 |
+| 美股 | 暫不支援 | Yahoo 的公開 chart API 只有已發生的配息事件 |
 
-**修訂本節前必須完成**：
+**實作前仍需完成**：
 
-- 實際取得兩個端點的回應；
-- 記錄欄位定義與範例，存成測試用的 fixture；
-- 確認 Cloudflare Workers 可以連線（不被地區或 IP 限制擋下）。
+- 確認櫃買中心的端點與欄位，比照 §4.2 記錄；
+- 以 `wrangler dev --remote` 確認 Cloudflare Workers 連得到兩個端點（不被地區或 IP 限制擋下）；
+- 確認資料每天何時更新，據此決定抓取時間（§4.4）。
 
-### 4.2 設計方向
+### 4.2 TWSE `TWT48U_ALL` 的實際格式
 
-- **全市場共用資料表**（新 migration）：例如 `dividend_schedule(ticker, market, ex_date, cash_per_share, fetched_at)`。這份資料不屬於任何使用者，不需要 `user_id`，也不經過同步。
-- **抓取**：每日一次，掛在現有的每日報價 cron 之後，以一條 `json_each` 陳述式批次寫入。實作時需在每次執行 50 個 D1 查詢的預算內估算，並沿用 `fetchBudget` 控制對外連線數。
-- **前端**：
-  - 新增唯讀端點，依使用者持有的代號回傳未來 60 天的除息資料；
-  - J1 的預估改以官方的每股配息與除息日為準，沒有官方資料的代號才退回 J1 的推估。
-- **推播**：在現有的帳單提醒時段（`BILL_ALERT_HOURS`）提醒「明天除息」。
-  - 需要讀取持股，會增加每位使用者的 D1 查詢數；
-  - 實作前需重新計算推播的查詢預算。
+回應是 JSON 陣列，2026-12-09 取得時共 59 筆，每筆的欄位都是字串：
 
----
+| 欄位 | 意義 | 實際觀察 |
+|---|---|---|
+| `Date` | 除權息日 | **民國年 7 碼**，例如 `1151210` = 2026-12-10 |
+| `Code` | 證券代號 | 含英文字尾的 ETF 與債券 ETF，例如 `00400A`、`00945B`、`01010T`、`009802` |
+| `Name` | 名稱 | 可能帶符號，例如 `長華*` |
+| `Exdividend` | 類別 | `息`、`權`、`權息` |
+| `CashDividend` | 每股現金股利（元） | 字串、六位小數，例如 `7.000001`；**尚未公告時為空字串**（多數 ETF 在除息前幾天才有金額）；只有「權」的為 `0` |
+| `StockDividendRatio` | 每股配股比例 | 例如 `0.02416742`；沒有時為空字串 |
+| `SubscriptionRatio`、`SubscriptionPricePerShare`、`SharesOffered`、`SharesEmpOwner`、`SharesholderOwner`、`StockHoldingRatio` | 現金增資認購資料 | 認購價可能是 `尚未公告`；本功能不使用 |
+
+**觀察到的重點**：
+
+- **「權」不一定是配股**：例子中的「權」都是現金增資認購（`SubscriptionRatio` 有值，`StockDividendRatio` 空白）。
+- **已經過去的日期還會留在表上**：12/09 取得的資料仍有 12/07、12/08 除息的項目。
+- **只涵蓋近期**：資料範圍約為前兩天到三週後（12/07～12/30），只能用來做短期提醒，不能取代 J1 的一年期推估。
+- **包含 ETF**：ETF 的除息日公布得早，金額常在除息前幾天才補上。
+- **金額是稅前**：與 J1 用的實際入帳淨額不同。
+
+範例（原樣保留，實作時存成測試 fixture）：
+
+```json
+{"Date":"1151210","Code":"2330","Name":"台積電","Exdividend":"息","StockDividendRatio":"","SubscriptionRatio":"","SubscriptionPricePerShare":"","CashDividend":"7.000001","SharesOffered":"","SharesEmpOwner":"","SharesholderOwner":"","StockHoldingRatio":""}
+{"Date":"1151214","Code":"00401A","Name":"主動摩根台灣鑫收","Exdividend":"息","StockDividendRatio":"","SubscriptionRatio":"","SubscriptionPricePerShare":"","CashDividend":"","SharesOffered":"","SharesEmpOwner":"","SharesholderOwner":"","StockHoldingRatio":""}
+{"Date":"1151211","Code":"2236","Name":"百達-KY","Exdividend":"權息","StockDividendRatio":"0.02416742","SubscriptionRatio":"","SubscriptionPricePerShare":"","CashDividend":"0.386678","SharesOffered":"","SharesEmpOwner":"","SharesholderOwner":"","StockHoldingRatio":""}
+{"Date":"1151207","Code":"2646","Name":"星宇航空","Exdividend":"權","StockDividendRatio":"","SubscriptionRatio":"0.09970967","SubscriptionPricePerShare":"15.5000","CashDividend":"0","SharesOffered":"30000000.00","SharesEmpOwner":"30000000.00","SharesholderOwner":"240000000.00","StockHoldingRatio":"79.76774292"}
+```
+
+### 4.3 解析規則（`shared/dividendSchedule.ts`，純函式）
+
+- **日期**：`Date` 必須是 7 碼數字，民國年 + 1911 轉成 `YYYY-MM-DD`，並檢查是合法日期；不符合就略過該筆。
+- **代號**：`Code` 去空白、轉大寫，必須符合 `^[0-9]{4,6}[A-Z]?$`；不符合就略過。
+- **只收除息**：`Exdividend` 含「息」才收。只有「權」的（現金增資或配股）不收，與 §0.3 的非目標一致。
+- **每股現金股利**：
+  - 空字串表示**尚未公告**，存成 `NULL`；
+  - 其他值去掉逗號後轉數字，必須是有限且大於 0 的數，否則略過該筆。
+- 同一代號、同一除息日只保留一筆（最後出現的）。
+- 解析出的筆數為 0，或略過的筆數超過一半時，視為格式改變：不寫入，並記一筆錯誤日誌。這樣不會用壞資料覆蓋舊資料。
+
+### 4.4 儲存與抓取
+
+- **全市場共用資料表**（新 migration）：
+
+  ```sql
+  CREATE TABLE IF NOT EXISTS dividend_schedule (
+    code TEXT NOT NULL,
+    ex_date TEXT NOT NULL,          -- YYYY-MM-DD
+    source TEXT NOT NULL,           -- 'twse' | 'tpex'
+    cash_per_share REAL,            -- 稅前；NULL = 尚未公告
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (code, ex_date)
+  );
+  ```
+
+  這份資料不屬於任何使用者，不需要 `user_id`，也不經過同步。
+
+- **抓取**：
+  - 每日一次，掛在現有的每日台股報價 cron 之後；
+  - 以一條 `json_each` 陳述式 upsert 全部資料。後來才公告的金額會覆蓋先前的 `NULL`；
+  - 另一條陳述式刪除 `ex_date` 早於 30 天前的資料；
+  - 共 2 個 D1 查詢、每個市場 1 次對外連線，沿用 `fetchBudget`。
+
+- **比對持股**：用 `normalizeMarketTicker`（`worker/market.ts`）把使用者的台股代號轉成不含 `.TW`／`.TWO` 的 `code`，再比對 `dividend_schedule.code`。上市與上櫃的代號不重複，所以不需要比對市場別。
+
+### 4.5 使用方式
+
+官方資料只有近三週、金額是稅前，入帳日也不在表上。因此 J2 **不改動 J1 的推估與未來現金流**，只做兩件事：
+
+1. **除息提醒推播**：在現有的帳單提醒時段（`BILL_ALERT_HOURS`）提醒「明天除息」，內容為代號、名稱、目前持股，以及有公告金額時的「每股 X 元（稅前），約 Y 元」。
+   - 需要讀取使用者的股票資產與交易計算持股，會增加每位使用者的 D1 查詢數；實作前需在推播的 50 個查詢預算內重新估算；
+   - 同一檔、同一除息日只推一次，沿用現有推播的去重機制。
+2. **股票頁顯示**：新增唯讀端點，依使用者持有的代號回傳未來 30 天的除息資料。在股利行事曆卡片上方列出「近期除息」：除息日、每股金額（未公告時顯示「尚未公告」）、以目前持股估算的稅前金額。
+   - 離線時不顯示這一區，不影響其他內容。
 
 ## 5. 工作拆分
 
@@ -228,7 +292,13 @@ J1 只知道入帳日。要提供除息日與「除息前提醒」，需要官�
 5. 測試：§3。
 6. `package.json`、`web/src/version.ts`（`APP_VERSION`、`VERSION_HIGHLIGHTS`，註明不需要資料庫遷移）、`docs/DATABASE_SCHEMA.md` 標頭：下一個可用版本。
 
-**PR 2（J2）**：等 §4 修訂並審核通過後再拆分。
+**PR 2（J2）**：§4.1 的待確認項目完成並修訂本文件後才開始。
+
+1. migration：`dividend_schedule` 表（§4.4），同時更新 `DB_SCHEMA_VERSION`。
+2. `shared/dividendSchedule.ts`：解析規則（§4.3），以 §4.2 的範例為 fixture 測試。
+3. `worker/automation.ts`：每日抓取與清除舊資料。
+4. 唯讀端點與股票頁「近期除息」（§4.5 第 2 點）。
+5. 除息提醒推播（§4.5 第 1 點），附查詢預算的估算。
 
 ---
 
@@ -239,4 +309,5 @@ J1 只知道入帳日。要提供除息日與「除息前提醒」，需要官�
    - 另一個做法是依殖利率或年度總額平均分配，但會失去入帳月份的資訊。
 2. **預估股利是否計入最低餘額**：建議不計入（§2.4）。
 3. **已入帳的去重範圍**：建議 ±20 天（§1.2 第 6 步）。
-4. **J2 的處理方式**：建議先只做 J1。J2 等資料來源驗證完成後，另行修訂本文件。
+4. **J2 的處理方式**：建議先只做 J1。J2 等 §4.1 的待確認項目完成後再做。
+5. **官方資料是否修正 J1 的預估金額**：建議不修正（§4.5）。官方金額是稅前、入帳日未知、只涵蓋三週，混用會讓預估更難解釋。
