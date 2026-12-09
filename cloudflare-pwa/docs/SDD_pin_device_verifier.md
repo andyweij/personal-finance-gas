@@ -110,7 +110,8 @@ H1 起新版客戶端呼叫 `/api/auth/status` 時帶 `x-client-version` 標頭�
 ### 2.3 `POST /api/auth/pin`（設定 / 變更 / 關閉）
 
 - 驗證邏輯不變。
-- 回應新增 `pinId`、`pinRev`。H1 為 `{ ok: true, pinEnabled, pinId, pinRev, pinSalt, pinHash }`（舊欄位給仍在執行的舊分頁），H2 改為 `{ ok: true, pinEnabled, pinId, pinRev }`；`configureUserPin` 的回傳型別同步調整。
+- 請求必須帶 `x-expected-user`（帳號不符時由 `requireAuth` 回 409，**伺服器不會做任何變更**）。
+- 回應新增 `userId`、`pinId`、`pinRev`。H1 為 `{ ok: true, userId, pinEnabled, pinId, pinRev, pinSalt, pinHash }`（舊欄位給仍在執行的舊分頁），H2 改為 `{ ok: true, userId, pinEnabled, pinId, pinRev }`；`configureUserPin` 的回傳型別同步調整。
 
 ### 2.4 新增 `POST /api/auth/pin/verify`
 
@@ -242,15 +243,17 @@ export async function checkLocalPin(pin: string, v: LocalPinVerifier): Promise<b
 3. 綁定完成前發出的其他狀態請求（例如背景確認）一律丟棄回應。
 4. 鎖定畫面需要線上驗證、但綁定尚未完成時（例如啟動時剛恢復連線），先完成一次 A 流程，再呼叫 `/api/auth/pin/verify`；`/verify` 一定要帶 `x-expected-user`，所以不能在沒有帳號時呼叫。
 
-**B. 綁定之後的所有回應**（§3.6 背景確認、`/api/auth/pin`、`/api/auth/pin/verify`）：
+**B. 綁定之後**：三個端點的回應內容與語意不同，各自核對。共同前提：發出請求時記下 `requestUserId = ctx.state.currentUser?.id` 與 `requestEngine = ctx.engine`；寫入一律經 §3.7 交易。
 
-1. 發出請求時記下 `requestUserId = ctx.state.currentUser?.id`、`requestEngine = ctx.engine`、這個分頁遞增的 `statusSeq`。
-2. 回應回來時，以下任一不符就**整份丟棄**，不改任何 PIN 狀態：
-   - `response.authenticated === true` 且 `response.user.id === requestUserId === ctx.state.currentUser?.id`（`/verify` 以回應的 `userId` 比對）；
-   - `ctx.engine === requestEngine`（沒有切換過帳號資料庫）；
-   - `statusSeq` 是這個分頁目前最新的一次（同分頁較早送出的請求較晚回來時丟棄）。
-3. `authenticated === false` 不套用 PIN 狀態，改走既有的重新登入流程；帳號不符走既有的帳號切換處理。
-4. **跨分頁倒序**：以 §3.7 交易寫入，guard 為 `stored.pinRev == null || response.pinRev > stored.pinRev`；相等代表同一份狀態，只更新 `pinCheckedAt`。另一個分頁較早讀到、較晚寫入的舊狀態因此不會覆寫較新的 `pinId`。
+| 端點 | 帳號怎麼確定 | 丟棄條件 | 不丟棄時 |
+| :--- | :--- | :--- | :--- |
+| `GET /api/auth/status`（§3.6 背景確認） | GET 不檢查 `x-expected-user`，只能看回應：`authenticated === true` 且 `user.id === requestUserId` | 帳號不符、`authenticated === false`（走既有重新登入 / 帳號切換流程）、`ctx.engine !== requestEngine`、或 `statusSeq`（每個分頁遞增）不是最新的一次 | 依下方「套用內容」寫入 |
+| `POST /api/auth/pin`（設定 / 變更 / 關閉） | 請求帶 `x-expected-user`，伺服器在帳號不符時**拒絕且不變更**（409）；所以 200 代表 `requestUserId` 的 PIN **已經在伺服器變更**。回應的 `userId` 再核對一次 | 只有 `response.userId !== requestUserId`（不應發生，視為錯誤並重新取得狀態）或 `ctx.engine !== requestEngine` 才不寫入。**不套用 `statusSeq`**，也不因設定視窗已關閉等 UI 狀態而丟棄：伺服器已變更，本機必須跟上 | 依「套用內容」寫入；設定 / 變更時同一筆交易以使用者剛輸入的新 PIN 建立 `pinLocal`（若 `offlinePinEnabled`）；關閉時清除 `pinId`、`pinLocal` |
+| `POST /api/auth/pin/verify` | 同上，請求帶 `x-expected-user`；回應的 `userId` 再核對 | 帳號不符、`ctx.engine !== requestEngine`，或鎖定畫面的條件不符（§3.5：`pinVerifySeq` 變了、鎖定畫面已關閉）。驗證不改變伺服器的 PIN 狀態，丟棄是安全的 | 依「套用內容」寫入，並依 §3.7 判定是否解鎖 |
+
+- `POST /api/auth/pin` 成功後若 `ctx.engine` 已切換到別的帳號（極少見），這份回應不寫入；該帳號下次取得狀態時，因為 `pinRev` 較新，會依 §3.3 清除舊的 `pinLocal`。這段期間若一直離線，那個帳號在這台裝置上仍接受舊 PIN（已知限制）。
+- **跨分頁倒序**：三個端點都以 §3.7 交易寫入，guard 為 `stored.pinRev == null || response.pinRev > stored.pinRev`；相等代表同一份狀態，只更新 `pinCheckedAt`。另一個分頁較早讀到、較晚寫入的舊狀態因此不會覆寫較新的 `pinId`。
+- **H2 的舊欄位清理獨立於版本比較**：只要回應通過上表的帳號核對（不論 `pinRev` 較新、相等或較舊），H2 客戶端都在同一筆交易中刪除舊的 `pinSalt` / `pinHash` 與 `legacyPinState`。從 H1 升級到 H2 不會改變 PIN，`pinRev` 通常相等，不能把清理綁在「版本較新」才執行。
 
 **套用內容**（同一筆交易）：
 
@@ -258,7 +261,7 @@ export async function checkLocalPin(pin: string, v: LocalPinVerifier): Promise<b
 2. `pinEnabled === true` 且儲存中的 `pinLocal?.pinId !== pinId` → 清除 `pinLocal`（PIN 已在其他裝置變更，或還沒建立驗證值）。
 3. `pinEnabled === true` 且儲存中有舊欄位、由舊 `pinSalt` 推導的 `pinId` 與回應的 `pinId` 不同 → `legacyPinState.retired = 'version_mismatch'`。
 4. 寫入 `pinId`、`pinRev`，`pinCheckedAt = Date.now()`。
-5. H2：刪除舊欄位與 `legacyPinState`。H1：不動舊欄位本身。
+5. H2：刪除舊欄位與 `legacyPinState`（不受第 1～4 步的版本比較影響，見上方 B 的說明）。H1：不動舊欄位本身。
 
 `isAnyLockEnabled` 改為 `ctx.state.pinEnabled || (biometricLockEnabled && passkeys.length > 0)`，**不再依賴本機有沒有雜湊**。這修正了舊邏輯「拿不到雜湊就自動關閉鎖定畫面」的問題（`main.ts` 約 730 行的 `closeLockScreen`）。
 
@@ -417,7 +420,7 @@ mutatePinMeta(
 - H1：`/api/auth/status` 已登入且有 PIN 時回應有 `pinEnabled: true`、16 字元的 `pinId`、數字 `pinRev`，且 `pinId` 等於 `shared/pinId.ts` 對資料庫 `pin_salt` 的計算結果；舊欄位仍存在（相容測試）。
 - H1：啟用 PIN 的帳號以不帶 `x-client-version` 的請求呼叫 status 時輸出 `[pin-compat] legacy-status` log，帶 `2.56.0` 時不輸出；log 內容不含使用者 id、IP、PIN 欄位（以 `vi.spyOn(console, 'log')` 驗證）。
 - H2：同上，但**沒有** `pinSalt`、`pinHash` 這兩個鍵（否定斷言），並對整份 JSON 字串比對不含資料庫中的 `pin_hash` 與 `pin_salt` 值。
-- `POST /api/auth/pin` 設定成功：回應含 `pinId`、`pinRev`；變更 PIN 後 `pinId` 改變、`pinRev` 加 1；關閉 PIN 也加 1；重置碼重設密碼清除 PIN 時加 1。H2 起不含雜湊與鹽。
+- `POST /api/auth/pin` 設定成功：回應含 `userId`、`pinId`、`pinRev`；`x-expected-user` 不符時回 409 且資料庫的 PIN 欄位與 `pin_rev` 都沒有變更；變更 PIN 後 `pinId` 改變、`pinRev` 加 1；關閉 PIN 也加 1；重置碼重設密碼清除 PIN 時加 1。H2 起不含雜湊與鹽。
 - `pin_rev`：同一毫秒內連續兩次變更（固定 `Date.now`）仍得到不同且遞增的 `pinRev`；status 回應的 `pinRev` 與 `pinEnabled` / `pinId` 取自同一列（先讀狀態、再變更 PIN，較早的回應 `pinRev` 較小）。
 - `POST /api/auth/pin/verify`：
   - 正確 PIN → 200，`userId`、`pinId` 與 status 一致，含 `pinRev`，限速計數被清除。
@@ -437,6 +440,10 @@ mutatePinMeta(
 - 伺服器狀態套用前檢查（§3.3）：
   - **首次綁定**：啟動時 `currentUser === null`，第一份狀態回應被接受、完成 `switchAccountDb` 後才寫入 PIN 狀態，且寫入的是切換後的帳號資料庫；綁定完成前送出的背景確認回應被丟棄。
   - 綁定前在鎖定畫面按 ✓：先完成綁定再呼叫 `/verify`，請求帶 `x-expected-user`。
+  - **變更 PIN 後立即離線**：`POST /api/auth/pin` 成功（即使設定視窗已關閉）→ 新 `pinId`、`pinRev` 與用新 PIN 建立的 `pinLocal` 寫入；切斷網路後鎖定，新 PIN 可解鎖、舊 PIN 不行。
+  - **關閉 PIN**：`POST /api/auth/pin` 關閉成功 → `pinId`、`pinLocal` 被清除；沒有生物辨識鎖時不再出現鎖定畫面，有則只剩 Face ID。
+  - `POST /api/auth/pin` 回應期間同分頁送出的背景 status 先回來（`pinRev` 較舊）→ 不影響 PIN 變更的寫入（不套用 `statusSeq`，以 `pinRev` 判定）。
+  - **H1 → H2 升級、PIN 未變更**：H1 已確認過的裝置（`pinRev` 已存在、保留舊欄位），升級到 H2 後收到 `pinRev` 相等的狀態回應 → 舊 `pinSalt` / `pinHash` 與 `legacyPinState` 被刪除，`pinLocal` 保留。
   - 回應的 `user.id` 與分頁帳號不同（模擬另一分頁切換帳號）→ 整份丟棄，PIN 狀態不變。
   - 請求送出後切換了 `ctx.engine` → 丟棄。
   - 同一分頁兩次請求倒序回來 → 只套用較新的 `statusSeq`。
