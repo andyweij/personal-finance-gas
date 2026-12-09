@@ -253,10 +253,11 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
     expect(isClientVersionAtLeast('', PIN_VERIFIER_MIN_CLIENT_VERSION)).toBe(false);
   });
 
-  it('H2 /api/auth/status and POST /api/auth/pin return pinId/pinRev and NEVER expose pinSalt or pinHash', async () => {
+  it('H2 /api/auth/status and POST /api/auth/pin return pinId/pinRev, NEVER expose pinSalt/pinHash, and fail closed (426) for legacy PIN clients', async () => {
     const { cookie, userId } = await setupAdmin();
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
 
-    // Before PIN enabled
+    // Before PIN enabled: legacy client (no x-client-version) still gets 200 without [pin-compat] log
     const st0 = await makeReq(app, env, '/api/auth/status', { cookie });
     expect(st0.status).toBe(200);
     const j0 = (await st0.json()) as Record<string, unknown>;
@@ -265,6 +266,7 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
     expect(j0.pinRev).toBe(0);
     expect('pinSalt' in j0).toBe(false);
     expect('pinHash' in j0).toBe(false);
+    expect(logSpy.mock.calls.filter(([tag]) => tag === '[pin-compat] blocked-legacy-status')).toHaveLength(0);
 
     // Enable PIN
     const pinRes = await makeReq(app, env, '/api/auth/pin', {
@@ -290,7 +292,49 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
     expect(pinText).not.toContain(row!.pin_salt);
     expect(pinText).not.toContain(row!.pin_hash);
 
-    // Authenticated GET /api/auth/status must NOT contain pinSalt/pinHash keys or DB values
+    // Legacy client (missing or < 2.53.0 x-client-version) with PIN enabled must fail closed with 426
+    const legacyNoVer = await makeReq(app, env, '/api/auth/status', { cookie });
+    expect(legacyNoVer.status).toBe(426);
+    const legacyNoVerText = await legacyNoVer.text();
+    const legacyNoVerJson = JSON.parse(legacyNoVerText) as Record<string, unknown>;
+    expect(legacyNoVerJson.code).toBe('CLIENT_UPDATE_REQUIRED');
+    expect(legacyNoVerJson.minVersion).toBe(PIN_VERIFIER_MIN_CLIENT_VERSION);
+    expect(legacyNoVerText).not.toContain(row!.pin_salt);
+    expect(legacyNoVerText).not.toContain(row!.pin_hash);
+
+    const legacyOldVer = await makeReq(app, env, '/api/auth/status', {
+      cookie,
+      clientVersion: '2.52.0',
+    });
+    expect(legacyOldVer.status).toBe(426);
+    const legacyOldVerJson = (await legacyOldVer.json()) as Record<string, unknown>;
+    expect(legacyOldVerJson.code).toBe('CLIENT_UPDATE_REQUIRED');
+    expect(legacyOldVerJson.minVersion).toBe(PIN_VERIFIER_MIN_CLIENT_VERSION);
+
+    const longVer = '2.50.0-' + 'x'.repeat(80);
+    const legacyLongVer = await makeReq(app, env, '/api/auth/status', {
+      cookie,
+      clientVersion: longVer,
+    });
+    expect(legacyLongVer.status).toBe(426);
+
+    const compatCalls = logSpy.mock.calls.filter(([tag]) => tag === '[pin-compat] blocked-legacy-status');
+    expect(compatCalls).toHaveLength(3);
+    expect(compatCalls[0]?.[1]).toEqual({ v: 'none' });
+    expect(compatCalls[1]?.[1]).toEqual({ v: '2.52.0' });
+    expect(compatCalls[2]?.[1]).toEqual({ v: longVer.slice(0, 32) });
+    for (const [, meta] of compatCalls) {
+      expect(Object.keys(meta as Record<string, unknown>)).toEqual(['v']);
+    }
+
+    // Modern client (>= 2.53.0) gets 200, NEVER sees pinSalt/pinHash, and emits no [pin-compat] log
+    logSpy.mockClear();
+    const minVerRes = await makeReq(app, env, '/api/auth/status', {
+      cookie,
+      clientVersion: PIN_VERIFIER_MIN_CLIENT_VERSION,
+    });
+    expect(minVerRes.status).toBe(200);
+
     const statusRes = await makeReq(app, env, '/api/auth/status', {
       cookie,
       clientVersion: '2.54.0',
@@ -305,6 +349,8 @@ describe('Pkg H1 (§5.1): shared/pinId & Worker PIN endpoints', () => {
     expect('pinHash' in statusJson).toBe(false);
     expect(statusText).not.toContain(row!.pin_salt);
     expect(statusText).not.toContain(row!.pin_hash);
+    expect(logSpy.mock.calls.filter(([tag]) => tag === '[pin-compat] blocked-legacy-status')).toHaveLength(0);
+    logSpy.mockRestore();
 
     // Change PIN and Disable PIN also never expose pinSalt or pinHash
     const changeRes = await makeReq(app, env, '/api/auth/pin', {

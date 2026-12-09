@@ -39,6 +39,7 @@ import {
   verifySessionCookie,
   verifyUserPassword,
 } from './auth';
+import { isClientVersionAtLeast, PIN_VERIFIER_MIN_CLIENT_VERSION } from '../shared/pinId';
 import {
   ensureAppSettings,
   exportFullSnapshot,
@@ -338,6 +339,22 @@ export function createApp() {
     const pinEnabled = Boolean(user.pin_enabled === 1 && user.pin_hash && user.pin_salt);
     const pinId = pinEnabled ? await computePinId(user.pin_salt!) : null;
     const pinRev = Number(user.pin_rev ?? 0);
+    if (pinEnabled) {
+      const clientVer = (c.req.header('x-client-version') || '').trim();
+      if (!isClientVersionAtLeast(clientVer, PIN_VERIFIER_MIN_CLIENT_VERSION)) {
+        // v2.54.0 (Pkg H2): fail closed for <2.53.0 clients so they keep their cached local PIN lock
+        // instead of overwriting pinHash with null and disabling the lock screen.
+        console.log('[pin-compat] blocked-legacy-status', { v: clientVer ? clientVer.slice(0, 32) : 'none' });
+        return c.json(
+          {
+            error: 'App 版本過舊，請重新整理或更新至最新版本後再試。',
+            code: 'CLIENT_UPDATE_REQUIRED',
+            minVersion: PIN_VERIFIER_MIN_CLIENT_VERSION,
+          },
+          426
+        );
+      }
+    }
 
     return c.json({
       initialized,
