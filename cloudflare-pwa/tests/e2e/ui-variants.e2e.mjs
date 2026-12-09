@@ -666,6 +666,73 @@ async function checkCashflowForecast(context, page, variant) {
   }
 }
 
+// Pkg J1 (v2.57.0): 預估股利 — the forecast card and the 持股配息月曆 show estimates derived from last year's dividend
+async function checkDividendForecast(page, variant) {
+  const editSnapshot = (mode) => page.evaluate(async (m) => {
+    const tomorrow = new Date(Date.now() + 86_400_000);
+    const next = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(tomorrow);
+    const source = `${Number(next.slice(0, 4)) - 1}${next.slice(4)}`.replace('-02-29', '-02-28');
+    const stamp = new Date().toISOString();
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('personal-finance-pwa-db');
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => resolve(request.result);
+    });
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction('kv', 'readwrite');
+      const store = transaction.objectStore('kv');
+      const get = store.get('snapshot');
+      get.onsuccess = () => {
+        const snap = get.result;
+        const keep = (list) => (list || []).filter((item) => item.id !== 'div-stock' && item.id !== 'div-stock-tx');
+        store.put({
+          ...snap,
+          assetItems: m === 'add' ? [...keep(snap.assetItems), {
+            id: 'div-stock', itemName: '股利測試股', ledgerId: 'default', majorType: '資產', subCategory: '台股', liquidity: '中',
+            currency: 'TWD', quantityOrAmount: 1000, unitPrice: 100, ticker: '9999', updateMode: '手動快照',
+            note: '', createdAt: stamp, updatedAt: stamp,
+          }] : keep(snap.assetItems),
+          stockTransactions: m === 'add' ? [...keep(snap.stockTransactions), {
+            id: 'div-stock-tx', assetId: 'div-stock', date: source, txType: 'cash_dividend', shares: 0, totalAmount: 1234, fee: 0,
+            note: '', createdAt: stamp, updatedAt: stamp,
+          }] : keep(snap.stockTransactions),
+        }, 'snapshot');
+      };
+      transaction.oncomplete = () => { db.close(); resolve(); };
+      transaction.onabort = () => { db.close(); reject(transaction.error); };
+    });
+    localStorage.setItem('finance_masked', '0');
+    return next.slice(0, 4);
+  }, mode);
+  const reload = async () => {
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.addStyleTag({ content: '#authScreen,#lockScreen,.loading-bar{display:none!important}' });
+  };
+  const classic = variant === 'classic';
+  const year = await editSnapshot('add');
+  try {
+    await reload();
+    await page.click(classic ? '#bottomNav [data-tab="assets"]' : '#simpleNav [data-simple-tab="assets"]');
+    await page.locator('#assetsForecast summary').waitFor({ state: 'visible' });
+    await page.click('#assetsForecast summary');
+    const timeline = await page.textContent('#assetsForecastTimeline');
+    check(`${variant}: forecast lists 預估股利`,
+      timeline.includes('股利測試股 股利（預估）') && timeline.includes('預估股利') && timeline.includes('不計入最低餘額') && timeline.includes('1,234'), timeline);
+
+    await page.click(classic ? '#bottomNav [data-tab="stocks"]' : '#simpleNav [data-simple-tab="stocks"]');
+    const select = page.locator('#stocksDividendCard select.div-year-select');
+    await select.waitFor({ state: 'visible' });
+    await select.selectOption(year);
+    const card = await page.textContent('#stocksDividendCard');
+    check(`${variant}: 配息月曆 shows the estimate`,
+      card.includes('含預估') && card.includes('預估') && card.includes('1,234') && card.includes('僅供參考'), card);
+    check(`${variant}: 配息月曆 draws a projected bar`, (await page.locator('#stocksDividendCard .div-bar-fill-projected').count()) > 0);
+  } finally {
+    await editSnapshot('remove');
+    await reload();
+  }
+}
+
 // v2.35.0: 現金與活存頁 — from 資產 and from a forecast warning; list → detail → back, no horizontal scroll on phones
 async function checkCashAccounts(page, variant) {
   const classic = variant === 'classic';
@@ -1292,6 +1359,7 @@ try {
     await checkPetTalk(page, 'classic');
     await checkLedgerViews(page, 'classic');
     await checkCashflowForecast(context, page, 'classic');
+    await checkDividendForecast(page, 'classic');
     await checkCashAccounts(page, 'classic');
     await checkFxConvert(page, 'classic');
     await checkAiAccountChoice(page, 'classic');
@@ -1446,6 +1514,7 @@ try {
     check('simple: home back to current month', !(await isVisible(page, 'homeCurrentMonthBtn')) && await page.textContent('#homeHeroTitle') === currentTitle);
     await checkLedgerViews(page, 'simple');
     await checkCashflowForecast(context, page, 'simple');
+    await checkDividendForecast(page, 'simple');
     await checkCashAccounts(page, 'simple');
     await checkFxConvert(page, 'simple');
     await checkAiAccountChoice(page, 'simple');
