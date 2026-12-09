@@ -252,7 +252,16 @@ export async function checkLocalPin(pin: string, v: LocalPinVerifier): Promise<b
 | `POST /api/auth/pin/verify` | 同上，請求帶 `x-expected-user`；回應的 `userId` 再核對 | 帳號不符、`ctx.engine !== requestEngine`，或鎖定畫面的條件不符（§3.5：`pinVerifySeq` 變了、鎖定畫面已關閉）。驗證不改變伺服器的 PIN 狀態，丟棄是安全的 | 依「套用內容」寫入，並依 §3.7 判定是否解鎖 |
 
 - `POST /api/auth/pin` 成功後若 `ctx.engine` 已切換到別的帳號（極少見），這份回應不寫入；該帳號下次取得狀態時，因為 `pinRev` 較新，會依 §3.3 清除舊的 `pinLocal`。這段期間若一直離線，那個帳號在這台裝置上仍接受舊 PIN（已知限制）。
-- **跨分頁倒序**：三個端點都以 §3.7 交易寫入，guard 為 `stored.pinRev == null || response.pinRev > stored.pinRev`；相等代表同一份狀態，只更新 `pinCheckedAt`。另一個分頁較早讀到、較晚寫入的舊狀態因此不會覆寫較新的 `pinId`。
+- **依 `pinRev` 比較的處理規則**（三個端點都以 §3.7 交易寫入；儲存中的 `pinRev` 為 `null` 時視為比任何回應都舊）：
+
+  | 比較結果 | `GET /api/auth/status` | `POST /api/auth/pin`（設定 / 變更）、`POST /api/auth/pin/verify` 成功 |
+  | :--- | :--- | :--- |
+  | 回應較新 | 依「套用內容」寫入 | 依「套用內容」寫入；`offlinePinEnabled !== false` 時以剛輸入的 PIN 建立 `pinLocal` |
+  | **相同，且 `pinId` 一致** | 只更新 `pinCheckedAt` | 更新 `pinCheckedAt`；**沒有相同 `pinId` 的 `pinLocal` 且 `offlinePinEnabled !== false` 時，仍以剛輸入的 PIN 補建 `pinLocal`**。例如背景 GET 先套用了同一個新版本並清除舊驗證值，稍後才到的設定 PIN 回應仍要能補建，否則改完 PIN 立即離線會無法解鎖 |
+  | 相同，但 `pinId` 不一致 | 不應發生（同一個 `pin_rev` 必定對應同一份狀態）；不寫入，重新取得狀態 | 同左 |
+  | 回應較舊 | 不寫入 | 不改 PIN 狀態、不建立 `pinLocal`（已有更新的版本）；`/verify` 的解鎖依 §3.7 判定（儲存中的 `pinId` 已不同，所以不解鎖） |
+
+  另一個分頁較早讀到、較晚寫入的舊狀態因此不會覆寫較新的 `pinId`；同版本的成功 POST 也不會因為 GET 先到而失去離線驗證值。
 - **H2 的舊欄位清理獨立於版本比較**：只要回應通過上表的帳號核對（不論 `pinRev` 較新、相等或較舊），H2 客戶端都在同一筆交易中刪除舊的 `pinSalt` / `pinHash` 與 `legacyPinState`。從 H1 升級到 H2 不會改變 PIN，`pinRev` 通常相等，不能把清理綁在「版本較新」才執行。
 
 **套用內容**（同一筆交易）：
@@ -364,11 +373,11 @@ mutatePinMeta(
 | :--- | :--- | :--- |
 | 本機比對失敗 | `verifierSalt` | `failCount = stored.failCount + 1`；達 10 次 `pinLocal = null` |
 | 本機比對成功 | `verifierSalt`＋`requireOfflineEnabled`＋儲存中的 `pinId === pinLocal.pinId` | `failCount = 0` |
-| 線上驗證成功 | 帳號檢查（§3.3）＋`pinRev` 不得比儲存中的舊 | 套用狀態；`offlinePinEnabled !== false` 時建立 `pinLocal`（已有相同 `pinId` 的不覆寫） |
+| 線上驗證成功 | 帳號檢查（§3.3）＋`pinRev` 不得比儲存中的舊；相同時 `pinId` 必須一致 | 依 §3.3 的 `pinRev` 比較表：較新時套用狀態；較新或相同時，`offlinePinEnabled !== false` 且沒有相同 `pinId` 的 `pinLocal` 就建立（已有的不覆寫） |
 | 設定 / 變更 PIN 成功 | 同上 | 同上 |
 | 舊欄位轉換成功 / 失敗 | 見 §3.4 | 見 §3.4 |
 | 關閉離線 PIN | 無 | 同一筆交易寫入 `offlinePinEnabled = false`、`pinLocal = null` |
-| 套用伺服器狀態（§3.3） | `pinRev` 較新（相等只更新 `pinCheckedAt`） | 依 §3.3 規則 |
+| 套用伺服器狀態（§3.3，GET） | `pinRev` 較新（相等只更新 `pinCheckedAt`） | 依 §3.3 規則 |
 
 **解鎖必須以交易結果為準**：`mutatePinMeta` 回傳 `{ applied, unlock, meta }`，`unlock` 在交易內依**儲存中的狀態**決定，呼叫端只有 `unlock === true` 才關閉鎖定畫面；否則依回傳的 `meta` 重新顯示鎖定畫面（例如「設定已在其他分頁變更，請重新輸入」）。
 
@@ -448,6 +457,9 @@ mutatePinMeta(
   - 請求送出後切換了 `ctx.engine` → 丟棄。
   - 同一分頁兩次請求倒序回來 → 只套用較新的 `statusSeq`。
   - **跨分頁倒序**：兩個 `LocalDb` 實例，B 先寫入 `pinRev = 2` 的新 `pinId`，A 再以 `pinRev = 1` 的舊 `pinId` 套用（模擬較早讀到舊資料、較晚完成）→ 不覆寫。
+  - **GET 先收到與 POST 相同的新版本**：變更 PIN 後，背景 GET 先回來並套用 `pinRev = 2`（清除舊 `pinLocal`），之後 `POST /api/auth/pin` 的成功回應（同為 `pinRev = 2`、`pinId` 相同）才到 → 補建 `pinLocal`；切斷網路後新 PIN 可解鎖。`/verify` 成功回應遇到同版本時同樣補建。
+  - 同版本的 GET 回應在已有 `pinLocal` 時不改動它，只更新 `pinCheckedAt`；同版本但 `pinId` 不一致 → 不寫入並重新取得狀態。
+  - `offlinePinEnabled=false` 時，同版本的成功 POST 不補建 `pinLocal`。
   - `pinEnabled=false` 且裝置啟用生物辨識鎖 → 鎖定畫面維持，PIN 鍵盤隱藏、Face ID 與主密碼按鈕顯示；沒有生物辨識鎖 → 關閉鎖定畫面。`PIN_NOT_ENABLED` 回應同樣驗證。
 - 舊欄位轉換（§3.4）：
   - 離線、只有舊欄位、`pinId` 為 `null`：成功 → 建立 `pinLocal`（`pinId` 由舊鹽推導），頂層 `pinId` 同值、`pinRev` 仍為 `null`，`legacyPinState.retired === 'converted'`。
