@@ -1,7 +1,10 @@
 import { computeDividendCalendar } from '../../../shared/analytics';
-import { aggregatePeriodMetrics, filterCashFlowsByLedgerScope, isStockAsset } from '../../../shared/calculations';
+import {
+  aggregatePeriodMetrics, computeAssetEffectiveShares, filterCashFlowsByLedgerScope, isStockAsset,
+} from '../../../shared/calculations';
 import { todayInTimeZone } from '../../../shared/dates';
 import { addYearsYmd, projectDividends } from '../../../shared/dividendForecast';
+import { taiwanStockCode, type UpcomingExDateResponse } from '../../../shared/dividendSchedule';
 import { fmtMoney, fmtPct, fmtRaw } from './helpers';
 import { getActiveLedgers } from './ledgerUi';
 import type { UiContext } from './state';
@@ -16,6 +19,101 @@ function estimateMonthlyConsumptionTwd(ctx: UiContext, year: number): number {
   if (distinctMonths <= 0) return 0;
   const metrics = aggregatePeriodMetrics(yearLogs, 0, false);
   return Math.round(metrics.totalConsumption / distinctMonths);
+}
+
+/** Pkg J2: 近期除息（唯讀端點；離線或失敗時整區不顯示）。10 分鐘內重複渲染用快取。 */
+const EX_DATE_CACHE_MS = 10 * 60 * 1000;
+const PROXY_DOC_URL = 'https://github.com/andyweij/personal-finance-gas/blob/main/cloudflare-pwa/docs/TWSE_MIS_PROXY.md';
+let exDateCache: { at: number; userKey: string; data: UpcomingExDateResponse } | null = null;
+let exDateInflight: Promise<UpcomingExDateResponse | null> | null = null;
+
+async function loadUpcomingExDates(userKey: string): Promise<UpcomingExDateResponse | null> {
+  if (exDateCache && exDateCache.userKey === userKey && Date.now() - exDateCache.at < EX_DATE_CACHE_MS) return exDateCache.data;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+  exDateInflight ??= (async () => {
+    try {
+      const res = await fetch('/api/dividend-schedule', { credentials: 'same-origin' });
+      if (!res.ok) return null;
+      const data = (await res.json()) as UpcomingExDateResponse;
+      if (!Array.isArray(data?.items)) return null;
+      exDateCache = { at: Date.now(), userKey, data };
+      return data;
+    } catch {
+      return null;
+    } finally {
+      exDateInflight = null;
+    }
+  })();
+  return exDateInflight;
+}
+
+function fillUpcomingExDates(ctx: UiContext, box: HTMLElement, data: UpcomingExDateResponse): void {
+  const snap = ctx.engine.getSnapshot();
+  const masked = ctx.state.masked;
+  const assets = snap.assetItems.filter((a) => isStockAsset(a) && !!taiwanStockCode(a.ticker));
+  const nameOf = (code: string) => assets.find((a) => taiwanStockCode(a.ticker) === code)?.itemName || code;
+  const sharesOf = (code: string) => assets
+    .filter((a) => taiwanStockCode(a.ticker) === code)
+    .reduce((sum, a) => sum + computeAssetEffectiveShares(a, snap.stockTransactions || []), 0);
+  const missingTpex = data.holdsTaiwanStocks && !data.tpexDataPresent;
+  const items = data.items.filter((item) => sharesOf(item.code) > 0);
+  box.replaceChildren();
+  if (!items.length && !missingTpex) {
+    box.style.display = 'none';
+    return;
+  }
+  box.style.display = '';
+  const head = document.createElement('div');
+  head.className = 'nw-detail-head';
+  const title = document.createElement('strong');
+  title.textContent = '近期除息（未來 30 天）';
+  head.appendChild(title);
+  box.appendChild(head);
+  if (!items.length) {
+    const none = document.createElement('div');
+    none.className = 'muted';
+    none.style.fontSize = '12px';
+    none.textContent = '未來 30 天沒有你持有的股票除息公告';
+    box.appendChild(none);
+  }
+  const list = document.createElement('div');
+  list.className = 'div-detail-list';
+  for (const item of items) {
+    const shares = sharesOf(item.code);
+    const row = document.createElement('div');
+    row.className = 'div-detail-row';
+    const left = document.createElement('div');
+    const name = document.createElement('div');
+    name.style.fontWeight = '600';
+    name.textContent = `${nameOf(item.code)} (${item.code})`;
+    const meta = document.createElement('div');
+    meta.className = 'muted';
+    meta.style.fontSize = '11px';
+    meta.textContent = `${item.exDate.slice(5).replace('-', '/')} 除息 · ${
+      item.cashPerShare === null ? '尚未公告' : `每股 ${item.cashPerShare} 元（稅前）`}`;
+    left.appendChild(name);
+    left.appendChild(meta);
+    const amt = document.createElement('strong');
+    amt.style.color = 'var(--text-muted)';
+    amt.textContent = item.cashPerShare === null ? '--' : `約 ${fmtMoney(Math.round(item.cashPerShare * shares), masked)}`;
+    row.appendChild(left);
+    row.appendChild(amt);
+    list.appendChild(row);
+  }
+  box.appendChild(list);
+  if (missingTpex) {
+    const note = document.createElement('div');
+    note.className = 'muted';
+    note.style.cssText = 'font-size:11px;margin-top:6px';
+    note.append('上櫃股票的除息資料需要設定證交所轉接服務，');
+    const link = document.createElement('a');
+    link.href = PROXY_DOC_URL;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = '查看設定說明';
+    note.appendChild(link);
+    box.appendChild(note);
+  }
 }
 
 export function renderDividendCalendarCard(ctx: UiContext, container: HTMLElement): void {
@@ -98,6 +196,16 @@ export function renderDividendCalendarCard(ctx: UiContext, container: HTMLElemen
   head.appendChild(titleWrap);
   head.appendChild(yearSel);
   container.appendChild(head);
+
+  // Pkg J2: 近期除息（非同步；離線或失敗時不顯示，不影響其他內容）
+  const exBox = document.createElement('div');
+  exBox.className = 'nw-detail-strip tnum';
+  exBox.style.cssText = 'display:none;margin-bottom:10px';
+  container.appendChild(exBox);
+  const userKey = String(ctx.state.currentUser?.id ?? '');
+  void loadUpcomingExDates(userKey).then((data) => {
+    if (data && exBox.isConnected) fillUpcomingExDates(ctx, exBox, data);
+  });
 
   // KPI strip
   const kpiRow = document.createElement('div');

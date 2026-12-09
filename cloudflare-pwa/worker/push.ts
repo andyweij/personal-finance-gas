@@ -4,13 +4,16 @@
  */
 import { buildUpcomingObligations } from '../shared/cashflowForecast';
 import { computeBudgetUsage } from '../shared/budget';
-import { aggregatePeriodMetrics, computeSinkingReserveForMonth, getEffectiveLedgerId } from '../shared/calculations';
+import {
+  aggregatePeriodMetrics, computeAssetEffectiveShares, computeSinkingReserveForMonth, getEffectiveLedgerId, isStockAsset,
+} from '../shared/calculations';
 import { APP_TIMEZONE, CASHFLOW_TYPES, DEFAULT_LEDGER_ID, DEFAULT_MONTHLY_DAILY_BUDGET, DEFAULT_USD_TWD_RATE } from '../shared/constants';
-import { getDatePartsInTimeZone } from '../shared/dates';
+import { addDaysYmd, getDatePartsInTimeZone } from '../shared/dates';
 import {
   budgetAlertLevel,
   budgetAlertPayload,
   collectBillAlerts,
+  collectExDividendAlerts,
   collectSubscriptionTrialAlerts,
   collectTimeDepositAlerts,
   dailyReminderPayload,
@@ -26,9 +29,10 @@ import {
   type PushPrefs,
 } from '../shared/pushNotifications';
 import { countD1Queries } from './d1Budget';
+import { normalizeMarketTicker } from './market';
 import {
   mapAppSettingsRow, mapAssetRow, mapCashFlowRow, mapInstallmentPlanRow, mapRecurringRow,
-  mapSavingsAdjustmentRow, mapSinkingRow,
+  mapSavingsAdjustmentRow, mapSinkingRow, mapStockTransactionRow,
 } from './sync';
 import {
   base64UrlEncode,
@@ -205,14 +209,16 @@ export async function deliverPush(
 
 async function readReminderData(
   db: D1Database, userId: string, today: { ymd: string; yearMonth: string }, dayStartIso: string, billDate: string,
-  daily: boolean, budget: boolean, bills: boolean
+  daily: boolean, budget: boolean, bills: boolean, exDates: ExDateRow[] = []
 ) {
   // Card debt can include older unpaid purchases and payments. Keep every entry since each card's balance anchor.
   const cardLinked = (accountExpr: string, dateExpr: string) => `EXISTS (
     SELECT 1 FROM asset_items a WHERE a.user_id = ? AND a.id = ${accountExpr}
       AND a.is_credit_card = 1 AND a.deleted_at IS NULL AND (${dateExpr} >= a.balance_anchor_date OR a.balance_anchor_date IS NULL)
   )`;
-  const [settingsRows, cashflowRows, sinkingRows, assetRows, recurringRows, installmentRows, adjustmentRows, dailyRows] =
+  // Pkg J2: 明天有除息的公告時才讀持股與交易（同一個 batch，+0 個 D1 查詢）；沒有公告時兩條都回傳空結果
+  const withExDates = Number(bills && exDates.length > 0);
+  const [settingsRows, cashflowRows, sinkingRows, assetRows, recurringRows, installmentRows, adjustmentRows, dailyRows, stockRows, stockTxRows] =
     await db.batch<Record<string, unknown>>([
       db.prepare('SELECT * FROM app_settings WHERE user_id = ? AND ?').bind(userId, Number(budget || bills)),
       db.prepare(`SELECT c.* FROM cashflow_logs c WHERE c.user_id = ? AND c.deleted_at IS NULL AND (
@@ -235,6 +241,9 @@ async function readReminderData(
         AND ${cardLinked('s.account_id', 's.date')}`).bind(userId, Number(bills), userId),
       db.prepare(`SELECT 1 AS hit FROM cashflow_logs WHERE ? AND (user_id = ? OR updated_by = ?) AND ${DAY_ENTRY_FILTER} LIMIT 1`)
         .bind(Number(daily), userId, userId, today.ymd, dayStartIso),
+      db.prepare(`SELECT * FROM asset_items WHERE user_id = ? AND deleted_at IS NULL AND ? AND major_type = '資產'
+        AND COALESCE(is_watchlist, 0) = 0 AND COALESCE(ticker, '') != ''`).bind(userId, withExDates),
+      db.prepare('SELECT * FROM stock_transactions WHERE user_id = ? AND deleted_at IS NULL AND ?').bind(userId, withExDates),
     ]);
   const settings = mapAppSettingsRow(settingsRows.results[0] ?? {
     monthly_daily_budget: DEFAULT_MONTHLY_DAILY_BUDGET, usd_twd_rate: DEFAULT_USD_TWD_RATE,
@@ -262,9 +271,51 @@ async function readReminderData(
         ...collectBillAlerts(obligations, billDate),
         ...collectTimeDepositAlerts(assetItems, billDate),
         ...collectSubscriptionTrialAlerts(recurringItems, billDate),
+        ...collectExDividendAlerts(exDividendHoldings(stockRows.results, stockTxRows.results, exDates), billDate),
       ]
     : [];
   return { logged: dailyRows.results.length > 0, level, alerts };
+}
+
+interface ExDateRow {
+  code: string;
+  ex_date: string;
+  cash_per_share: number | null;
+}
+
+/** 使用者持有、且有除息公告的台股（上市、上櫃代號不重複，用代號比對即可）。 */
+function exDividendHoldings(
+  assetRows: Array<Record<string, unknown>>, txRows: Array<Record<string, unknown>>, exDates: ExDateRow[]
+) {
+  if (!exDates.length || !assetRows.length) return [];
+  const assets = assetRows.map(mapAssetRow).filter(isStockAsset);
+  const transactions = txRows.map(mapStockTransactionRow);
+  const byCode = new Map<string, { name: string; shares: number }>();
+  for (const asset of assets) {
+    const norm = normalizeMarketTicker(asset.ticker, { subCategory: asset.subCategory, currency: asset.currency });
+    if (norm?.market !== 'TW') continue;
+    const entry = byCode.get(norm.code) || { name: asset.itemName, shares: 0 };
+    entry.shares += computeAssetEffectiveShares(asset, transactions);
+    byCode.set(norm.code, entry);
+  }
+  return exDates.flatMap((row) => {
+    const held = byCode.get(row.code);
+    return held ? [{ code: row.code, name: held.name, shares: held.shares, exDate: row.ex_date, cashPerShare: row.cash_per_share }] : [];
+  });
+}
+
+/** 明天除息的全市場公告。整次排程只查一次（+1 個 D1 查詢）；資料表尚未建立或查詢失敗時視為沒有公告。 */
+async function readTomorrowExDates(db: D1Database, billDate: string): Promise<ExDateRow[]> {
+  try {
+    const res = await db.prepare('SELECT code, ex_date, cash_per_share FROM dividend_schedule WHERE ex_date = ?')
+      .bind(addDaysYmd(billDate, 1)).all<ExDateRow>();
+    return res.results || [];
+  } catch (error) {
+    if (!(error instanceof Error && /no such table.*dividend_schedule/i.test(error.message))) {
+      console.error('[push] dividend schedule read failed:', error);
+    }
+    return [];
+  }
 }
 
 export interface PushRunSummary {
@@ -326,6 +377,9 @@ export async function runPushNotifications(
     rows = await eligibleSubscriptions(db, hour, today.ymd, budgetHour, false);
   }
   summary.subscriptions = rows.results.length;
+  // 除息提醒：+1 個 D1 查詢（每次執行），每位使用者 +0（持股與交易放進原本的 batch）。預算不夠時略過這個提醒。
+  const exDates = billHour && rows.results.some((sub) => sub.bill_alert) && counter.used() + 2 <= d1Budget
+    ? await readTomorrowExDates(db, billDate) : [];
   const byUser = new Map<string, PushSubscriptionRow[]>();
   for (const sub of rows.results) {
     const list = byUser.get(sub.user_id) || [];
@@ -349,7 +403,7 @@ export async function runPushNotifications(
     let data: Awaited<ReturnType<typeof readReminderData>>;
     try {
       data = await readReminderData(db, userId, today, dayStartIso, billDate,
-        devices.some((d) => d.daily), devices.some((d) => d.budget), devices.some((d) => d.bills));
+        devices.some((d) => d.daily), devices.some((d) => d.budget), devices.some((d) => d.bills), exDates);
     } catch (error) {
       console.error('[push] reminder data read failed:', userId, error);
       continue;

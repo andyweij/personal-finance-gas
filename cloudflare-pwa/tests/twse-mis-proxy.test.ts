@@ -234,3 +234,61 @@ describe('沒有成交價時用最佳買價（v2.44.1）', () => {
     expect(await fetchStockQuote('1101', fetchImpl, TW_HINT, circuit)).toEqual({ price: 27, previousClose: 30 });
   });
 });
+
+describe('中繼指令碼 dataset 模式（v2.58.0，Pkg J2）', () => {
+  async function loadProxy(fetchResult: { status: number; body: string } | Error) {
+    const { readFileSync } = await import('node:fs');
+    const vm = await import('node:vm');
+    const fetched: Array<{ url: string; options: Record<string, unknown> }> = [];
+    const store = new Map<string, string>();
+    const sandbox: Record<string, unknown> = {
+      PropertiesService: { getScriptProperties: () => ({ getProperty: () => 'k'.repeat(32) }) },
+      CacheService: { getScriptCache: () => ({ get: (k: string) => store.get(k) ?? null, put: (k: string, v: string) => void store.set(k, v) }) },
+      ContentService: {
+        MimeType: { JSON: 'json' },
+        createTextOutput: (text: string) => ({ getContent: () => text, setMimeType: () => ({ getContent: () => text }) }),
+      },
+      UrlFetchApp: {
+        fetch: (url: string, options: Record<string, unknown>) => {
+          fetched.push({ url, options });
+          if (fetchResult instanceof Error) throw fetchResult;
+          return { getResponseCode: () => fetchResult.status, getContentText: () => fetchResult.body };
+        },
+      },
+      Utilities: { base64EncodeWebSafe: () => 'x', computeDigest: () => [], DigestAlgorithm: { SHA_256: 0 }, Charset: { UTF_8: 0 } },
+      Logger: { log: () => {} },
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(readFileSync(new URL('../scripts/twse-mis-proxy.gs', import.meta.url), 'utf8'), sandbox);
+    const call = (parameter: Record<string, string>) =>
+      JSON.parse(((sandbox.doGet as (e: unknown) => { getContent(): string })({ parameter }).getContent()) || 'null');
+    return { call, fetched };
+  }
+  const key = 'k'.repeat(32);
+
+  it('固定網址、不跟隨轉址、原樣回傳 JSON 陣列', async () => {
+    const rows = [{ SecuritiesCompanyCode: '6488' }];
+    const { call, fetched } = await loadProxy({ status: 200, body: JSON.stringify(rows) });
+    expect(call({ key, dataset: 'tpex_exright_prepost' })).toEqual(rows);
+    expect(fetched).toHaveLength(1);
+    expect(fetched[0].url).toBe('https://www.tpex.org.tw/openapi/v1/tpex_exright_prepost');
+    expect(fetched[0].options.followRedirects).toBe(false);
+  });
+
+  it('白名單以外的 dataset、錯誤金鑰一律拒絕，不發出請求', async () => {
+    const { call, fetched } = await loadProxy({ status: 200, body: '[]' });
+    expect(call({ key, dataset: 'https://evil.example.com' })).toEqual({ ok: false, error: 'bad_request' });
+    expect(call({ key, dataset: 'constructor' })).toEqual({ ok: false, error: 'bad_request' });
+    expect(call({ key: 'wrong', dataset: 'tpex_exright_prepost' })).toEqual({ ok: false, error: 'unauthorized' });
+    expect(fetched).toHaveLength(0);
+  });
+
+  it('上游轉址、非陣列或連線錯誤時回報 ok:false', async () => {
+    expect(await (await loadProxy({ status: 302, body: '' })).call({ key, dataset: 'tpex_exright_prepost' }))
+      .toEqual({ ok: false, error: 'upstream_http_302' });
+    expect(await (await loadProxy({ status: 200, body: '{"a":1}' })).call({ key, dataset: 'tpex_exright_prepost' }))
+      .toEqual({ ok: false, error: 'upstream_invalid_json' });
+    expect(await (await loadProxy(new Error('boom'))).call({ key, dataset: 'tpex_exright_prepost' }))
+      .toEqual({ ok: false, error: 'upstream_error' });
+  });
+});

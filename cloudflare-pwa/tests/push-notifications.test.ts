@@ -8,6 +8,7 @@ import {
   budgetAlertLevel,
   budgetAlertPayload,
   collectBillAlerts,
+  collectExDividendAlerts,
   collectTimeDepositAlerts,
   isBillAlertHour,
   readBillAlertHistory,
@@ -59,6 +60,23 @@ function fakePushService(status = 201) {
   }) as unknown as typeof fetch;
   return { calls, impl };
 }
+
+describe('collectExDividendAlerts（Pkg J2）', () => {
+  const holding = { code: '2330', name: '台積電', shares: 1500, exDate: '2026-12-10', cashPerShare: 7 as number | null };
+  it('只在除息日前一天產生，內容含代號、持股與稅前金額；未公告時不附金額', () => {
+    const [alert] = collectExDividendAlerts([holding], '2026-12-09');
+    expect(alert.key).toBe('exd:2330:2026-12-10');
+    expect(alert.payload.body).toBe('「台積電」（2330）明天除息，目前持有 1,500 股，每股 7 元（稅前），約 10,500 元');
+    expect(collectExDividendAlerts([{ ...holding, cashPerShare: null }], '2026-12-09')[0].payload.body)
+      .toBe('「台積電」（2330）明天除息，目前持有 1,500 股');
+    expect(collectExDividendAlerts([holding], '2026-12-08')).toEqual([]);
+    expect(collectExDividendAlerts([holding], '2026-12-10')).toEqual([]);
+    expect(collectExDividendAlerts([{ ...holding, shares: 0 }], '2026-12-09')).toEqual([]);
+  });
+  it('去重鍵 exd 會保留在送出紀錄中', () => {
+    expect(readBillAlertHistory('{"exd:2330:2026-12-10":"2026-12-09"}', '2026-12-09').size).toBe(1);
+  });
+});
 
 describe('push rules', () => {
   it('normalizes preferences', () => {
@@ -210,6 +228,25 @@ describe('push API and hourly run', () => {
   it('requires sign-in', async () => {
     cookie = '';
     expect((await call('GET', '/api/push/config')).status).toBe(401);
+  });
+
+  it('Pkg J2: GET /api/dividend-schedule 只回傳自己持有的台股，需要登入', async () => {
+    const owner = await userId();
+    for (const [id, ticker, sub] of [['a', '2330', '台股'], ['b', '6488.TWO', '台股'], ['c', 'VOO', '美股/ETF']]) {
+      await db.prepare(`INSERT INTO asset_items (user_id, id, major_type, sub_category, item_name, ticker, quantity_or_amount, unit_price,
+        currency, created_at, updated_at) VALUES (?, ?, '資產', ?, ?, ?, 100, 1, ?, ?, ?)`)
+        .bind(owner, id, sub, ticker, ticker, sub === '台股' ? 'TWD' : 'USD', stamp, stamp).run();
+    }
+    for (const [code, date, source] of [['2330', '2099-01-01', 'twse'], ['6488', '2099-01-02', 'tpex'], ['1101', '2099-01-02', 'twse']]) {
+      await db.prepare('INSERT INTO dividend_schedule VALUES (?, ?, ?, 1.5, ?)').bind(code, date, source, stamp).run();
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    await db.prepare("INSERT INTO dividend_schedule VALUES ('2330', ?, 'twse', 2, ?)").bind(today, stamp).run();
+    const body = await (await call('GET', '/api/dividend-schedule')).json() as { items: Array<{ code: string }>; tpexDataPresent: boolean; holdsTaiwanStocks: boolean };
+    expect(body.items.map((i) => i.code)).toEqual(['2330']); // 2099 年的不在 30 天內、1101 未持有
+    expect(body).toMatchObject({ tpexDataPresent: true, holdsTaiwanStocks: true });
+    cookie = '';
+    expect((await call('GET', '/api/dividend-schedule')).status).toBe(401);
   });
 
   it('subscribes, reads, updates, tests and unsubscribes a device', async () => {
@@ -395,6 +432,49 @@ describe('push API and hourly run', () => {
     expect(JSON.parse(row!.sent_alerts_json)).toEqual({
       'sink:due:2026-12': '2026-12-04', 'rec:yearly:2026-12-11:-7': '2026-12-04',
     });
+  });
+
+  it('Pkg J2: 除息前一天推播一次，只通知持有的股票，且不增加每位使用者的 D1 查詢', async () => {
+    const owner = await userId();
+    const addStock = (id: string, ticker: string, name: string, shares: number, extra = '') =>
+      db.prepare(`INSERT INTO asset_items (user_id, id, major_type, sub_category, item_name, ticker, quantity_or_amount, unit_price,
+        currency, is_watchlist, created_at, updated_at) VALUES (?, ?, '資產', '台股', ?, ?, ?, 100, 'TWD', ?, ?, ?)`)
+        .bind(owner, id, name, ticker, shares, extra ? 1 : 0, stamp, stamp).run();
+    await addStock('s1', '2330', '台積電', 1000);
+    await addStock('s2', '2317.TW', '鴻海', 500);
+    await addStock('s3', '2412', '中華電', 200, 'watch');   // 觀察清單不通知
+    await db.prepare(`INSERT INTO stock_transactions (user_id, id, asset_id, date, tx_type, shares, total_amount, fee, note, created_at, updated_at)
+      VALUES (?, 'b1', 's1', '2026-12-01', 'buy', 500, 0, 0, '', ?, ?)`).bind(owner, stamp, stamp).run();
+    for (const [code, date, cash] of [['2330', '2026-12-10', 7], ['2317', '2026-12-10', null], ['2412', '2026-12-10', 3], ['1101', '2026-12-10', 1], ['2330', '2026-12-11', 7]] as const) {
+      await db.prepare("INSERT INTO dividend_schedule VALUES (?, ?, 'twse', ?, ?)").bind(code, date, cash, stamp).run();
+    }
+    const sub = await makeSubscription('https://push.example.test/exd');
+    await call('POST', '/api/push/subscription', { subscription: sub, prefs: { dailyReminder: false, budgetAlert: false } });
+    const service = fakePushService();
+    const options = { fetchImpl: service.impl, timeZone: TZ };
+
+    expect((await runPushNotifications(db, pushKeys(), morning(8), options)).billSent).toBe(0);
+    const first = await runPushNotifications(db, pushKeys(), morning(9), options);
+    expect(first.billSent).toBe(2); // 2330 與 2317；觀察清單與未持有的不通知
+    expect((await runPushNotifications(db, pushKeys(), morning(9, 10), options)).billSent).toBe(0); // 同一檔只推一次
+    const row = await db.prepare('SELECT sent_alerts_json FROM push_subscriptions').first<{ sent_alerts_json: string }>();
+    expect(JSON.parse(row!.sent_alerts_json)).toEqual({ 'exd:2330:2026-12-10': '2026-12-09', 'exd:2317:2026-12-10': '2026-12-09' });
+    // 沒有明天除息的公告時，不讀持股（查詢數與沒有這個功能時相同）
+    const idle = await runPushNotifications(db, pushKeys(), morning(20), options);
+    expect(idle.billSent).toBe(0);
+    expect(idle.d1Queries).toBeLessThanOrEqual(3);
+  });
+
+  it('Pkg J2: 尚未套用 0041（沒有 dividend_schedule 表）時，其他帳單提醒照常運作', async () => {
+    await db.prepare('DROP TABLE dividend_schedule').run();
+    const owner = await userId();
+    await db.prepare(`INSERT INTO asset_items (user_id, id, major_type, sub_category, item_name, quantity_or_amount, unit_price,
+      td_start_date, td_term_months, created_at, updated_at)
+      VALUES (?, 'td', '資產', '定存/現金', '台銀定存', 300000, 1, '2026-06-11', 6, ?, ?)`).bind(owner, stamp, stamp).run();
+    const sub = await makeSubscription('https://push.example.test/old-schema');
+    await call('POST', '/api/push/subscription', { subscription: sub, prefs: { dailyReminder: false, budgetAlert: false } });
+    const service = fakePushService();
+    expect((await runPushNotifications(db, pushKeys(), morning(4), { fetchImpl: service.impl, timeZone: TZ })).billSent).toBe(1);
   });
 
   it('v2.34.0: alerts a time deposit 7 days before and on its maturity date, without account numbers', async () => {

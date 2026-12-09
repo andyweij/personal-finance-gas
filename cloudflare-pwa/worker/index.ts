@@ -141,6 +141,7 @@ import {
   sanitizeLedgerQuestion,
 } from '../shared/aiLedgerQuery';
 import { todayInTimeZone } from '../shared/dates';
+import { loadUpcomingExDatesForUser } from './dividendSchedule';
 import {
   affordabilityPrompt, GEMINI_AFFORDABILITY_SCHEMA, parseAffordabilityAdvice, sanitizeAffordabilityAdviceRequest,
 } from '../shared/aiAffordability';
@@ -1273,6 +1274,12 @@ export function createApp() {
     if (typeof endpoint !== 'string' || !endpoint || endpoint.length > 1024) throw new Error('缺少推播訂閱的網址。');
     return endpoint;
   };
+
+  // Pkg J2: 使用者持有的台股在未來 30 天的除息預告（唯讀；代號由伺服器依帳號的持股決定，不經網址參數）
+  app.get('/api/dividend-schedule', requireAuth, async (c) => {
+    const user = c.get('authUser');
+    return c.json(await loadUpcomingExDatesForUser(c.env.DB, user.id, todayInTimeZone(c.env.APP_TIMEZONE?.trim() || undefined)));
+  });
 
   // Public key for PushManager.subscribe(); `available: false` until the VAPID secrets are set
   app.get('/api/push/config', requireAuth, (c) => {

@@ -200,6 +200,36 @@ export function collectSubscriptionTrialAlerts(
   return alerts;
 }
 
+export interface ExDividendHolding {
+  code: string;
+  name: string;
+  /** 目前持股（同代號的多筆資產已合併） */
+  shares: number;
+  exDate: string;
+  /** 稅前每股現金股利；null = 尚未公告 */
+  cashPerShare: number | null;
+}
+
+/**
+ * Pkg J2 §4.5: 除息提醒：除息日前一天推播一次（去重鍵 exd:<代號>:<除息日>）。
+ * 依 SDD，內容含代號、名稱與目前持股，有公告金額時另附「每股 X 元（稅前），約 Y 元」。
+ */
+export function collectExDividendAlerts(holdings: ExDividendHolding[], today: string): BillAlert[] {
+  const tomorrow = addDaysYmd(today, 1);
+  const alerts: BillAlert[] = [];
+  for (const h of holdings) {
+    if (h.exDate !== tomorrow || !(h.shares > 0)) continue;
+    const key = `exd:${h.code}:${h.exDate}`;
+    const shares = Math.round(h.shares * 10_000) / 10_000;
+    const amount = h.cashPerShare && h.cashPerShare > 0
+      ? `，每股 ${h.cashPerShare} 元（稅前），約 ${Math.round(h.cashPerShare * h.shares).toLocaleString('en-US')} 元`
+      : '';
+    const body = `${lockScreenName(h.name, h.code)}（${h.code}）明天除息，目前持有 ${shares.toLocaleString('en-US')} 股${amount}`;
+    alerts.push({ key, payload: { title: '除息提醒', body, tag: key, url: '/' } });
+  }
+  return alerts;
+}
+
 /** Discard stale or malformed entries before reading or persisting a device's delivery history. */
 export function readBillAlertHistory(raw: string | undefined, today: string): Map<string, string> {
   const earliest = addDaysYmd(today, -45);
@@ -207,7 +237,7 @@ export function readBillAlertHistory(raw: string | undefined, today: string): Ma
     const value: unknown = JSON.parse(raw || '{}');
     if (!value || typeof value !== 'object' || Array.isArray(value)) return new Map();
     return new Map(Object.entries(value).filter(([key, date]) =>
-      /^(cc|sink|rec|td|trial):/.test(key) && typeof date === 'string'
+      /^(cc|sink|rec|td|trial|exd):/.test(key) && typeof date === 'string'
       && /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= earliest && date <= today
     ));
   } catch {

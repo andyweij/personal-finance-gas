@@ -74,6 +74,16 @@ secret 設定後立即生效，不用重新部署。如果還沒部署 v2.44.0�
 - 若出現 `reason=proxy_unauthorized`：兩邊的金鑰不一致。
 - 若出現 `reason=proxy_upstream_http_…`：Google 這邊連證交所失敗，台股會自動改用 Yahoo。
 
+## 上櫃除權息預告（v2.58.0，Pkg J2）
+
+同一個中繼也負責抓櫃買中心（TPEx）的除權息預告，因為 `www.tpex.org.tw` 同樣擋 Cloudflare Workers。Worker 每天台北 06:00 帶 `dataset=tpex_exright_prepost` 呼叫一次。
+
+- **要重新部署 Apps Script 才會生效**：到 Apps Script「部署 → 管理部署作業 → 編輯 → 新版本」，貼上最新的 `scripts/twse-mis-proxy.gs`。網址與金鑰不變。
+- **沒有重新部署時**：舊版中繼不認得 `dataset`，Worker 視為「不支援上櫃」；上市的除息資料與即時報價都不受影響。
+- **沒有設定中繼時**：不抓上櫃，股票頁的「近期除息」會註明上櫃股票需要設定這個轉接服務。
+- **安全**：`dataset` 只接受白名單裡的固定網址（目前只有櫃買中心除權息預告），不跟隨轉址，不能當通用代理。
+- 在 Apps Script 編輯器執行 `testProxy()`，執行記錄的後半段會顯示 TPEx 預告表的開頭，可用來確認連線。
+
 ## 安全與額度
 
 - **網址與金鑰都存成 Worker secret**：不放在 `wrangler.toml`，也不送到前端。Worker 日誌只記錄原因，不記錄請求網址。
