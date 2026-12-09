@@ -32,7 +32,7 @@ const OVERSEAS_DETAIL_RE =
 const US_WITHHOLDING_30_RE = /美國預扣|預扣\s*30%|30%\s*預扣|withhold(?:ing)?\s*30%/i;
 
 const TW_TICKER_RE = /^(?:\d{4,6}[A-Z]?)(?:\.(?:TW|TWO))?$|\.(?:TW|TWO)$/i;
-const US_TICKER_RE = /^[A-Z]{1,5}(?:[.-][A-Z])?$/;
+const US_TICKER_RE = /^[A-Z]{1,5}(?:[.-][A-Z])?$/i;
 const TW_ETF_TICKER_RE = /^00\d{2,4}[A-Z]?(?:\.(?:TW|TWO))?$/i;
 const KY_NAME_RE = /(?:^|[\s(（-])KY(?:$|[\s)）])/i;
 
@@ -188,6 +188,29 @@ export function isEmptyTaxProfile(profile: TaxProfile | null | undefined): boole
 }
 
 /**
+ * 決定開啟試算彈窗時的預設所得年度：
+ * 1. 若呼叫端有指定 initialYear（如 4–5 月報稅季橫幅指定去年），優先採用；
+ * 2. 若舊設定有存 incomeYear，僅在不早於 currentYear - 1 且不晚於 currentYear 時採用，避免跨年卡在舊年度；
+ * 3. 其餘預設為今年。
+ */
+export function resolveInitialTaxIncomeYear(
+  currentYear: number,
+  initialYear?: number | null,
+  savedIncomeYear?: number | null
+): number {
+  if (typeof initialYear === 'number' && Number.isInteger(initialYear)) return initialYear;
+  if (
+    typeof savedIncomeYear === 'number' &&
+    Number.isInteger(savedIncomeYear) &&
+    savedIncomeYear >= currentYear - 1 &&
+    savedIncomeYear <= currentYear
+  ) {
+    return savedIncomeYear;
+  }
+  return currentYear;
+}
+
+/**
  * 每年 4～5 月在首頁顯示一次報稅季提示（對應申報上一所得年度），可由使用者關閉該年度提示。
  */
 export function shouldShowTaxSeasonBanner(
@@ -244,7 +267,7 @@ export function classifyDividendIncomeSource(params: {
   }
 
   const sub = String(asset.subCategory || '').trim();
-  const ticker = String(asset.ticker || '').trim();
+  const ticker = String(asset.ticker || '').trim().toUpperCase();
   const name = String(asset.itemName || '').trim();
   const isTwTicker = ticker.length > 0 && TW_TICKER_RE.test(ticker);
   const isUsTicker = ticker.length > 0 && US_TICKER_RE.test(ticker) && !isTwTicker;
@@ -392,6 +415,10 @@ export interface DividendTaxInput {
   incomeYear: number;
   referenceDateYmd: string;
   taxProfile?: TaxProfile | null;
+  /**
+   * 明確指定本次試算的帳本清單（例如 UI 自訂勾選模式；傳入空陣列代表未勾選任何帳本，不退回預設範圍）。
+   */
+  selectedLedgerIds?: string[];
 }
 
 export interface DividendTaxReport {
@@ -441,8 +468,26 @@ export interface DividendTaxReport {
   incomeTax: IncomeTaxComparison | null;
 }
 
-function resolveIncludedLedgerSet(ledgers: Ledger[] | undefined, profile?: TaxProfile | null): Set<string> {
+function isOthersSharedLedger(ledger: Ledger): boolean {
+  return Boolean(ledger.isShared && ledger.myRole !== 'owner');
+}
+
+function resolveIncludedLedgerSet(
+  ledgers: Ledger[] | undefined,
+  profile?: TaxProfile | null,
+  selectedLedgerIds?: string[]
+): Set<string> {
   const activeLedgers = (ledgers || []).filter((l) => l && !l.deletedAt);
+
+  // 明確傳入 selectedLedgerIds（含空陣列）時嚴格套用，不退回預設範圍（Review #4）
+  if (selectedLedgerIds !== undefined) {
+    const clean = selectedLedgerIds.map((id) => String(id || '').trim()).filter(Boolean);
+    if (clean.length === 0) return new Set();
+    if (activeLedgers.length === 0) return new Set(clean);
+    const activeIds = new Set(activeLedgers.map((l) => l.id));
+    return new Set(clean.filter((id) => activeIds.has(id)));
+  }
+
   const explicit = profile?.includeLedgerIds?.filter((id) => Boolean(id));
   if (explicit && explicit.length > 0) {
     if (activeLedgers.length === 0) return new Set(explicit);
@@ -455,6 +500,8 @@ function resolveIncludedLedgerSet(ledgers: Ledger[] | undefined, profile?: TaxPr
   }
   const set = new Set<string>();
   for (const l of activeLedgers) {
+    // 預設範圍排除他人擁有的共同帳本（Review #3）
+    if (isOthersSharedLedger(l)) continue;
     if (l.id === DEFAULT_LEDGER_ID || l.includeInNetWorth !== false) {
       set.add(l.id);
     }
@@ -480,11 +527,12 @@ export function computeDividendTaxReport(input: DividendTaxInput): DividendTaxRe
   const profile = normalizeTaxProfile(input.taxProfile);
   const { rules, isFallback: isFallbackRules } = resolveTaxYearRules(incomeYear);
   const nhiExempt = Boolean(profile.nhiExempt);
-  const includedLedgerSet = resolveIncludedLedgerSet(input.ledgers, profile);
+  const includedLedgerSet = resolveIncludedLedgerSet(input.ledgers, profile, input.selectedLedgerIds);
 
+  // 保留已軟刪除（deletedAt）之資產供歷史配息辨識市場分類、幣別與所屬帳本（Review #2）；觀察清單於迴圈內排除
   const assetById = new Map<string, AssetItem>();
   for (const a of input.assets || []) {
-    if (!a || a.deletedAt) continue;
+    if (!a) continue;
     assetById.set(a.id, a);
   }
 
@@ -562,11 +610,14 @@ export function computeDividendTaxReport(input: DividendTaxInput): DividendTaxRe
       hasEstimatedFx = true;
     }
     const grossTwd = netTwd + feeTwd;
-    const assetName = asset?.itemName || '未對應標的';
+    const assetName = asset?.itemName || linkedCf?.itemName || '未對應標的';
     const ticker = asset?.ticker || '';
+    const detailText = [tx.note || '', !asset && linkedCf ? `${linkedCf.itemName || ''} ${linkedCf.note || ''}` : '']
+      .join(' ')
+      .trim();
 
     const classified = classifyDividendIncomeSource({
-      detailText: tx.note || '',
+      detailText,
       asset,
       recordKind: 'stock_tx',
     });

@@ -8,6 +8,7 @@ import {
   computeDividendTaxReport,
   isEmptyTaxProfile,
   normalizeTaxProfile,
+  resolveInitialTaxIncomeYear,
   shouldShowTaxSeasonBanner,
   validateTaxProfileInput,
 } from '../shared/dividendTax';
@@ -421,6 +422,135 @@ describe('TaxProfile 驗證與報稅季提示判斷', () => {
     expect(shouldShowTaxSeasonBanner('2026-05-15', 2026).show).toBe(false);
     expect(shouldShowTaxSeasonBanner('2027-04-01', 2026).show).toBe(true);
     expect(shouldShowTaxSeasonBanner('2026-06-01', null).show).toBe(false);
+  });
+});
+
+describe('PR 97 審查修正回歸測試（已刪除持股、共同帳本預設排除、空自訂範圍、跨年預設、小寫代碼）', () => {
+  it('已刪除持股的歷史配息仍保留市場分類與帳本歸屬並計入國內股利與可抵減稅額', () => {
+    const soldAsset = mkAsset({
+      id: 'a-sold-tsmc',
+      subCategory: '台股',
+      itemName: '台積電',
+      ticker: '2330',
+      ledgerId: DEFAULT_LEDGER_ID,
+      deletedAt: '2025-12-20T00:00:00Z',
+    });
+    const report = computeDividendTaxReport({
+      assets: [soldAsset],
+      stockTransactions: [
+        mkDivTx({
+          id: 'tx-sold-div',
+          assetId: soldAsset.id,
+          date: '2025-06-15',
+          totalAmount: 19_578,
+          fee: 422,
+        }),
+      ],
+      cashflowLogs: [],
+      ledgers: [DEFAULT_LEDGER],
+      fxSource: FX,
+      incomeYear: 2025,
+      referenceDateYmd: '2026-05-01',
+      taxProfile: { netIncomeExDividendTwd: 500_000 },
+    });
+
+    expect(report.unconfirmed.totalCount).toBe(0);
+    expect(report.domestic.totalCount).toBe(1);
+    expect(report.domestic.totalGrossTwd).toBe(20_000);
+    expect(report.domestic.totalEstimatedNhiTwd).toBe(422);
+    expect(report.incomeTax?.combined.dividendCreditTwd).toBe(1_700);
+  });
+
+  it('預設範圍排除他人擁有的共同帳本（即使 includeInNetWorth 為 true），保留本人擁有帳本；自訂勾選時才計入', () => {
+    const othersShared: Ledger = {
+      ...DEFAULT_LEDGER,
+      id: 'ledger-others-shared',
+      name: '家庭公帳',
+      includeInNetWorth: true,
+      isShared: true,
+      ownerUserId: 'partner-uid',
+      myRole: 'editor',
+    };
+    const myShared: Ledger = {
+      ...DEFAULT_LEDGER,
+      id: 'ledger-my-shared',
+      name: '我的共同帳本',
+      includeInNetWorth: true,
+      isShared: true,
+      ownerUserId: 'me-uid',
+      myRole: 'owner',
+    };
+    const aMine = mkAsset({ id: 'a-mine', ledgerId: DEFAULT_LEDGER_ID });
+    const aMyShared = mkAsset({ id: 'a-my-sh', ledgerId: myShared.id, itemName: '中華電', ticker: '2412' });
+    const aOthers = mkAsset({ id: 'a-others', ledgerId: othersShared.id, itemName: '聯發科', ticker: '2454' });
+
+    const baseInput = {
+      assets: [aMine, aMyShared, aOthers],
+      stockTransactions: [
+        mkDivTx({ id: 'tx-1', assetId: aMine.id, totalAmount: 10_000 }),
+        mkDivTx({ id: 'tx-2', assetId: aMyShared.id, totalAmount: 20_000 }),
+        mkDivTx({ id: 'tx-3', assetId: aOthers.id, totalAmount: 50_000 }),
+      ],
+      cashflowLogs: [],
+      ledgers: [DEFAULT_LEDGER, myShared, othersShared],
+      fxSource: FX,
+      incomeYear: 2026,
+      referenceDateYmd: '2026-12-31',
+    };
+
+    const defaultReport = computeDividendTaxReport(baseInput);
+    expect(defaultReport.includedLedgerIds).toEqual([DEFAULT_LEDGER_ID, myShared.id]);
+    expect(defaultReport.domestic.totalGrossTwd).toBe(30_000);
+
+    const explicitReport = computeDividendTaxReport({
+      ...baseInput,
+      taxProfile: { includeLedgerIds: [DEFAULT_LEDGER_ID, othersShared.id] },
+    });
+    expect(explicitReport.includedLedgerIds).toEqual([DEFAULT_LEDGER_ID, othersShared.id]);
+    expect(explicitReport.domestic.totalGrossTwd).toBe(60_000);
+  });
+
+  it('自訂帳本清單傳入空陣列（全部取消勾選）時回傳 0 筆，不默默退回預設範圍', () => {
+    const a = mkAsset({ id: 'a-1', ledgerId: DEFAULT_LEDGER_ID });
+    const report = computeDividendTaxReport({
+      assets: [a],
+      stockTransactions: [mkDivTx({ id: 'tx-1', assetId: a.id, totalAmount: 10_000 })],
+      cashflowLogs: [],
+      ledgers: [DEFAULT_LEDGER],
+      fxSource: FX,
+      incomeYear: 2026,
+      referenceDateYmd: '2026-12-31',
+      selectedLedgerIds: [],
+    });
+
+    expect(report.includedLedgerIds).toEqual([]);
+    expect(report.overall.totalCount).toBe(0);
+    expect(report.domestic.totalGrossTwd).toBe(0);
+  });
+
+  it('resolveInitialTaxIncomeYear：跨年時舊的 savedIncomeYear 不會鎖死在過期年度', () => {
+    expect(resolveInitialTaxIncomeYear(2027, undefined, 2025)).toBe(2027);
+    expect(resolveInitialTaxIncomeYear(2027, undefined, 2026)).toBe(2026);
+    expect(resolveInitialTaxIncomeYear(2027, undefined, 2027)).toBe(2027);
+    expect(resolveInitialTaxIncomeYear(2027, undefined, undefined)).toBe(2027);
+    expect(resolveInitialTaxIncomeYear(2027, 2025, 2026)).toBe(2025);
+  });
+
+  it('小寫美股代碼（如 aapl）搭配台股分類仍正確偵測為分類矛盾（所得來源待確認）', () => {
+    const lowerUs = mkAsset({ id: 'a-lower', subCategory: '台股', itemName: '錯分類美股', ticker: 'aapl' });
+    const report = computeDividendTaxReport({
+      assets: [lowerUs],
+      stockTransactions: [mkDivTx({ id: 'tx-lower', assetId: lowerUs.id, totalAmount: 5_000 })],
+      cashflowLogs: [],
+      ledgers: [DEFAULT_LEDGER],
+      fxSource: FX,
+      incomeYear: 2026,
+      referenceDateYmd: '2026-12-31',
+    });
+
+    expect(report.domestic.totalCount).toBe(0);
+    expect(report.unconfirmed.totalCount).toBe(1);
+    expect(report.unconfirmed.items[0].reason).toBe('contradictory_asset');
   });
 });
 

@@ -93,6 +93,22 @@ describe('TAX_YEAR_RULES 完整性與數學一致驗算（Pkg E §4.1）', () =>
     expect(pastFallback.rules.incomeYear).toBe(Math.min(...years));
   });
 
+  it('computeProgressiveTax：114 年度（2025，CPI 未達 3% 沿用 59 萬起級距）各級距邊界手算驗證', () => {
+    const r = TAX_YEAR_RULES[2025];
+    // 590,000 × 5% = 29,500
+    expect(computeProgressiveTax(590_000, r)).toMatchObject({ taxTwd: 29_500, marginalRate: 0.05 });
+    // 600,000 × 12% - 41,300 = 30,700
+    expect(computeProgressiveTax(600_000, r)).toMatchObject({ taxTwd: 30_700, marginalRate: 0.12 });
+    // 1,330,000 × 12% - 41,300 = 118,300
+    expect(computeProgressiveTax(1_330_000, r)).toMatchObject({ taxTwd: 118_300, marginalRate: 0.12 });
+    // 2,660,000 × 20% - 147,700 = 384,300
+    expect(computeProgressiveTax(2_660_000, r)).toMatchObject({ taxTwd: 384_300, marginalRate: 0.20 });
+    // 4,980,000 × 30% - 413,700 = 1,080,300
+    expect(computeProgressiveTax(4_980_000, r)).toMatchObject({ taxTwd: 1_080_300, marginalRate: 0.30 });
+    // 6,000,000 × 40% - 911,700 = 1,488,300
+    expect(computeProgressiveTax(6_000_000, r)).toMatchObject({ taxTwd: 1_488_300, marginalRate: 0.40 });
+  });
+
   it('computeProgressiveTax：115 年度（2026）各級距邊界手算驗證', () => {
     const r = TAX_YEAR_RULES[2026];
     expect(computeProgressiveTax(0, r).taxTwd).toBe(0);

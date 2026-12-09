@@ -9,6 +9,7 @@
 import {
   computeDividendTaxReport,
   normalizeTaxProfile,
+  resolveInitialTaxIncomeYear,
   validateTaxProfileInput,
   type DividendTaxReport,
   type IncomeSourceReason,
@@ -30,7 +31,7 @@ function describeUnconfirmedReason(reason: IncomeSourceReason): string {
       return '未連動持股的流水帳且未註明所得來源';
     case 'unknown_asset':
     default:
-      return '無法從資產分類辨識國內或海外所得來源';
+      return '找不到對應持股（可能已刪除）或無法辨識國內／海外來源，可在配息備註註明「國內股利」或「海外所得」';
   }
 }
 
@@ -49,7 +50,7 @@ export function openDividendTaxModal(ctx: UiContext, initialYear?: number): void
     useCustomLedgers: boolean;
     customLedgerIds: Set<string>;
   } = {
-    incomeYear: initialYear ?? savedProfile.incomeYear ?? currentYear,
+    incomeYear: resolveInitialTaxIncomeYear(currentYear, initialYear, savedProfile.incomeYear),
     netIncomeRaw:
       savedProfile.netIncomeExDividendTwd !== undefined && savedProfile.netIncomeExDividendTwd !== null
         ? String(savedProfile.netIncomeExDividendTwd)
@@ -65,10 +66,9 @@ export function openDividendTaxModal(ctx: UiContext, initialYear?: number): void
   root.id = 'dividendTaxModalContent';
   body.appendChild(root);
 
+  // 注意：刻意不將瀏覽用的 incomeYear 存進 TaxProfile，避免跨年後開啟一直停在舊年度（Review #5）
   const buildDraftProfile = (): TaxProfile => {
-    const out: TaxProfile = {
-      incomeYear: draft.incomeYear,
-    };
+    const out: TaxProfile = {};
     const trimmedIncome = draft.netIncomeRaw.trim();
     if (trimmedIncome !== '') {
       const n = Number(trimmedIncome);
@@ -92,6 +92,7 @@ export function openDividendTaxModal(ctx: UiContext, initialYear?: number): void
     const masked = ctx.state.masked;
     const ledgers = getActiveLedgers(ctx);
     const activeProfile = buildDraftProfile();
+    const emptyCustomLedgers = draft.useCustomLedgers && draft.customLedgerIds.size === 0;
 
     const report: DividendTaxReport = computeDividendTaxReport({
       assets: snap.assetItems,
@@ -102,6 +103,7 @@ export function openDividendTaxModal(ctx: UiContext, initialYear?: number): void
       incomeYear: draft.incomeYear,
       referenceDateYmd: todayYmd,
       taxProfile: activeProfile,
+      ...(draft.useCustomLedgers ? { selectedLedgerIds: Array.from(draft.customLedgerIds) } : {}),
     });
 
     // Build year options: available years + currentYear + currentYear - 1
@@ -255,7 +257,9 @@ export function openDividendTaxModal(ctx: UiContext, initialYear?: number): void
         render();
       });
       scopeToggle.appendChild(customCb);
-      scopeToggle.appendChild(document.createTextNode('自訂計入帳本（未勾選＝依淨資產帳本範圍）'));
+      scopeToggle.appendChild(
+        document.createTextNode('自訂計入帳本（未勾選＝依個人淨資產帳本範圍，預設排除他人共同帳本）')
+      );
       ledgerBox.appendChild(scopeToggle);
 
       if (draft.useCustomLedgers) {
@@ -273,10 +277,22 @@ export function openDividendTaxModal(ctx: UiContext, initialYear?: number): void
             render();
           });
           chip.appendChild(cb);
-          chip.appendChild(document.createTextNode(l.name));
+          const sharedTag = l.isShared
+            ? l.myRole === 'owner'
+              ? '（共同）'
+              : '（他人共同）'
+            : '';
+          chip.appendChild(document.createTextNode(`${l.name}${sharedTag}`));
           chipRow.appendChild(chip);
         }
         ledgerBox.appendChild(chipRow);
+
+        if (emptyCustomLedgers) {
+          const emptyWarn = document.createElement('div');
+          emptyWarn.className = 'dtax-fallback-warn';
+          emptyWarn.textContent = '⚠️ 請至少勾選 1 本帳本，或取消勾選「自訂計入帳本」以改回預設範圍。';
+          ledgerBox.appendChild(emptyWarn);
+        }
       }
       ctrlCard.appendChild(ledgerBox);
     }
@@ -298,7 +314,12 @@ export function openDividendTaxModal(ctx: UiContext, initialYear?: number): void
     saveBtn.id = 'dtaxSaveProfileBtn';
     saveBtn.className = 'btn btn-primary btn-sm';
     saveBtn.textContent = '儲存試算設定';
+    saveBtn.disabled = emptyCustomLedgers;
     saveBtn.addEventListener('click', async () => {
+      if (draft.useCustomLedgers && draft.customLedgerIds.size === 0) {
+        showToast('請至少勾選 1 本帳本，或取消「自訂計入帳本」', 'error');
+        return;
+      }
       draft.netIncomeRaw = incInput.value;
       draft.householdNote = noteInput.value;
       if (draft.netIncomeRaw.trim() !== '') {
@@ -318,7 +339,7 @@ export function openDividendTaxModal(ctx: UiContext, initialYear?: number): void
       } catch (err) {
         showToast(err instanceof Error ? err.message : '儲存失敗', 'error');
       } finally {
-        saveBtn.disabled = false;
+        saveBtn.disabled = draft.useCustomLedgers && draft.customLedgerIds.size === 0;
       }
     });
 
@@ -338,7 +359,15 @@ export function openDividendTaxModal(ctx: UiContext, initialYear?: number): void
       `${report.unconfirmed.totalCount > 0 ? `、來源待確認 ${report.unconfirmed.totalCount} 筆` : ''}）`;
     scopeBox.appendChild(scopeLine);
 
+    const includedSet = new Set(report.includedLedgerIds);
+    const includedSharedNames = ledgers
+      .filter((l) => l.isShared && includedSet.has(l.id))
+      .map((l) => l.name);
+
     const hints: string[] = [];
+    if (includedSharedNames.length > 0) {
+      hints.push(`目前計入共同帳本：${includedSharedNames.join('、')}（請確認其中股利皆屬本人申報戶所得）`);
+    }
     if (report.domestic.feeCheckCount > 0) {
       hints.push(`${report.domestic.feeCheckCount} 筆已扣金額待確認（紀錄扣費與預估補充保費相差超過 1 元）`);
     }

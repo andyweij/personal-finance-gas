@@ -73,7 +73,7 @@ export const TAX_YEAR_RULES: Record<number, TaxYearRules> = {
   2025: {
     incomeYear: 2025,
     source:
-      '財政部 2024-11-28 公告 114 年度綜合所得稅課稅級距（https://www.mof.gov.tw/singlehtml/384fb3077bb349ea973e7fc6f13b6974?cntId=e6bfc90ed42e42ccbcd83be96e331afc）；所得稅法第 15 條；健保署補充保險費率公告（2.11%）；所得基本稅額條例第 12 條',
+      '財政部 2024-11-28 公告 114 年度綜合所得稅免予調整（CPI 上漲 2.29% 未達 3%，沿用 113 年度 59 萬起級距，https://www.mof.gov.tw/singlehtml/384fb3077bb349ea973e7fc6f13b6974?cntId=e6bfc90ed42e42ccbcd83be96e331afc）及財政部稅務入口網 114 年度累進稅率速算公式（https://www.etax.nat.gov.tw/etwmain/alien-tax-service/alien-individual-income-tax/Zv7zzqa）；所得稅法第 15 條；健保署補充保險費率公告（2.11%）；所得基本稅額條例第 12 條',
     verifiedAt: '2026-12-09',
     brackets: BRACKETS_113_114,
     dividendCreditRate: 0.085,
