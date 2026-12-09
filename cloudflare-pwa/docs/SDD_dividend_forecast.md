@@ -7,7 +7,7 @@
 >
 > **工作包代號**：Pkg J，分兩階段：
 > - **J1**：依使用者自己的股利紀錄推估。完全離線，不需要 D1 migration，D1 查詢 +0。
-> - **J2**：串接官方除權息預告，提供除息提醒。上市與上櫃的端點、欄位都已實測。上市由 Worker 直接抓；上櫃會擋 Cloudflare Workers，改經現有的 Apps Script 中繼抓取（§4.1、§4.4）。需要 migration。
+> - **J2**：串接官方除權息預告，提供除息提醒。上市與上櫃的端點、欄位、連線都已實測。上市由 Worker 直接抓；上櫃會擋 Cloudflare Workers，改經現有的 Apps Script 中繼抓取（§4.1、§4.4）。需要 migration。
 >
 > **版本**：取實作時的下一個可用版本。目前 `main` 為 `v2.56.1`，Pkg F、G 預定 `v2.57.0`、`v2.58.0`。
 > **狀態**：草案，待審核。本文件只描述規格與拆分方式，不含程式碼變更。
@@ -193,7 +193,7 @@ J1 只知道入帳日。要提供除息日與「除息前提醒」，需要官�
 | 市場 | 端點 | Worker 直接連線 | 採用方式 |
 |---|---|---|---|
 | 上市 | TWSE OpenAPI `https://openapi.twse.com.tw/v1/exchangeReport/TWT48U_ALL` | **可以**（200，不需額外標頭） | Worker 直接抓 |
-| 上櫃 | TPEx OpenAPI `https://www.tpex.org.tw/openapi/v1/tpex_exright_prepost` | **不行**：整站一律 302 轉到 `/errors`，加瀏覽器標頭也一樣 | 經 Apps Script 中繼抓（§4.4），未設定中繼時不支援上櫃 |
+| 上櫃 | TPEx OpenAPI `https://www.tpex.org.tw/openapi/v1/tpex_exright_prepost` | **不行**：整站一律 302 轉到 `/errors`，加瀏覽器標頭也一樣 | 經 Apps Script 中繼抓（§4.4），未設定中繼時不支援上櫃。**已實測 Apps Script 可連**（200，回傳 JSON） |
 | 美股 | — | — | 不支援 |
 
 **上櫃被擋的實測**：
@@ -210,11 +210,15 @@ J1 只知道入帳日。要提供除息日與「除息前提醒」，需要官�
 
 證交所網站版（`www.twse.com.tw/rwd/zh/exRight/TWT48U?response=json`）較即時，Worker 也連得到，但它不是 OpenAPI，格式沒有承諾穩定，所以不採用。
 
-**實作前仍需確認**（都不影響 §4.2～§4.3 的設計）：
+**Apps Script 連線實測**（2026-12-09 22:13 台北）：
 
-- 以 `wrangler dev --remote` 或正式環境再確認一次（Playground 的結果推測相同）；
-- Apps Script 的 `UrlFetchApp` 能否連到 TPEx（未測）；
-- 再觀察幾天，確認 TWSE 每天的產出時間固定。
+- 在現有的中繼專案以 `UrlFetchApp.fetch(url, { followRedirects: false, muteHttpExceptions: true })` 呼叫 TPEx 端點；
+- 回應 200，內容是預告表 JSON（第一筆為 `00986B`，與 §4.2 的格式相同）。
+
+**實作時再順便確認**（不影響設計，也不阻擋實作）：
+
+- 正式環境的 Worker 連 TWSE 的結果與 Playground 相同；
+- TWSE 每天的產出時間固定在 05:29 左右。若之後發現常晚於 06:00，改掛其他 cron。
 
 ### 4.2 兩個來源的實際格式
 
@@ -331,7 +335,7 @@ J1 只知道入帳日。要提供除息日與「除息前提醒」，需要官�
 5. 測試：§3。
 6. `package.json`、`web/src/version.ts`（`APP_VERSION`、`VERSION_HIGHLIGHTS`，註明不需要資料庫遷移）、`docs/DATABASE_SCHEMA.md` 標頭：下一個可用版本。
 
-**PR 2（J2）**：§4.1 最後的待確認項目完成後才開始。
+**PR 2（J2）**：建議在 PR 1 合併後進行。
 
 1. migration：`dividend_schedule` 表（§4.4），同時更新 `DB_SCHEMA_VERSION`。
 2. `shared/dividendSchedule.ts`：兩個來源的欄位對應與解析規則（§4.3），以 §4.2 的範例為 fixture 測試。測試內容：跨年日期、尚未公告、只有「權」、已過去的日期、格式保護。
@@ -349,7 +353,7 @@ J1 只知道入帳日。要提供除息日與「除息前提醒」，需要官�
    - 另一個做法是依殖利率或年度總額平均分配，但會失去入帳月份的資訊。
 2. **預估股利是否計入最低餘額**：建議不計入（§2.4）。
 3. **已入帳的去重範圍**：建議 ±20 天（§1.2 第 6 步）。
-4. **J2 的處理方式**：建議先只做 J1。J2 等 §4.1 最後的待確認項目完成後再做。
+4. **J2 的處理方式**：建議先做 J1，合併後再做 J2。兩者互不依賴，J2 不改動 J1 的結果。
 5. **官方資料是否修正 J1 的預估金額**：建議不修正（§4.5）。官方金額是稅前、入帳日未知、只涵蓋三、四週，混用會讓預估更難解釋。
 6. **上櫃資料的取得方式**：建議沿用現有的 Apps Script 中繼，由 Worker 主動向中繼要資料（§4.4）。
    - 另一個做法是由外部排程（Apps Script 時間觸發器或 GitHub Actions）抓 TPEx，再推給 Worker 的新寫入 API。這需要新增一支對外可寫的 API 與一組 secret，攻擊面較大。
