@@ -143,7 +143,11 @@ I1 不改資料結構（仍是整份快照），只改開啟資料庫的方式�
        1. **重新執行 `detectLayout`**。結果不再是 `'ambiguous'`（例如其他分頁已修復，或已完成轉換）時，取消清除，不改任何資料，然後從第 1 步重新開啟。
        2. **重新檢查 `outbox` 與 `frozen_outbox`**。任一不是空的，就中止交易，資料庫維持原狀，並提示「其他分頁剛新增了尚未同步的資料，已取消清除」。
      - 兩項檢查都通過才清除。在同一筆交易中執行以下步驟：
-       1. 把 `kv.snapshot` 原樣附加到 `cleared_snapshot_backups`，再刪除 `kv.snapshot`；接著刪除 `records` store。這些都在同一筆交易中完成，中途失敗時全部不生效；
+       1. 依實際存在的內容處理，每一項都先確認存在才動作，避免 `NotFoundError` 中止交易：
+          - `kv.snapshot` 存在時，才把它原樣附加到 `cleared_snapshot_backups`，再刪除 `kv.snapshot`；
+          - `records` store 存在時（`db.objectStoreNames.contains('records')`），才刪除它。
+
+          這些都在同一筆交易中完成，中途失敗時全部不生效；
        2. 建立本版本的結構並寫入標記；
        3. 依 §2.1 降版轉換第 2 點的規則調整 `meta`（清除同步游標、保留鎖定欄位）；
        4. 遞增 `snapshot_rev`。
@@ -552,6 +556,12 @@ export const SNAPSHOT_LAYOUT = {
     - `kv.snapshot` 已不存在；
     - `cleared_snapshot_backups` 最後一筆的 `snapshot` 與原本的 `kv.snapshot` 深度相等，缺鍵紀錄與多餘欄位都在其中。
   - 清除交易在搬移後中止（模擬錯誤）：`kv.snapshot`、`records` 與 `cleared_snapshot_backups` 都維持清除前的狀態。
+  - 缺少 `records` 的資料庫：標記為 `'records-v2'`，但沒有 `records` store，也沒有 `kv.snapshot`，兩個佇列都是空的。
+    - 實際執行清除：交易成功完成，沒有 `NotFoundError`；
+    - 沒有新增 `cleared_snapshot_backups`；
+    - 重建後有 `records` store，標記為 `'records-v2'`；
+    - 關閉後重新開啟，判定為 `'records-v2'`，可以正常讀寫。
+  - 同上，但有 `kv.snapshot`：清除完成，`kv.snapshot` 已搬到 `cleared_snapshot_backups`，重新開啟後可正常讀寫。
   - `'unknown'`：兩個佇列都是空的，另有一個不認得的 store 並放入資料。畫面不提供清除選項，不認得的 store 及其資料、以及所有其他 store 都不變。
   - 確認前已被修復：A 顯示清除選項後，B 移除多出的那份資料並補上標記，使結構恢復正常。A 確認清除時，重新判定的結果不再是 `'ambiguous'`，於是取消清除。B 修復後的快照完整保留，A 隨後正常開啟。
 - **新增快照欄位**：型別測試（`expectTypeOf`）確認 `SNAPSHOT_LAYOUT` 涵蓋全部 `FinanceSnapshot` 欄位。
