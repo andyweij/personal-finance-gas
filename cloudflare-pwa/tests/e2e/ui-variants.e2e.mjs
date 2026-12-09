@@ -3,6 +3,7 @@
 // must lead, so a new 「更多」 entry is covered automatically.
 // Usage: npm run build:web && node tests/e2e/ui-variants.e2e.mjs   (uses the pre-installed Playwright Chromium)
 import { createServer } from 'node:http';
+import { pbkdf2Sync } from 'node:crypto';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { resolve, extname, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1466,6 +1467,110 @@ try {
     check('simple: no page errors', errors.length === 0, errors.join(' | '));
     await context.close();
   }
+
+  // v2.53.0 (Pkg H1 §5.3): per-device PIN auto-unlock + offline PIN toggle in both UI variants
+  async function checkPinLockAndOfflineToggle(variant) {
+    const saltHex = '0123456789abcdef0123456789abcdef';
+    const pinId = 'e2e0pin0id000001';
+    const iterations = 1000;
+    const hashHex = pbkdf2Sync('2580', Buffer.from(saltHex, 'hex'), iterations, 32, 'sha256').toString('hex');
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+    await context.addInitScript((v) => localStorage.setItem('finance_ui_variant', v), variant);
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.goto(base + '/', { waitUntil: 'networkidle' });
+    // Seed IndexedDB meta with pinLocal (low iterations) and pinId, then reload offline so lock screen opens
+    await page.evaluate(
+      async ({ saltHex, pinId, iterations, hashHex }) => {
+        await new Promise((resolve, reject) => {
+          const req = indexedDB.open('personal-finance-pwa-db', 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+            if (!db.objectStoreNames.contains('outbox')) db.createObjectStore('outbox', { keyPath: 'mutationId' });
+          };
+          req.onsuccess = () => {
+            const db = req.result;
+            const tx = db.transaction('kv', 'readwrite');
+            tx.objectStore('kv').put(
+              {
+                lastSyncedAt: new Date().toISOString(),
+                pinEnabled: true,
+                pinId,
+                pinRev: 1,
+                pinCheckedAt: Date.now(),
+                offlinePinEnabled: true,
+                pinLocal: {
+                  v: 1,
+                  pinId,
+                  salt: saltHex,
+                  iterations,
+                  hash: hashHex,
+                  length: 4,
+                  failCount: 0,
+                },
+                pinSalt: null,
+                pinHash: null,
+              },
+              'meta'
+            );
+            tx.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+            tx.onerror = () => reject(tx.error);
+          };
+          req.onerror = () => reject(req.error);
+        });
+      },
+      { saltHex, pinId, iterations, hashHex }
+    );
+
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForTimeout(300);
+    check(`${variant}: Pkg H1 lock screen opens on startup`, await isOpen(page, 'lockScreen'));
+
+    // Auto-unlock on 4th digit without pressing OK
+    for (const d of ['2', '5', '8', '0']) {
+      await page.click(`#pinPad [data-k="${d}"]`);
+    }
+    await page.waitForFunction(() => !document.getElementById('lockScreen')?.classList.contains('open'), null, { timeout: 5000 });
+    check(`${variant}: Pkg H1 correct PIN auto-unlocks`, !(await isOpen(page, 'lockScreen')));
+
+    // Open security modal via variant entry
+    if (variant === 'simple') {
+      await page.click('#simpleMoreBtn');
+      await page.waitForTimeout(150);
+      await page.click('#moreEntries [data-more-action="settings"]');
+    } else {
+      await page.click('#securityBtn');
+    }
+    await page.locator('#secOfflinePinRow').waitFor({ state: 'visible', timeout: 5000 });
+    const noteText = (await page.textContent('#secPinNote')) || '';
+    check(`${variant}: Pkg H1 security note explains local storage`, noteText.includes('開發者工具') && noteText.includes('離線'));
+    check(`${variant}: Pkg H1 offline PIN toggle visible & checked`, await page.isChecked('#secOfflinePinToggle'));
+
+    // Turn off offline PIN unlock, close modal, go offline, and lock again
+    await page.click('#secOfflinePinRow .switch');
+    await page.waitForTimeout(200);
+    check(`${variant}: Pkg H1 offline PIN toggle unchecked`, !(await page.isChecked('#secOfflinePinToggle')));
+    await page.click('#closeModalBtn');
+    await page.waitForTimeout(150);
+
+    await context.setOffline(true);
+    await page.click('#lockNowBtn');
+    await page.waitForTimeout(250);
+    const lockSub = (await page.textContent('#lockSub')) || '';
+    check(`${variant}: Pkg H1 offline lock after disabling shows online-required hint`, (await isOpen(page, 'lockScreen')) && lockSub.includes('需要連線'), lockSub);
+    check(`${variant}: Pkg H1 offline lock hides pin pad & shows master password btn`, !(await isVisible(page, 'pinPad')) && (await isVisible(page, 'lockUsePasswordBtn')));
+    check(`${variant}: Pkg H1 no page errors`, errors.length === 0, errors.join(' | '));
+    await context.close();
+  }
+
+  await checkPinLockAndOfflineToggle('classic');
+  await checkPinLockAndOfflineToggle('simple');
 } finally {
   await browser.close();
   server.close();

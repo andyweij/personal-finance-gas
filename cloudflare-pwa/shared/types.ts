@@ -926,7 +926,13 @@ export interface AuthStatusResponse {
   authenticated: boolean;
   user?: AuthUser;
   pinEnabled?: boolean;
+  /** v2.53.0 (Pkg H1): non-reversible PIN version derived from pin_salt */
+  pinId?: string | null;
+  /** v2.53.0 (Pkg H1): monotonic server revision of PIN state */
+  pinRev?: number;
+  /** @deprecated H1 compat for old tabs; removed in H2 */
   pinSalt?: string | null;
+  /** @deprecated H1 compat for old tabs; removed in H2 */
   pinHash?: string | null;
   passkeyCount?: number;
   passkeys?: CachedPasskeyDto[];

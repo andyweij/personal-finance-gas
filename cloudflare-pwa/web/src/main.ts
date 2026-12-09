@@ -52,10 +52,13 @@ import { openCreateSplitModal } from './ui/splitsUi';
 import { openJoinSharedLedgerModal } from './ui/sharedLedgerUi';
 import { cancelReorder, startReorder } from './ui/reorderHelper';
 import {
+  applyInitialAuthStatus,
   closeLockScreen,
   isAnyLockEnabled,
   openAuthScreen,
   openLockScreen,
+  reconcileLockScreenAfterStatusChange,
+  refreshPinStatus,
   showSecurityNotices,
   openSecurityModal,
   triggerPinKey,
@@ -413,8 +416,9 @@ async function bootstrap(): Promise<void> {
     idleMinutes: [0, 5, 15, 30, 60].includes(parsedIdle) ? parsedIdle : 5,
     lastActivityAt: Date.now(),
     pinEnabled: false,
-    pinSalt: null,
-    pinHash: null,
+    pinId: null,
+    hasLocalPin: false,
+    offlinePinEnabled: true,
     biometricLockEnabled: false,
     passkeys: [],
     passkeyCount: 0,
@@ -436,6 +440,7 @@ async function bootstrap(): Promise<void> {
         if (ctx.engine === engine) {
           applyAuthMetaToState(ctx.state, engine.getMeta());
           updateSecurityButtons(ctx);
+          reconcileLockScreenAfterStatusChange(ctx);
         }
         ctx.renderAll();
       },
@@ -452,7 +457,7 @@ async function bootstrap(): Promise<void> {
         openAuthScreen(ctx, 'login', info.error, () => {
           void fetchAuthStatus().then(async (auth) => {
             if (auth.authenticated && auth.user) {
-              await ctx.switchAccountDb(auth.user);
+              await applyInitialAuthStatus(ctx, auth);
               void ctx.engine.syncNow(true);
             }
           });
@@ -627,7 +632,7 @@ async function bootstrap(): Promise<void> {
         void fetchAuthStatus()
           .then(async (auth) => {
             if (auth.authenticated && auth.user) {
-              await ctx.switchAccountDb(auth.user);
+              await applyInitialAuthStatus(ctx, auth);
               void ctx.engine.syncNow(true);
             } else {
               ctx.state.authenticated = false;
@@ -719,16 +724,8 @@ async function bootstrap(): Promise<void> {
       state.initialized = auth.initialized;
       state.authenticated = auth.authenticated;
       if (auth.authenticated && auth.user) {
-        await ctx.switchAccountDb(auth.user);
-        // M9: write the server's PIN / passkeys first, then read every lock setting back from the stored meta
-        // (the per-device Face ID toggle may have been changed by another tab and is not overwritten here)
-        await ctx.engine.updateLocalPinCache(Boolean(auth.pinEnabled), auth.pinSalt || null, auth.pinHash || null);
-        await ctx.engine.updateLocalPasskeysCache(auth.passkeys || []);
-        applyAuthMetaToState(state, ctx.engine.getMeta());
-        updateSecurityButtons(ctx);
-        if (!isAnyLockEnabled(ctx)) {
-          closeLockScreen(ctx);
-        }
+        // v2.53.0 (Pkg H1 §3.3 A): Bind account first (switchAccountDb), then apply PIN state & reconcile lock screen.
+        await applyInitialAuthStatus(ctx, auth);
         showSecurityNotices(auth.securityNotices);
         void ctx.engine.syncNow();
         if (joinLedgerParam) {
@@ -744,7 +741,7 @@ async function bootstrap(): Promise<void> {
       } else if (!auth.initialized) {
         clearPendingQuickAction();
         stripQuickActionFromUrl();
-        await ctx.engine.updateLocalPinCache(false, null, null);
+        await ctx.engine.applyServerPinState({ pinEnabled: false, pinId: null, pinRev: 0, source: 'status' });
         await ctx.engine.updateLocalBiometricCache(false, []);
         applyAuthMetaToState(state, ctx.engine.getMeta());
         updateSecurityButtons(ctx);
@@ -1868,6 +1865,8 @@ function bindEvents(ctx: UiContext): void {
   window.addEventListener('online', () => {
     showToast('網路已恢復，正在背景同步...', 'success');
     void ctx.engine.syncNow();
+    // §3.6: Background PIN version confirmation on reconnect (throttled to 60 s per tab)
+    void refreshPinStatus(ctx);
   });
   window.addEventListener('offline', () => {
     renderSyncPill({
@@ -1903,6 +1902,8 @@ function bindEvents(ctx: UiContext): void {
       checkIdle();
       if (navigator.onLine) {
         void ctx.engine.syncNow();
+        // §3.6: Background PIN version confirmation when returning to foreground (throttled to 60 s per tab)
+        void refreshPinStatus(ctx);
       }
     }
   });

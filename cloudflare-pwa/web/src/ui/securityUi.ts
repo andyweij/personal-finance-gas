@@ -1,5 +1,7 @@
 import { todayInTimeZone } from '../../../shared/dates';
 import { exportCashFlowCsv } from '../../../shared/csv';
+import { computePinId } from '../../../shared/pinId';
+import type { AuthStatusResponse } from '../../../shared/types';
 import {
   changeMyPassword,
   clearRememberedAccount,
@@ -14,9 +16,21 @@ import {
   savePinConfig,
   setupMasterPassword,
   updateMyProfile,
-  verifyOfflinePin, setAuthExpectedUser
+  verifyOfflinePin,
+  verifyOnlinePin,
+  setAuthExpectedUser,
+  type SavePinConfigResponse,
 } from '../auth/authClient';
+import {
+  checkLocalPin,
+  createLocalPinVerifier,
+  getEffectiveLocalPinIterations,
+  LOCAL_PIN_MAX_FAILS,
+  type LocalPinVerifier,
+} from '../auth/pinLocal';
 import { triggerOfflineFaceIdUnlock } from '../auth/offlineWebAuthn';
+import { canUseLegacyPin, type SyncEngine } from '../sync/syncEngine';
+import type { LocalMeta } from '../db/localDb';
 import { openFamilyAdminModal } from './adminUi';
 import { openHelpGuideModal } from './helpGuideEntry';
 import {
@@ -49,8 +63,47 @@ import { applyAuthMetaToState } from './state';
 
 let pinInput = '';
 let pinVerifySeq = 0;
+let pinVerifying = false;
 let pinFeedbackTimer: ReturnType<typeof setTimeout> | undefined;
+/** Per-tab monotonic sequence for bound GET /api/auth/status requests (§3.3). */
+let statusSeq = 0;
+/** Per-tab 60 s throttle timestamp for background PIN version confirmation (§3.6). */
+let lastBgStatusCheckAt = 0;
+const PIN_STATUS_BG_THROTTLE_MS = 60_000;
+const PIN_UNLOCK_CHECK_STALE_MS = 5 * 60_000;
+const PIN_UNLOCK_CHECK_TIMEOUT_MS = 3_000;
 const themeStudio = lazyModule(() => import('./themeStudioUi'));
+
+/** Test hook to reset per-tab PIN session / throttle counters between isolated test cases. */
+export function resetPinSessionStateForTest(): void {
+  pinInput = '';
+  pinVerifySeq = 0;
+  pinVerifying = false;
+  statusSeq = 0;
+  lastBgStatusCheckAt = 0;
+  clearTimeout(pinFeedbackTimer);
+}
+
+function isOnlineNow(): boolean {
+  return typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+}
+
+function isLockScreenOpen(): boolean {
+  return document.getElementById('lockScreen')?.classList.contains('open') === true;
+}
+
+function safeUpdateSecurityButtons(ctx: UiContext): void {
+  if (
+    typeof document === 'undefined' ||
+    !document.getElementById('lockNowBtn') ||
+    !document.getElementById('securityBtn') ||
+    !document.getElementById('maskEyeSvg') ||
+    !document.getElementById('maskBtn')
+  ) {
+    return;
+  }
+  updateSecurityButtons(ctx);
+}
 
 /**
  * M11: local PIN attempt throttling (per device, survives reload). After 5 wrong PINs the keypad is locked
@@ -115,7 +168,7 @@ export interface AuthPrefill {
 
 export function isAnyLockEnabled(ctx: UiContext): boolean {
   return Boolean(
-    (ctx.state.pinEnabled && ctx.state.pinHash) ||
+    ctx.state.pinEnabled ||
       (ctx.state.biometricLockEnabled && ctx.state.passkeys.length > 0)
   );
 }
@@ -126,6 +179,240 @@ export function updateSecurityButtons(ctx: UiContext): void {
   el('securityBtn').classList.toggle('active', lockedCapable || ctx.state.idleMinutes > 0);
   el('maskEyeSvg').innerHTML = ctx.state.masked ? EYE_OFF_SVG : EYE_OPEN_SVG;
   el('maskBtn').classList.toggle('active', ctx.state.masked);
+}
+
+/**
+ * v2.53.0 (Pkg H1 §3.3 A): First-time account binding from an authenticated GET /api/auth/status response.
+ * Switches IndexedDB to the authenticated account BEFORE writing server PIN state.
+ */
+export async function applyInitialAuthStatus(
+  ctx: UiContext,
+  auth: AuthStatusResponse,
+  opts?: { dropLegacyFields?: boolean; now?: number }
+): Promise<{ bound: boolean }> {
+  if (!auth.authenticated || !auth.user) {
+    return { bound: false };
+  }
+  await ctx.switchAccountDb(auth.user);
+  ctx.state.currentUser = auth.user;
+  setAuthExpectedUser(auth.user.id);
+  // Invalidate any earlier status check that may have been in flight before binding completed.
+  statusSeq += 1;
+  const boundEngine = ctx.engine;
+  if (ctx.engine !== boundEngine) {
+    return { bound: false };
+  }
+  await ctx.engine.applyServerPinState({
+    pinEnabled: Boolean(auth.pinEnabled),
+    pinId: auth.pinId ?? null,
+    pinRev: auth.pinRev ?? 0,
+    source: 'status',
+    dropLegacyFields: opts?.dropLegacyFields,
+    now: opts?.now,
+  });
+  if (ctx.engine !== boundEngine) {
+    return { bound: false };
+  }
+  if (auth.passkeys) {
+    await ctx.engine.updateLocalPasskeysCache(auth.passkeys);
+  }
+  if (ctx.engine !== boundEngine) {
+    return { bound: false };
+  }
+  applyAuthMetaToState(ctx.state, ctx.engine.getMeta());
+  safeUpdateSecurityButtons(ctx);
+  reconcileLockScreenAfterStatusChange(ctx);
+  return { bound: true };
+}
+
+export type RefreshPinStatusResult =
+  | { status: 'ok'; pinEnabled: boolean; pinId: string | null }
+  | { status: 'offline' | 'throttled' | 'discarded' | 'network_error' | 'account_mismatch' | 'unauthenticated' };
+
+/**
+ * v2.53.0 (Pkg H1 §3.3 B / §3.6): Bound background or pre-unlock GET /api/auth/status check.
+ * Enforces account binding, active engine identity, per-tab statusSeq ordering, and 60 s throttle.
+ */
+export async function refreshPinStatus(
+  ctx: UiContext,
+  opts?: {
+    force?: boolean;
+    timeoutMs?: number;
+    allowInitialBind?: boolean;
+    dropLegacyFields?: boolean;
+    now?: number;
+    _retried?: boolean;
+  }
+): Promise<RefreshPinStatusResult> {
+  if (!isOnlineNow()) return { status: 'offline' };
+
+  const fetchWithOptionalTimeout = async (): Promise<AuthStatusResponse> => {
+    if (!opts?.timeoutMs) {
+      return fetchAuthStatus();
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs);
+    try {
+      return await fetchAuthStatus({ signal: ctrl.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  if (!ctx.state.currentUser?.id) {
+    if (!opts?.allowInitialBind) {
+      return { status: 'discarded' };
+    }
+    let auth: AuthStatusResponse;
+    try {
+      auth = await fetchWithOptionalTimeout();
+    } catch {
+      return { status: 'network_error' };
+    }
+    if (!auth.authenticated || !auth.user) {
+      return { status: 'unauthenticated' };
+    }
+    await applyInitialAuthStatus(ctx, auth, {
+      dropLegacyFields: opts?.dropLegacyFields,
+      now: opts?.now,
+    });
+    return {
+      status: 'ok',
+      pinEnabled: Boolean(auth.pinEnabled),
+      pinId: auth.pinId ?? null,
+    };
+  }
+
+  const now = opts?.now ?? Date.now();
+  if (!opts?.force && lastBgStatusCheckAt > 0 && now - lastBgStatusCheckAt < PIN_STATUS_BG_THROTTLE_MS) {
+    return { status: 'throttled' };
+  }
+  lastBgStatusCheckAt = now;
+
+  const requestUserId = ctx.state.currentUser.id;
+  const requestEngine = ctx.engine;
+  const seq = ++statusSeq;
+
+  let auth: AuthStatusResponse;
+  try {
+    auth = await fetchWithOptionalTimeout();
+  } catch {
+    return { status: 'network_error' };
+  }
+
+  if (seq !== statusSeq || ctx.engine !== requestEngine) {
+    return { status: 'discarded' };
+  }
+  if (!auth.authenticated) {
+    return { status: 'unauthenticated' };
+  }
+  if (!auth.user || auth.user.id !== requestUserId || ctx.state.currentUser?.id !== requestUserId) {
+    return { status: 'account_mismatch' };
+  }
+
+  const txRes = await ctx.engine.applyServerPinState({
+    pinEnabled: Boolean(auth.pinEnabled),
+    pinId: auth.pinId ?? null,
+    pinRev: auth.pinRev ?? 0,
+    source: 'status',
+    dropLegacyFields: opts?.dropLegacyFields,
+    now: opts?.now,
+  });
+
+  if (ctx.engine !== requestEngine) {
+    return { status: 'discarded' };
+  }
+
+  if (txRes.inconsistentPinId && !opts?._retried) {
+    return refreshPinStatus(ctx, { ...opts, force: true, _retried: true });
+  }
+
+  if (auth.passkeys) {
+    await ctx.engine.updateLocalPasskeysCache(auth.passkeys);
+  }
+  if (ctx.engine !== requestEngine) {
+    return { status: 'discarded' };
+  }
+
+  applyAuthMetaToState(ctx.state, ctx.engine.getMeta());
+  safeUpdateSecurityButtons(ctx);
+  reconcileLockScreenAfterStatusChange(ctx);
+  return {
+    status: 'ok',
+    pinEnabled: Boolean(auth.pinEnabled),
+    pinId: auth.pinId ?? null,
+  };
+}
+
+/**
+ * v2.53.0 (Pkg H1 §3.3 B): Apply a 200 response from POST /api/auth/pin.
+ * Ignores statusSeq and modal state so a committed server PIN change is never dropped.
+ */
+export async function applyPinConfigResponse(
+  ctx: UiContext,
+  params: {
+    requestUserId: string | null;
+    requestEngine: SyncEngine;
+    response: SavePinConfigResponse;
+    newPin?: string;
+    dropLegacyFields?: boolean;
+    now?: number;
+  }
+): Promise<{ applied: boolean; inconsistentPinId: boolean }> {
+  const { requestUserId, requestEngine, response, newPin, dropLegacyFields, now } = params;
+  if (requestUserId && response.userId !== requestUserId) {
+    void refreshPinStatus(ctx, { force: true });
+    return { applied: false, inconsistentPinId: false };
+  }
+  if (ctx.engine !== requestEngine) {
+    return { applied: false, inconsistentPinId: false };
+  }
+
+  let newVerifier: LocalPinVerifier | null = null;
+  if (
+    response.pinEnabled &&
+    response.pinId &&
+    newPin &&
+    ctx.engine.getMeta().offlinePinEnabled !== false
+  ) {
+    newVerifier = await createLocalPinVerifier(newPin, response.pinId, getEffectiveLocalPinIterations());
+    if (ctx.engine !== requestEngine) {
+      return { applied: false, inconsistentPinId: false };
+    }
+  }
+
+  const txRes = await ctx.engine.applyServerPinState({
+    pinEnabled: response.pinEnabled,
+    pinId: response.pinId,
+    pinRev: response.pinRev,
+    source: 'pin_config',
+    newVerifier,
+    dropLegacyFields,
+    now,
+  });
+
+  if (ctx.engine !== requestEngine) {
+    return { applied: false, inconsistentPinId: txRes.inconsistentPinId };
+  }
+
+  applyAuthMetaToState(ctx.state, ctx.engine.getMeta());
+  safeUpdateSecurityButtons(ctx);
+  reconcileLockScreenAfterStatusChange(ctx);
+
+  if (txRes.inconsistentPinId) {
+    void refreshPinStatus(ctx, { force: true });
+  }
+  return { applied: txRes.applied, inconsistentPinId: txRes.inconsistentPinId };
+}
+
+/** Reconcile an open lock screen after server or cross-tab PIN/biometric changes (§3.3). */
+export function reconcileLockScreenAfterStatusChange(ctx: UiContext): void {
+  if (typeof document === 'undefined' || !isLockScreenOpen()) return;
+  if (!isAnyLockEnabled(ctx)) {
+    closeLockScreen(ctx);
+    return;
+  }
+  renderLockScreenMode(ctx);
 }
 
 function clearAuthQueryParams(): void {
@@ -202,18 +489,9 @@ export function openAuthScreen(
     try {
       const status = await fetchAuthStatus();
       if (status.authenticated && status.user) {
-        if (!user || status.user.id !== user.id) {
-          await ctx.switchAccountDb(status.user);
-        }
-        ctx.state.currentUser = status.user;
-        setAuthExpectedUser(ctx.state.currentUser?.id ?? null);
-        // M9: store the server's PIN / passkeys, then read all lock settings back from the shared meta
-        await ctx.engine.updateLocalPinCache(Boolean(status.pinEnabled), status.pinSalt || null, status.pinHash || null);
-        await ctx.engine.updateLocalPasskeysCache(status.passkeys || []);
-        applyAuthMetaToState(ctx.state, ctx.engine.getMeta());
+        await applyInitialAuthStatus(ctx, status);
         ctx.applyUtilityTabVisibility();
         showSecurityNotices(status.securityNotices);
-        updateSecurityButtons(ctx);
       }
     } catch {
       // Proceed even if status fetch fails
@@ -465,6 +743,44 @@ export function openAuthScreen(
 
 /* ==================== Offline Face ID + PIN Lock Screen ==================== */
 
+export type LockScreenPinMode = 'none' | 'local' | 'online' | 'legacy_offline' | 'offline_blocked';
+
+function getActiveLocalVerifier(meta: LocalMeta): LocalPinVerifier | null {
+  if (!meta.pinEnabled) return null;
+  if (meta.offlinePinEnabled === false) return null;
+  if (!meta.pinLocal || !meta.pinId) return null;
+  if (meta.pinLocal.pinId !== meta.pinId) return null;
+  return meta.pinLocal;
+}
+
+/** Synchronous best-effort check of conditions 1–3 for UI rendering; condition 4 is also verified asynchronously. */
+function maybeLegacyOfflineEligibleSync(meta: LocalMeta): boolean {
+  if (!meta.pinEnabled) return false;
+  if (getActiveLocalVerifier(meta)) return false;
+  if (meta.offlinePinEnabled === false) return false;
+  if (!meta.pinSalt || !meta.pinHash) return false;
+  if (meta.legacyPinState && meta.legacyPinState.salt === meta.pinSalt) {
+    if (meta.legacyPinState.retired !== null) return false;
+    if ((Number(meta.legacyPinState.failCount) || 0) >= LOCAL_PIN_MAX_FAILS) return false;
+  }
+  return true;
+}
+
+export function resolvePinLockModeSync(ctx: UiContext): LockScreenPinMode {
+  if (!ctx.state.pinEnabled) return 'none';
+  const meta = ctx.engine.getMeta();
+  if (getActiveLocalVerifier(meta)) return 'local';
+  if (isOnlineNow()) return 'online';
+  if (maybeLegacyOfflineEligibleSync(meta)) return 'legacy_offline';
+  return 'offline_blocked';
+}
+
+function setPinVerifyingUi(verifying: boolean): void {
+  pinVerifying = verifying;
+  const dots = document.getElementById('pinDots');
+  if (dots) dots.classList.toggle('pin-verifying', verifying);
+}
+
 function renderPinDots(): void {
   renderThemedPinDots(el('pinDots'), readThemePack(), pinInput.length);
 }
@@ -472,6 +788,7 @@ function renderPinDots(): void {
 function resetPinFeedback(): void {
   clearTimeout(pinFeedbackTimer);
   el('pinDots').classList.remove('pin-shake');
+  el('pinDots').classList.remove('pin-verifying');
   const guardian = document.getElementById('lockGuardianSlot');
   if (guardian) delete guardian.dataset.guardianState;
 }
@@ -487,38 +804,85 @@ function showPinFeedback(): void {
   pinFeedbackTimer = setTimeout(resetPinFeedback, 1200);
 }
 
+function applyLockScreenModeDom(ctx: UiContext, mode: LockScreenPinMode): void {
+  const hasFaceId = ctx.state.passkeys.length > 0;
+  const showKeypad = mode === 'local' || mode === 'online' || mode === 'legacy_offline';
+
+  el('lockFaceIdBtn').style.display = hasFaceId ? 'inline-flex' : 'none';
+  el('pinDots').style.display = showKeypad ? 'flex' : 'none';
+  el('pinPad').style.display = showKeypad ? 'grid' : 'none';
+  el('lockUsePasswordBtn').style.display =
+    mode === 'none' || mode === 'offline_blocked' || mode === 'online' || mode === 'legacy_offline'
+      ? 'inline-flex'
+      : 'none';
+
+  if (mode === 'local') {
+    el('lockSub').textContent = hasFaceId
+      ? '輸入 PIN 碼自動解鎖，或點擊刷 Face ID'
+      : '輸入 PIN 碼自動解鎖（離線可用）';
+  } else if (mode === 'online') {
+    el('lockSub').textContent = hasFaceId
+      ? '輸入 4～6 位數 PIN 後按「解鎖」連線驗證，或點擊刷 Face ID'
+      : '輸入 4～6 位數 PIN 後按「解鎖」進行線上驗證';
+  } else if (mode === 'legacy_offline') {
+    el('lockSub').textContent = hasFaceId
+      ? '輸入 4～6 位數 PIN 後按「解鎖」，或點擊刷 Face ID'
+      : '輸入 4～6 位數 PIN 後按「解鎖」（離線可用）';
+  } else if (mode === 'offline_blocked') {
+    el('lockSub').textContent = '這台裝置需要連線驗證一次 PIN';
+  } else if (hasFaceId) {
+    el('lockSub').textContent = '點擊下方按鈕刷 Face ID 解鎖（支援離線驗證）';
+  } else {
+    el('lockSub').textContent = '點擊下方按鈕使用主密碼登入';
+  }
+
+  if (showKeypad) {
+    renderPinDots();
+  }
+}
+
+function renderLockScreenMode(ctx: UiContext): void {
+  const mode = resolvePinLockModeSync(ctx);
+  applyLockScreenModeDom(ctx, mode);
+
+  // If offline and legacy hash exists while pinId is already known, verify condition 4 asynchronously.
+  if (mode === 'legacy_offline') {
+    const meta = ctx.engine.getMeta();
+    if (meta.pinSalt && meta.pinId) {
+      const seq = pinVerifySeq;
+      const salt = meta.pinSalt;
+      void computePinId(salt).then((derived) => {
+        if (seq !== pinVerifySeq || !isLockScreenOpen()) return;
+        const latest = ctx.engine.getMeta();
+        if (!canUseLegacyPin(latest, derived)) {
+          applyLockScreenModeDom(ctx, 'offline_blocked');
+        }
+      });
+    }
+  }
+}
+
 export function openLockScreen(ctx: UiContext, errMsg = ''): void {
   pinInput = '';
   pinVerifySeq += 1;
+  pinVerifying = false;
   resetPinFeedback();
   renderLockTheme(document, readThemePack());
-  const hasFaceId = ctx.state.passkeys.length > 0;
-  const hasPin = Boolean(ctx.state.pinEnabled && ctx.state.pinHash);
 
   el('pinError').textContent = errMsg;
-  el('lockFaceIdBtn').style.display = hasFaceId ? 'inline-flex' : 'none';
-  el('pinDots').style.display = hasPin ? 'flex' : 'none';
-  el('pinPad').style.display = hasPin ? 'grid' : 'none';
-  el('lockUsePasswordBtn').style.display = !hasPin ? 'inline-flex' : 'none';
-
-  el('lockSub').textContent =
-    hasFaceId && hasPin
-      ? '輸入 4～6 位數 PIN 正確即自動解鎖，或點擊刷 Face ID'
-      : hasFaceId
-        ? '點擊下方按鈕刷 Face ID 解鎖（支援離線驗證）'
-        : hasPin
-          ? '輸入 4～6 位數 PIN 正確即自動解鎖（離線可用）'
-          : '點擊下方按鈕使用主密碼登入';
-
-  if (hasPin) {
-    renderPinDots();
-  }
+  renderLockScreenMode(ctx);
   el('lockScreen').classList.add('open');
+
+  // §3.6: Background version check on lock screen open (throttled to 60 s per tab; skipped before initial bind).
+  if (isOnlineNow() && ctx.state.currentUser?.id) {
+    void refreshPinStatus(ctx);
+  }
 }
 
 export function closeLockScreen(ctx: UiContext): void {
   pinInput = '';
   pinVerifySeq += 1;
+  pinVerifying = false;
   ctx.state.lastActivityAt = Date.now();
   resetPinFeedback();
   el('lockScreen').classList.remove('open');
@@ -616,7 +980,439 @@ export function showSecurityNotices(
   body.appendChild(ok);
 }
 
+/** Helper for §3.4 legacy offline verification + one-time conversion. */
+async function attemptLegacyOfflineVerify(
+  ctx: UiContext,
+  candidate: string,
+  seq: number,
+  requestUserId: string | null,
+  requestEngine: SyncEngine
+): Promise<boolean> {
+  const meta = ctx.engine.getMeta();
+  if (!meta.pinSalt || !meta.pinHash) {
+    applyLockScreenModeDom(ctx, 'offline_blocked');
+    return false;
+  }
+  const derivedPinId = await computePinId(meta.pinSalt);
+  if (
+    seq !== pinVerifySeq ||
+    !isLockScreenOpen() ||
+    ctx.engine !== requestEngine ||
+    (requestUserId && ctx.state.currentUser?.id !== requestUserId)
+  ) {
+    return true;
+  }
+  if (!canUseLegacyPin(meta, derivedPinId)) {
+    pinInput = '';
+    applyLockScreenModeDom(ctx, 'offline_blocked');
+    return false;
+  }
+
+  const ok = await verifyOfflinePin(candidate, meta.pinSalt, meta.pinHash);
+  if (
+    seq !== pinVerifySeq ||
+    !isLockScreenOpen() ||
+    ctx.engine !== requestEngine ||
+    (requestUserId && ctx.state.currentUser?.id !== requestUserId)
+  ) {
+    return true;
+  }
+
+  if (ok) {
+    const newVerifier = await createLocalPinVerifier(
+      candidate,
+      derivedPinId,
+      getEffectiveLocalPinIterations()
+    );
+    if (
+      seq !== pinVerifySeq ||
+      !isLockScreenOpen() ||
+      ctx.engine !== requestEngine ||
+      (requestUserId && ctx.state.currentUser?.id !== requestUserId)
+    ) {
+      return true;
+    }
+    const txRes = await ctx.engine.recordLegacyPinConversion({
+      legacySalt: meta.pinSalt,
+      legacyHash: meta.pinHash,
+      derivedPinId,
+      newVerifier,
+    });
+    if (
+      seq !== pinVerifySeq ||
+      !isLockScreenOpen() ||
+      ctx.engine !== requestEngine ||
+      (requestUserId && ctx.state.currentUser?.id !== requestUserId)
+    ) {
+      return true;
+    }
+    applyAuthMetaToState(ctx.state, txRes.meta);
+    safeUpdateSecurityButtons(ctx);
+    if (txRes.unlock) {
+      resetPinFailures();
+      closeLockScreen(ctx);
+      ctx.scheduleSync();
+    } else {
+      pinInput = '';
+      renderLockScreenMode(ctx);
+      el('pinError').textContent = '設定已在其他分頁變更，請重新輸入';
+    }
+    return true;
+  }
+
+  recordPinFailure();
+  const txRes = await ctx.engine.recordLegacyPinFailure({
+    legacySalt: meta.pinSalt,
+    legacyHash: meta.pinHash,
+  });
+  if (seq !== pinVerifySeq || !isLockScreenOpen() || ctx.engine !== requestEngine) return true;
+  applyAuthMetaToState(ctx.state, txRes.meta);
+  pinInput = '';
+  renderPinDots();
+  showPinFeedback();
+  if (txRes.meta.legacyPinState?.retired === 'fail_limit') {
+    renderLockScreenMode(ctx);
+    el('pinError').textContent = '請連線後再輸入 PIN，或使用 Face ID';
+  } else if (!showPinLockedMessage()) {
+    el('pinError').textContent = 'PIN 碼不正確，請重試';
+  }
+  return true;
+}
+
+/** Path 1: Verify against per-device LocalPinVerifier + §3.6 pre-unlock version check + §3.7 tx. */
+async function runLocalVerifierCheck(
+  ctx: UiContext,
+  candidate: string,
+  verifier: LocalPinVerifier
+): Promise<void> {
+  const seq = ++pinVerifySeq;
+  const requestUserId = ctx.state.currentUser?.id ?? null;
+  const requestEngine = ctx.engine;
+  setPinVerifyingUi(true);
+  el('pinError').textContent = '驗證中…';
+
+  try {
+    const matched = await checkLocalPin(candidate, verifier);
+    if (
+      seq !== pinVerifySeq ||
+      !isLockScreenOpen() ||
+      ctx.engine !== requestEngine ||
+      (requestUserId && ctx.state.currentUser?.id !== requestUserId)
+    ) {
+      return;
+    }
+
+    if (!matched) {
+      recordPinFailure();
+      const txRes = await ctx.engine.recordLocalPinFailure(verifier.salt);
+      if (seq !== pinVerifySeq || !isLockScreenOpen() || ctx.engine !== requestEngine) return;
+      applyAuthMetaToState(ctx.state, txRes.meta);
+      pinInput = '';
+      renderPinDots();
+      showPinFeedback();
+      if (txRes.applied && !txRes.meta.pinLocal) {
+        renderLockScreenMode(ctx);
+        el('pinError').textContent = '請連線後再輸入 PIN，或使用 Face ID';
+      } else if (!showPinLockedMessage()) {
+        el('pinError').textContent = 'PIN 碼不正確，請重試';
+      }
+      return;
+    }
+
+    // §3.6: If online and last server confirmation was > 5 min ago (or never), wait up to 3 s for status check.
+    const checkedAt = ctx.engine.getMeta().pinCheckedAt ?? 0;
+    const needsCheck = isOnlineNow() && (!checkedAt || Date.now() - checkedAt > PIN_UNLOCK_CHECK_STALE_MS);
+    if (needsCheck) {
+      const checkRes = await refreshPinStatus(ctx, {
+        force: true,
+        timeoutMs: PIN_UNLOCK_CHECK_TIMEOUT_MS,
+        allowInitialBind: !ctx.state.currentUser?.id,
+      });
+      if (
+        seq !== pinVerifySeq ||
+        !isLockScreenOpen() ||
+        ctx.engine !== requestEngine ||
+        (requestUserId && ctx.state.currentUser?.id !== requestUserId)
+      ) {
+        return;
+      }
+
+      if (checkRes.status === 'unauthenticated') {
+        ctx.state.authenticated = false;
+        closeLockScreen(ctx);
+        if (typeof document !== 'undefined' && document.getElementById('authScreen')) {
+          openAuthScreen(ctx, 'login', '登入已失效，請重新登入後繼續使用', () => void ctx.engine.syncNow());
+        }
+        return;
+      }
+      if (checkRes.status === 'account_mismatch') {
+        pinInput = '';
+        renderPinDots();
+        el('pinError').textContent = '目前瀏覽器登入帳號已變更，請重新整理或切換帳號。';
+        el('lockUsePasswordBtn').style.display = 'inline-flex';
+        return;
+      }
+      if (checkRes.status === 'ok') {
+        if (!checkRes.pinEnabled) {
+          resetPinFailures();
+          if (isAnyLockEnabled(ctx)) {
+            // Biometric lock still enabled → stay locked, remove PIN keypad only (§3.3)
+            pinInput = '';
+            renderLockScreenMode(ctx);
+            el('pinError').textContent = '';
+          } else {
+            closeLockScreen(ctx);
+            ctx.scheduleSync();
+          }
+          return;
+        }
+        if (checkRes.pinId !== verifier.pinId) {
+          pinInput = '';
+          renderLockScreenMode(ctx);
+          el('pinError').textContent = 'PIN 已在其他裝置變更，請輸入新的 PIN';
+          return;
+        }
+      }
+      // network_error / offline → fall through and accept local match (§3.6)
+    }
+
+    // §3.7: Authorize unlock only if transaction confirms stored verifier & settings still valid.
+    const txRes = await ctx.engine.recordLocalPinSuccess(verifier.salt, verifier.pinId);
+    if (
+      seq !== pinVerifySeq ||
+      !isLockScreenOpen() ||
+      ctx.engine !== requestEngine ||
+      (requestUserId && ctx.state.currentUser?.id !== requestUserId)
+    ) {
+      return;
+    }
+    applyAuthMetaToState(ctx.state, txRes.meta);
+    if (txRes.unlock) {
+      resetPinFailures();
+      closeLockScreen(ctx);
+      ctx.scheduleSync();
+    } else {
+      pinInput = '';
+      renderLockScreenMode(ctx);
+      el('pinError').textContent = '設定已在其他分頁變更，請重新輸入';
+    }
+  } finally {
+    if (seq === pinVerifySeq) {
+      setPinVerifyingUi(false);
+    }
+  }
+}
+
+/** Path 2: Online verification via POST /api/auth/pin/verify (§3.5). */
+async function runOnlineVerify(ctx: UiContext, candidate: string): Promise<void> {
+  const seq = ++pinVerifySeq;
+  setPinVerifyingUi(true);
+  el('pinError').textContent = '驗證中…';
+
+  try {
+    // §3.3 A.4: Complete initial account binding before calling /api/auth/pin/verify (which requires x-expected-user).
+    if (!ctx.state.currentUser?.id) {
+      const bindRes = await refreshPinStatus(ctx, {
+        force: true,
+        allowInitialBind: true,
+      });
+      if (seq !== pinVerifySeq || !isLockScreenOpen()) return;
+      if (bindRes.status === 'network_error' || bindRes.status === 'offline') {
+        const handled = await attemptLegacyOfflineVerify(ctx, candidate, seq, null, ctx.engine);
+        if (!handled && seq === pinVerifySeq) {
+          pinInput = '';
+          applyLockScreenModeDom(ctx, 'offline_blocked');
+        }
+        return;
+      }
+      if (bindRes.status === 'unauthenticated') {
+        ctx.state.authenticated = false;
+        closeLockScreen(ctx);
+        if (typeof document !== 'undefined' && document.getElementById('authScreen')) {
+          openAuthScreen(ctx, 'login', '登入已失效，請重新登入後繼續使用', () => void ctx.engine.syncNow());
+        }
+        return;
+      }
+      if (!ctx.state.pinEnabled) {
+        if (!isAnyLockEnabled(ctx)) {
+          closeLockScreen(ctx);
+          ctx.scheduleSync();
+        } else {
+          pinInput = '';
+          renderLockScreenMode(ctx);
+          el('pinError').textContent = '';
+        }
+        return;
+      }
+      if (!ctx.state.currentUser?.id) {
+        pinInput = '';
+        renderPinDots();
+        el('pinError').textContent = '無法確認目前帳號，請改用主密碼登入';
+        el('lockUsePasswordBtn').style.display = 'inline-flex';
+        return;
+      }
+    }
+
+    const requestUserId = ctx.state.currentUser.id;
+    const requestEngine = ctx.engine;
+    const res = await verifyOnlinePin(candidate, requestUserId);
+
+    // §3.5: Discard response if seq changed, lock screen closed, account changed, or engine switched.
+    if (
+      seq !== pinVerifySeq ||
+      !isLockScreenOpen() ||
+      ctx.state.currentUser?.id !== requestUserId ||
+      ctx.engine !== requestEngine
+    ) {
+      return;
+    }
+
+    if (res.ok) {
+      if (res.userId !== requestUserId) {
+        return;
+      }
+      let newVerifier: LocalPinVerifier | null = null;
+      if (ctx.engine.getMeta().offlinePinEnabled !== false) {
+        newVerifier = await createLocalPinVerifier(
+          candidate,
+          res.pinId,
+          getEffectiveLocalPinIterations()
+        );
+        if (
+          seq !== pinVerifySeq ||
+          !isLockScreenOpen() ||
+          ctx.state.currentUser?.id !== requestUserId ||
+          ctx.engine !== requestEngine
+        ) {
+          return;
+        }
+      }
+
+      const txRes = await ctx.engine.applyServerPinState({
+        pinEnabled: true,
+        pinId: res.pinId,
+        pinRev: res.pinRev,
+        source: 'pin_verify',
+        newVerifier,
+      });
+      if (
+        seq !== pinVerifySeq ||
+        !isLockScreenOpen() ||
+        ctx.state.currentUser?.id !== requestUserId ||
+        ctx.engine !== requestEngine
+      ) {
+        return;
+      }
+
+      applyAuthMetaToState(ctx.state, txRes.meta);
+      safeUpdateSecurityButtons(ctx);
+      if (txRes.inconsistentPinId) {
+        void refreshPinStatus(ctx, { force: true });
+      }
+      if (txRes.unlock) {
+        resetPinFailures();
+        closeLockScreen(ctx);
+        ctx.scheduleSync();
+      } else {
+        pinInput = '';
+        renderLockScreenMode(ctx);
+        el('pinError').textContent = 'PIN 設定已在其他分頁變更，請重新輸入';
+      }
+      return;
+    }
+
+    if (res.kind === 'incorrect') {
+      recordPinFailure();
+      pinInput = '';
+      renderPinDots();
+      showPinFeedback();
+      if (!showPinLockedMessage()) el('pinError').textContent = 'PIN 碼不正確';
+      return;
+    }
+
+    if (res.kind === 'rate_limited') {
+      pinInput = '';
+      renderPinDots();
+      showPinFeedback();
+      const mins = Math.max(1, Math.ceil(res.retryAfterSec / 60));
+      el('pinError').textContent = `嘗試次數過多，請於 ${mins} 分鐘後再試`;
+      el('lockUsePasswordBtn').style.display = 'inline-flex';
+      return;
+    }
+
+    if (res.kind === 'not_enabled') {
+      const refreshRes = await refreshPinStatus(ctx, { force: true });
+      if (seq !== pinVerifySeq || ctx.engine !== requestEngine) return;
+      if (refreshRes.status === 'unauthenticated') {
+        ctx.state.authenticated = false;
+        closeLockScreen(ctx);
+        if (typeof document !== 'undefined' && document.getElementById('authScreen')) {
+          openAuthScreen(ctx, 'login', '登入憑證已過期，請重新登入', () => void ctx.engine.syncNow());
+        }
+        return;
+      }
+      // If status refresh failed, do NOT write a fabricated pinRev to IndexedDB — leave persistence
+      // to the next server status response and only hide the PIN keypad on the current lock screen.
+      if (refreshRes.status !== 'ok' && isLockScreenOpen()) {
+        pinInput = '';
+        applyLockScreenModeDom(ctx, 'none');
+        el('pinError').textContent = '';
+      }
+      return;
+    }
+
+    if (res.kind === 'auth_required') {
+      ctx.state.authenticated = false;
+      closeLockScreen(ctx);
+      if (typeof document !== 'undefined' && document.getElementById('authScreen')) {
+        openAuthScreen(ctx, 'login', '登入憑證已過期，請重新登入', () => void ctx.engine.syncNow());
+      }
+      return;
+    }
+
+    if (res.kind === 'account_mismatch') {
+      // §3.5: Do NOT count as a PIN failure and do NOT unlock.
+      pinInput = '';
+      renderPinDots();
+      el('pinError').textContent = res.error;
+      el('lockUsePasswordBtn').style.display = 'inline-flex';
+      return;
+    }
+
+    if (res.kind === 'format') {
+      pinInput = '';
+      renderPinDots();
+      showPinFeedback();
+      el('pinError').textContent = res.error;
+      return;
+    }
+
+    // res.kind === 'network': treat as offline → try §3.4 legacy hash if eligible, else block.
+    const handled = await attemptLegacyOfflineVerify(ctx, candidate, seq, requestUserId, requestEngine);
+    if (!handled && seq === pinVerifySeq) {
+      pinInput = '';
+      applyLockScreenModeDom(ctx, 'offline_blocked');
+      el('pinError').textContent = '';
+    }
+  } finally {
+    if (seq === pinVerifySeq) {
+      setPinVerifyingUi(false);
+    }
+  }
+}
+
 export async function triggerPinKey(ctx: UiContext, k: string): Promise<void> {
+  // §3.5: Ignore all keypad presses while async verification (600k PBKDF2 / network) is in progress.
+  if (pinVerifying) return;
+
+  const mode = resolvePinLockModeSync(ctx);
+  if (mode === 'none' || mode === 'offline_blocked') {
+    if (mode === 'offline_blocked') {
+      applyLockScreenModeDom(ctx, 'offline_blocked');
+    }
+    return;
+  }
+
   el('pinError').textContent = '';
   if (k !== 'del' && showPinLockedMessage()) return;
   if (k === 'del') {
@@ -631,20 +1427,39 @@ export async function triggerPinKey(ctx: UiContext, k: string): Promise<void> {
       el('pinError').textContent = 'PIN 碼至少 4 位數字';
       return;
     }
-    const seq = ++pinVerifySeq;
     const candidate = pinInput;
-    const ok = await verifyOfflinePin(candidate, ctx.state.pinSalt || '', ctx.state.pinHash || '');
-    if (seq !== pinVerifySeq) return;
-    if (ok) {
-      resetPinFailures();
-      closeLockScreen(ctx);
-      ctx.scheduleSync();
-    } else {
-      recordPinFailure();
-      pinInput = '';
-      renderPinDots();
-      showPinFeedback();
-      if (!showPinLockedMessage()) el('pinError').textContent = 'PIN 碼不正確，請重試';
+    if (mode === 'local') {
+      const verifier = getActiveLocalVerifier(ctx.engine.getMeta());
+      if (verifier) {
+        await runLocalVerifierCheck(ctx, candidate, verifier);
+      } else {
+        renderLockScreenMode(ctx);
+      }
+      return;
+    }
+    if (mode === 'online') {
+      await runOnlineVerify(ctx, candidate);
+      return;
+    }
+    if (mode === 'legacy_offline') {
+      const seq = ++pinVerifySeq;
+      const requestUserId = ctx.state.currentUser?.id ?? null;
+      const requestEngine = ctx.engine;
+      setPinVerifyingUi(true);
+      el('pinError').textContent = '驗證中…';
+      try {
+        const handled = await attemptLegacyOfflineVerify(ctx, candidate, seq, requestUserId, requestEngine);
+        if (!handled && seq === pinVerifySeq) {
+          pinInput = '';
+          applyLockScreenModeDom(ctx, 'offline_blocked');
+          el('pinError').textContent = '';
+        }
+      } finally {
+        if (seq === pinVerifySeq) {
+          setPinVerifyingUi(false);
+        }
+      }
+      return;
     }
     return;
   }
@@ -653,24 +1468,11 @@ export async function triggerPinKey(ctx: UiContext, k: string): Promise<void> {
     pinInput += k;
     renderPinDots();
 
-    // Support seamless auto-unlock for 4-, 5-, and 6-digit PINs without pressing OK
-    if (pinInput.length >= 4 && ctx.state.pinSalt && ctx.state.pinHash) {
-      const seq = ++pinVerifySeq;
-      const candidate = pinInput;
-      const ok = await verifyOfflinePin(candidate, ctx.state.pinSalt, ctx.state.pinHash);
-      if (ok && el('lockScreen').classList.contains('open') && pinInput.startsWith(candidate)) {
-        resetPinFailures();
-        closeLockScreen(ctx);
-        ctx.scheduleSync();
-        return;
-      }
-      // Only auto-clear and show error if user has reached the 6-digit maximum and still no match
-      if (!ok && candidate.length === 6 && seq === pinVerifySeq) {
-        recordPinFailure();
-        pinInput = '';
-        renderPinDots();
-        showPinFeedback();
-        if (!showPinLockedMessage()) el('pinError').textContent = 'PIN 碼不正確，請重試';
+    // §3.5: Auto-verify ONCE when input reaches pinLocal.length (no guessing at 4/5 digits).
+    if (mode === 'local') {
+      const verifier = getActiveLocalVerifier(ctx.engine.getMeta());
+      if (verifier && pinInput.length === verifier.length) {
+        await runLocalVerifierCheck(ctx, pinInput, verifier);
       }
     }
   }
@@ -1229,15 +2031,55 @@ export function openSecurityModal(ctx: UiContext): void {
   }
   body.appendChild(idleGrid);
 
-  // 3. Offline App PIN
+  // 3. App PIN Lock (§3.8)
   const pinForm = document.createElement('form');
   pinForm.style.marginBottom = '16px';
+  const pinNote = document.createElement('div');
+  pinNote.className = 'muted';
+  pinNote.id = 'secPinNote';
+  pinNote.style.cssText = 'font-size:11px;line-height:1.55;margin-bottom:10px';
+  pinNote.textContent =
+    'PIN 鎖可以防止別人直接打開 App 看到你的資料，但無法防止有心人從瀏覽器的開發者工具讀取本機資料。開啟離線解鎖時，這台裝置會保存一份 PIN 驗證資料；關閉後 PIN 只能在連線時驗證（錯誤 5 次會暫停 15 分鐘），離線時請改用 Face ID。';
+  pinForm.appendChild(pinNote);
+
+  if (ctx.state.pinEnabled) {
+    const offlinePinRow = document.createElement('div');
+    offlinePinRow.id = 'secOfflinePinRow';
+    offlinePinRow.style.cssText =
+      'display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border-radius:11px;background:var(--surface-alt);margin-bottom:12px';
+    offlinePinRow.innerHTML =
+      '<div><div style="font-size:13px;font-weight:600">這台裝置可離線用 PIN 解鎖</div><div class="muted" style="font-size:11px">每台裝置各自設定、不同步；關閉會立即清除這台裝置的離線驗證資料</div></div>';
+    const sw = document.createElement('label');
+    sw.className = 'switch';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.id = 'secOfflinePinToggle';
+    cb.checked = ctx.state.offlinePinEnabled;
+    cb.addEventListener('change', async () => {
+      const txRes = await ctx.engine.setOfflinePinEnabled(cb.checked);
+      applyAuthMetaToState(ctx.state, txRes.meta);
+      updateSecurityButtons(ctx);
+      showToast(
+        cb.checked
+          ? '已開啟這台裝置的離線 PIN 解鎖（下次線上驗證後生效）'
+          : '已關閉離線 PIN 解鎖並清除這台裝置的驗證資料',
+        'success'
+      );
+    });
+    const sl = document.createElement('span');
+    sl.className = 'slider';
+    sw.appendChild(cb);
+    sw.appendChild(sl);
+    offlinePinRow.appendChild(sw);
+    pinForm.appendChild(offlinePinRow);
+  }
+
   if (ctx.state.pinEnabled) {
     pinForm.appendChild(makeInputField('目前 4～6 位 PIN 碼', 'secCurPin', 'password', '', '輸入目前 PIN', true));
   }
   pinForm.appendChild(
     makeInputField(
-      ctx.state.pinEnabled ? '新 PIN 碼（要變更才填）' : '啟用離線 4～6 位數 PIN 鎖',
+      ctx.state.pinEnabled ? '新 PIN 碼（要變更才填）' : '啟用 4～6 位數 PIN 鎖',
       'secNewPin',
       'password',
       '',
@@ -1250,7 +2092,7 @@ export function openSecurityModal(ctx: UiContext): void {
   const savePinBtn = document.createElement('button');
   savePinBtn.type = 'submit';
   savePinBtn.className = 'btn btn-primary btn-sm';
-  savePinBtn.textContent = ctx.state.pinEnabled ? '更新 PIN 碼' : '啟用離線 PIN 鎖';
+  savePinBtn.textContent = ctx.state.pinEnabled ? '更新 PIN 碼' : '啟用 PIN 鎖';
   pinBtns.appendChild(savePinBtn);
 
   if (ctx.state.pinEnabled) {
@@ -1261,14 +2103,16 @@ export function openSecurityModal(ctx: UiContext): void {
     offBtn.addEventListener('click', async () => {
       const cur = el<HTMLInputElement>('secCurPin').value.trim();
       if (!cur) return showToast('請先輸入目前 PIN 碼', 'error');
+      const requestUserId = ctx.state.currentUser?.id ?? null;
+      const requestEngine = ctx.engine;
       setLoading(true);
       try {
-        const res = await savePinConfig({ enable: false, currentPin: cur });
-        ctx.state.pinEnabled = res.pinEnabled;
-        ctx.state.pinSalt = res.pinSalt;
-        ctx.state.pinHash = res.pinHash;
-        await ctx.engine.updateLocalPinCache(false, null, null);
-        updateSecurityButtons(ctx);
+        const res = await savePinConfig({ enable: false, currentPin: cur }, requestUserId ?? undefined);
+        await applyPinConfigResponse(ctx, {
+          requestUserId,
+          requestEngine,
+          response: res,
+        });
         closeModal();
         showToast('已關閉 PIN 鎖', 'success');
       } catch (err) {
@@ -1285,16 +2129,19 @@ export function openSecurityModal(ctx: UiContext): void {
     const cur = ctx.state.pinEnabled ? el<HTMLInputElement>('secCurPin').value.trim() : '';
     const nextPin = el<HTMLInputElement>('secNewPin').value.trim();
     if (!/^\d{4,6}$/.test(nextPin)) return showToast('PIN 碼需為 4～6 位純數字', 'error');
+    const requestUserId = ctx.state.currentUser?.id ?? null;
+    const requestEngine = ctx.engine;
     setLoading(true);
     try {
-      const res = await savePinConfig({ enable: true, currentPin: cur, newPin: nextPin });
-      ctx.state.pinEnabled = res.pinEnabled;
-      ctx.state.pinSalt = res.pinSalt;
-      ctx.state.pinHash = res.pinHash;
-      await ctx.engine.updateLocalPinCache(res.pinEnabled, res.pinSalt, res.pinHash);
-      updateSecurityButtons(ctx);
+      const res = await savePinConfig({ enable: true, currentPin: cur, newPin: nextPin }, requestUserId ?? undefined);
+      await applyPinConfigResponse(ctx, {
+        requestUserId,
+        requestEngine,
+        response: res,
+        newPin: nextPin,
+      });
       closeModal();
-      showToast('已更新離線 PIN 鎖', 'success');
+      showToast('已更新 PIN 鎖', 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : '更新 PIN 失敗', 'error');
     } finally {

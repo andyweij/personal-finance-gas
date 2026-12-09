@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import {
   base64UrlEncode,
@@ -211,7 +212,7 @@ describe('Offline WebAuthn Face ID / Passkey assertion verification', () => {
   });
 });
 
-describe('Offline PIN Auto-Unlock (4 to 6 digits)', () => {
+describe('Offline & Online PIN Lock Screen (Pkg H1)', () => {
   function setupMockLockDom() {
     const elements: Record<string, Record<string, unknown>> = {};
     const makeEl = (id: string) => {
@@ -221,11 +222,16 @@ describe('Offline PIN Auto-Unlock (4 to 6 digits)', () => {
         textContent: '',
         innerHTML: '',
         style: {} as Record<string, string>,
+        dataset: {} as Record<string, string>,
         children: [] as unknown[],
         className: '',
+        offsetWidth: 0,
         appendChild(child: unknown) {
           (node.children as unknown[]).push(child);
           return child;
+        },
+        replaceChildren() {
+          (node.children as unknown[]).length = 0;
         },
         classList: {
           add: (c: string) => classes.add(c),
@@ -244,7 +250,19 @@ describe('Offline PIN Auto-Unlock (4 to 6 digits)', () => {
       return node;
     };
 
-    for (const id of ['lockScreen', 'pinDots', 'pinError', 'lockFaceIdBtn', 'pinPad', 'lockUsePasswordBtn', 'lockSub']) {
+    for (const id of [
+      'lockScreen',
+      'pinDots',
+      'pinError',
+      'lockFaceIdBtn',
+      'pinPad',
+      'lockUsePasswordBtn',
+      'lockSub',
+      'lockNowBtn',
+      'securityBtn',
+      'maskEyeSvg',
+      'maskBtn',
+    ]) {
       makeEl(id);
     }
 
@@ -256,84 +274,280 @@ describe('Offline PIN Auto-Unlock (4 to 6 digits)', () => {
 
     return {
       elements,
+      isOpen: () => (elements.lockScreen.classList as { contains: (c: string) => boolean }).contains('open'),
       restore: () => {
         (globalThis as Record<string, unknown>).document = prevDoc;
       },
     };
   }
 
-  it('auto-unlocks immediately on 4th digit for 4-digit PIN and on 6th digit for 6-digit PIN without pressing OK', async () => {
-    const { hashSecretPbkdf2 } = await import('../worker/auth');
-    const { openLockScreen, triggerPinKey } = await import('../web/src/ui/securityUi');
+  async function makeLockCtx(opts: {
+    pinEnabled: boolean;
+    pinId?: string | null;
+    pin?: string;
+    offlinePinEnabled?: boolean;
+    currentUser?: { id: string; username: string; displayName: string; role: 'admin' | 'member'; showUtilityTab: boolean } | null;
+    biometricLockEnabled?: boolean;
+    passkeys?: Array<{ id: string; publicKey: string; transports: string[] }>;
+  }) {
+    const { LocalFinanceDB } = await import('../web/src/db/localDb');
+    const { SyncEngine } = await import('../web/src/sync/syncEngine');
+    const { createLocalPinVerifier } = await import('../web/src/auth/pinLocal');
+    const { applyAuthMetaToState } = await import('../web/src/ui/state');
 
+    const db = new LocalFinanceDB(`auth-offline-pin-${crypto.randomUUID()}`);
+    const engine = new SyncEngine(db, {
+      fetchImpl: (async () => new Response('{}', { status: 503 })) as typeof fetch,
+      isOnline: () => false,
+      requestLock: async (_n, fn) => fn(),
+    });
+    await engine.init();
+
+    const pinId = opts.pinId ?? 'pin-id-012345678';
+    const verifier = opts.pin ? await createLocalPinVerifier(opts.pin, pinId, 500) : null;
+    await engine.applyServerPinState({
+      pinEnabled: opts.pinEnabled,
+      pinId: opts.pinEnabled ? pinId : null,
+      pinRev: 1,
+      source: 'pin_config',
+      newVerifier: verifier,
+      now: Date.now(),
+    });
+    if (opts.offlinePinEnabled === false) {
+      await engine.setOfflinePinEnabled(false);
+    }
+    if (opts.biometricLockEnabled || (opts.passkeys && opts.passkeys.length > 0)) {
+      await engine.updateLocalBiometricCache(Boolean(opts.biometricLockEnabled), opts.passkeys || []);
+    }
+
+    let syncCalls = 0;
+    const state = {
+      masked: false,
+      idleMinutes: 5,
+      lastActivityAt: 0,
+      pinEnabled: false,
+      pinId: null as string | null,
+      hasLocalPin: false,
+      offlinePinEnabled: true,
+      biometricLockEnabled: false,
+      passkeys: [] as Array<{ id: string; publicKey: string; transports: string[] }>,
+      passkeyCount: 0,
+      authenticated: true,
+      initialized: true,
+      currentUser: opts.currentUser ?? {
+        id: 'u1',
+        username: 'alice',
+        displayName: 'Alice',
+        role: 'admin' as const,
+        showUtilityTab: true,
+      },
+    };
+    applyAuthMetaToState(state as never, engine.getMeta());
+
+    const ctx = {
+      state,
+      engine,
+      renderAll: () => {},
+      scheduleSync: () => {
+        syncCalls += 1;
+      },
+      switchAccountDb: async () => {},
+      applyUtilityTabVisibility: () => {},
+      applyPnlColorScheme: () => {},
+      navigateToTab: () => {},
+      setUiVariant: () => {},
+      openQuickAdd: () => {},
+    } as never;
+
+    return {
+      ctx,
+      db,
+      engine,
+      getSyncCalls: () => syncCalls,
+      cleanup: () => {
+        engine.destroy();
+        db.close();
+      },
+    };
+  }
+
+  it('auto-unlocks at pinLocal.length (4-digit and 6-digit) with only ONE PBKDF2 check', async () => {
+    const { vi } = await import('vitest');
+    const { setLocalPinIterationsForTest } = await import('../web/src/auth/pinLocal');
+    const { openLockScreen, resetPinSessionStateForTest, triggerPinKey } = await import('../web/src/ui/securityUi');
+
+    setLocalPinIterationsForTest(500);
+    resetPinSessionStateForTest();
+    vi.stubGlobal('navigator', { onLine: false });
+    const deriveSpy = vi.spyOn(crypto.subtle, 'deriveBits');
     const dom = setupMockLockDom();
+
+    const h4 = await makeLockCtx({ pinEnabled: true, pin: '2580' });
+    const h6 = await makeLockCtx({ pinEnabled: true, pin: '135790' });
     try {
-      const salt = '0123456789abcdef0123456789abcdef';
-      let syncCalls = 0;
-
-      // 1. Test 4-digit PIN (2580)
-      const hash4 = await hashSecretPbkdf2('2580', salt);
-      const ctx4 = {
-        state: {
-          pinEnabled: true,
-          pinSalt: salt,
-          pinHash: hash4,
-          passkeys: [],
-          lastActivityAt: 0,
-        },
-        scheduleSync: () => {
-          syncCalls += 1;
-        },
-      } as never;
-
-      openLockScreen(ctx4);
-      expect((dom.elements.lockScreen.classList as { contains: (c: string) => boolean }).contains('open')).toBe(true);
+      // 1. 4-digit PIN unlocks at 4th digit with exactly 1 PBKDF2 call
+      deriveSpy.mockClear();
+      openLockScreen(h4.ctx);
+      expect(dom.isOpen()).toBe(true);
       for (const d of ['2', '5', '8', '0']) {
-        await triggerPinKey(ctx4, d);
+        await triggerPinKey(h4.ctx, d);
       }
-      expect((dom.elements.lockScreen.classList as { contains: (c: string) => boolean }).contains('open')).toBe(false);
-      expect(syncCalls).toBe(1);
+      expect(dom.isOpen()).toBe(false);
+      expect(h4.getSyncCalls()).toBe(1);
+      expect(deriveSpy).toHaveBeenCalledTimes(1);
 
-      // 2. Test 6-digit PIN (135790) — must NOT error or clear at digits 4 & 5, and auto-unlock at digit 6
-      const hash6 = await hashSecretPbkdf2('135790', salt);
-      const ctx6 = {
-        state: {
-          pinEnabled: true,
-          pinSalt: salt,
-          pinHash: hash6,
-          passkeys: [],
-          lastActivityAt: 0,
-        },
-        scheduleSync: () => {
-          syncCalls += 1;
-        },
-      } as never;
-
-      openLockScreen(ctx6);
+      // 2. 6-digit PIN does NOT compute at digits 4 & 5, and unlocks on digit 6 with exactly 1 PBKDF2 call
+      deriveSpy.mockClear();
+      openLockScreen(h6.ctx);
       for (const d of ['1', '3', '5', '7']) {
-        await triggerPinKey(ctx6, d);
+        await triggerPinKey(h6.ctx, d);
       }
-      expect((dom.elements.lockScreen.classList as { contains: (c: string) => boolean }).contains('open')).toBe(true);
-      expect(dom.elements.pinError.textContent).toBe('');
+      expect(dom.isOpen()).toBe(true);
+      expect(deriveSpy).toHaveBeenCalledTimes(0);
 
-      await triggerPinKey(ctx6, '9');
-      expect((dom.elements.lockScreen.classList as { contains: (c: string) => boolean }).contains('open')).toBe(true);
-      expect(dom.elements.pinError.textContent).toBe('');
+      await triggerPinKey(h6.ctx, '9');
+      expect(dom.isOpen()).toBe(true);
+      expect(deriveSpy).toHaveBeenCalledTimes(0);
 
-      await triggerPinKey(ctx6, '0');
-      expect((dom.elements.lockScreen.classList as { contains: (c: string) => boolean }).contains('open')).toBe(false);
-      expect(syncCalls).toBe(2);
-
-      // 3. Wrong 6-digit PIN auto-clears and displays error
-      openLockScreen(ctx6);
-      for (const d of ['9', '9', '9', '9', '9', '9']) {
-        await triggerPinKey(ctx6, d);
-      }
-      expect((dom.elements.lockScreen.classList as { contains: (c: string) => boolean }).contains('open')).toBe(true);
-      expect(dom.elements.pinError.textContent).toContain('PIN 碼不正確');
+      await triggerPinKey(h6.ctx, '0');
+      expect(dom.isOpen()).toBe(false);
+      expect(h6.getSyncCalls()).toBe(1);
+      expect(deriveSpy).toHaveBeenCalledTimes(1);
     } finally {
+      deriveSpy.mockRestore();
+      setLocalPinIterationsForTest(null);
+      vi.unstubAllGlobals();
       dom.restore();
+      h4.cleanup();
+      h6.cleanup();
+    }
+  });
+
+  it('deletes pinLocal after 10 wrong local attempts and refuses offline unlock even with correct PIN afterward', async () => {
+    const { vi } = await import('vitest');
+    const { setLocalPinIterationsForTest } = await import('../web/src/auth/pinLocal');
+    const { openLockScreen, resetPinSessionStateForTest, triggerPinKey } = await import('../web/src/ui/securityUi');
+
+    setLocalPinIterationsForTest(500);
+    resetPinSessionStateForTest();
+    vi.stubGlobal('navigator', { onLine: false });
+    const dom = setupMockLockDom();
+    const h = await makeLockCtx({ pinEnabled: true, pin: '2580' });
+
+    try {
+      openLockScreen(h.ctx);
+      for (let attempt = 0; attempt < 10; attempt++) {
+        // Bypass localStorage backoff between attempts to test the 10-attempt IndexedDB verifier limit
+        try {
+          localStorage.removeItem('pf_pin_attempts');
+        } catch {
+          // ignore
+        }
+        for (const d of ['9', '9', '9', '9']) {
+          await triggerPinKey(h.ctx, d);
+        }
+      }
+      expect(h.engine.getMeta().pinLocal).toBeNull();
+      expect(dom.isOpen()).toBe(true);
+      expect(dom.elements.pinError.textContent).toContain('請連線後再輸入 PIN');
+
+      // Entering the real PIN while offline must NOT unlock or accept digits
+      try {
+        localStorage.removeItem('pf_pin_attempts');
+      } catch {
+        // ignore
+      }
+      for (const d of ['2', '5', '8', '0']) {
+        await triggerPinKey(h.ctx, d);
+      }
+      expect(dom.isOpen()).toBe(true);
+      expect(h.getSyncCalls()).toBe(0);
+      expect(dom.elements.lockSub.textContent).toContain('需要連線');
+      expect((dom.elements.lockUsePasswordBtn.style as Record<string, string>).display).toBe('inline-flex');
+    } finally {
+      setLocalPinIterationsForTest(null);
+      vi.unstubAllGlobals();
+      dom.restore();
+      h.cleanup();
+    }
+  });
+
+  it('handles online /api/auth/pin/verify: 200 creates pinLocal, 429 shows wait time, 409 does not count as failure, close/switch discards response', async () => {
+    const { vi } = await import('vitest');
+    const { setLocalPinIterationsForTest } = await import('../web/src/auth/pinLocal');
+    const { closeLockScreen, openLockScreen, resetPinSessionStateForTest, triggerPinKey } = await import(
+      '../web/src/ui/securityUi'
+    );
+
+    setLocalPinIterationsForTest(500);
+    resetPinSessionStateForTest();
+    vi.stubGlobal('navigator', { onLine: true });
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    const dom = setupMockLockDom();
+    const h = await makeLockCtx({ pinEnabled: true, pinId: 'srv-pin-id-00001' });
+
+    try {
+      // 1. 409 ACCOUNT_MISMATCH -> does NOT count as PIN failure, does NOT unlock
+      fetchSpy.mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: '目前瀏覽器登入帳號已變更', code: 'ACCOUNT_MISMATCH' }), { status: 409 })
+      );
+      openLockScreen(h.ctx);
+      fetchSpy.mockClear();
+      fetchSpy.mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: '目前瀏覽器登入帳號已變更', code: 'ACCOUNT_MISMATCH' }), { status: 409 })
+      );
+      for (const d of ['2', '5', '8', '0']) await triggerPinKey(h.ctx, d);
+      await triggerPinKey(h.ctx, 'ok');
+      expect(dom.isOpen()).toBe(true);
+      expect(fetchSpy).toHaveBeenCalledWith(
+        '/api/auth/pin/verify',
+        expect.objectContaining({
+          headers: expect.objectContaining({ 'x-expected-user': 'u1' }),
+        })
+      );
+      expect(dom.elements.pinError.textContent).toContain('帳號已變更');
+
+      // 2. 429 RATE_LIMITED -> shows wait time in minutes
+      fetchSpy.mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: '嘗試次數過多', code: 'RATE_LIMITED', retryAfterSec: 600 }), {
+          status: 429,
+        })
+      );
+      for (const d of ['2', '5', '8', '0']) await triggerPinKey(h.ctx, d);
+      await triggerPinKey(h.ctx, 'ok');
+      expect(dom.isOpen()).toBe(true);
+      expect(dom.elements.pinError.textContent).toContain('10 分鐘');
+
+      // 3. Closing lock screen before response arrives -> response discarded, pinLocal NOT created
+      let resolvePending!: (r: Response) => void;
+      fetchSpy.mockImplementationOnce(() => new Promise<Response>((r) => (resolvePending = r)));
+      for (const d of ['2', '5', '8', '0']) await triggerPinKey(h.ctx, d);
+      const pendingVerify = triggerPinKey(h.ctx, 'ok');
+      closeLockScreen(h.ctx);
+      resolvePending(
+        new Response(JSON.stringify({ ok: true, userId: 'u1', pinId: 'srv-pin-id-00001', pinRev: 1 }), { status: 200 })
+      );
+      await pendingVerify;
+      expect(h.engine.getMeta().pinLocal).toBeNull();
+
+      // 4. 200 OK -> creates pinLocal and unlocks
+      fetchSpy.mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true, userId: 'u1', pinId: 'srv-pin-id-00001', pinRev: 1 }), { status: 200 })
+      );
+      openLockScreen(h.ctx);
+      for (const d of ['2', '5', '8', '0']) await triggerPinKey(h.ctx, d);
+      await triggerPinKey(h.ctx, 'ok');
+      expect(dom.isOpen()).toBe(false);
+      expect(h.engine.getMeta().pinLocal?.pinId).toBe('srv-pin-id-00001');
+      expect(h.getSyncCalls()).toBe(1);
+    } finally {
+      setLocalPinIterationsForTest(null);
+      vi.unstubAllGlobals();
+      dom.restore();
+      h.cleanup();
     }
   });
 });
+
 

@@ -38,3 +38,9 @@ APP_TIMEZONE = "Asia/Taipei"
 # AI_GEMINI_MODEL = "gemini-2.5-flash"  # 預設模型；每個人也能在設定裡改
 # v2.44.0 台股即時報價：證交所即時行情會拒絕 Workers 的請求，可透過 Google Apps Script 轉接（見 docs/TWSE_MIS_PROXY.md）。
 #   用 `npx wrangler secret put TWSE_MIS_PROXY_URL`、`npx wrangler secret put TWSE_MIS_PROXY_KEY` 設定；沒設定時台股報價改用 Yahoo Finance（約延遲 20 分鐘）。
+
+# v2.53.0 (Pkg H1): 若需透過 Workers Logs 查詢 `[pin-compat] legacy-status` 以驗證 H2 停止下發舊 PIN 欄位的判準 2，
+# 可取消下列註解（使用 GitHub Actions `WRANGLER_TOML` secret 部署者請同步更新 secret）：
+# [observability]
+# enabled = true
+

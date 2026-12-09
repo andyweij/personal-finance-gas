@@ -18,6 +18,7 @@ import type {
   SyncMutation,
   SyncRejection,
 } from '../../../shared/types';
+import type { LocalPinVerifier } from '../auth/pinLocal';
 
 const DB_VERSION = 1;
 const STORE_KV = 'kv';
@@ -73,6 +74,12 @@ export function createEmptySnapshot(): FinanceSnapshot {
   };
 }
 
+export interface LegacyPinState {
+  salt: string;
+  failCount: number;
+  retired: null | 'converted' | 'fail_limit' | 'version_mismatch';
+}
+
 export interface LocalMeta {
   lastSyncedAt: string | null;
   syncCursor?: number | null;
@@ -82,26 +89,111 @@ export interface LocalMeta {
   sharedCursors?: Record<string, SharedLedgerCursor>;
   sharedLedgers?: SharedLedgerSyncState[];
   pinEnabled: boolean;
-  pinSalt: string | null;
-  pinHash: string | null;
+  /** v2.53.0 (Pkg H1): 伺服器目前的 PIN 版本（不可用來比對） */
+  pinId?: string | null;
+  /** v2.53.0 (Pkg H1): 上次由伺服器確認 pinId 的時間（epoch ms），§3.6 用 */
+  pinCheckedAt?: number | null;
+  /** v2.53.0 (Pkg H1): 這台裝置的離線 PIN 驗證值；null 代表需要線上驗證 */
+  pinLocal?: LocalPinVerifier | null;
+  /** v2.53.0 (Pkg H1): 這台裝置是否允許離線 PIN 解鎖（預設 true） */
+  offlinePinEnabled?: boolean;
+  /** v2.53.0 (Pkg H1): 目前已套用的伺服器 PIN 修訂序號（§2.1）；null 代表尚未取得伺服器狀態 */
+  pinRev?: number | null;
+  /**
+   * v2.53.0 (Pkg H1): 舊欄位的使用紀錄，綁定到某一份舊雜湊（以它的 salt 識別）。
+   * 舊分頁在 H1 期間可能寫入新的舊欄位，salt 不同就是另一份，重新計算。
+   */
+  legacyPinState?: LegacyPinState | null;
+  /** @deprecated 舊版的伺服器雜湊快取；H1 只讀不寫，H2 刪除（§2.5、§3.4） */
+  pinSalt?: string | null;
+  /** @deprecated 舊版的伺服器雜湊快取；H1 只讀不寫，H2 刪除（§2.5、§3.4） */
+  pinHash?: string | null;
   biometricLockEnabled?: boolean;
   passkeys?: CachedPasskeyDto[];
 }
 
+export interface PinMetaGuard {
+  /** Expected stored.pinLocal?.salt (null = expect none) */
+  verifierSalt?: string | null;
+  /** Expected stored.pinId (null = expect null/undefined) */
+  pinId?: string | null;
+  /** Expected stored.pinHash (null = expect null/undefined) */
+  legacyPinHash?: string | null;
+  /** Expect stored.offlinePinEnabled !== false */
+  requireOfflineEnabled?: boolean;
+  /** Server pinRev must not be older than stored.pinRev */
+  minPinRev?: number;
+}
+
+export interface PinMetaMutationDecision {
+  patch: Partial<LocalMeta> | null;
+  unlock: boolean;
+  /** Optional keys to delete from stored meta (e.g. H2 removing legacy pinSalt/pinHash/legacyPinState) */
+  deleteKeys?: Array<keyof LocalMeta>;
+}
+
+export interface PinMetaMutationResult {
+  applied: boolean;
+  unlock: boolean;
+  meta: LocalMeta;
+}
+
 /**
- * P2-C6: Lock-screen fields owned by updateLocalPinCache / updateLocalBiometricCache. Every other meta write
- * keeps the stored values of these fields, so a tab holding a stale in-memory meta (e.g. while syncing)
- * can never revert a PIN or biometric change made in another tab.
+ * P2-C6 / Pkg H: Lock-screen fields owned by mutatePinMeta / updateLocalBiometricCache / updateLocalPasskeysCache.
+ * Every other meta write keeps the stored values of these fields, so a tab holding a stale in-memory meta
+ * (e.g. while syncing) can never revert a PIN or biometric change made in another tab.
  */
-const AUTH_META_FIELDS = ['pinEnabled', 'pinSalt', 'pinHash', 'biometricLockEnabled', 'passkeys'] as const;
+export const AUTH_META_FIELDS = [
+  'pinEnabled',
+  'pinId',
+  'pinCheckedAt',
+  'pinLocal',
+  'offlinePinEnabled',
+  'pinRev',
+  'legacyPinState',
+  'pinSalt',
+  'pinHash',
+  'biometricLockEnabled',
+  'passkeys',
+] as const;
 type AuthMetaPatch = Partial<Pick<LocalMeta, (typeof AUTH_META_FIELDS)[number]>>;
 
-function pickAuthMeta(meta: Partial<LocalMeta>): AuthMetaPatch {
-  const out: Record<string, unknown> = {};
-  for (const k of AUTH_META_FIELDS) {
-    if (k in meta) out[k] = (meta as Record<string, unknown>)[k];
+export function createDefaultLocalMeta(): LocalMeta {
+  return {
+    lastSyncedAt: null,
+    pinEnabled: false,
+    pinId: null,
+    pinCheckedAt: null,
+    pinLocal: null,
+    offlinePinEnabled: true,
+    pinRev: null,
+    legacyPinState: null,
+    pinSalt: null,
+    pinHash: null,
+  };
+}
+
+function checkPinMetaGuard(stored: LocalMeta, guard: PinMetaGuard): boolean {
+  if (guard.verifierSalt !== undefined) {
+    const storedSalt = stored.pinLocal?.salt ?? null;
+    if (storedSalt !== guard.verifierSalt) return false;
   }
-  return out as AuthMetaPatch;
+  if (guard.pinId !== undefined) {
+    const storedPinId = stored.pinId ?? null;
+    if (storedPinId !== guard.pinId) return false;
+  }
+  if (guard.legacyPinHash !== undefined) {
+    const storedHash = stored.pinHash ?? null;
+    if (storedHash !== guard.legacyPinHash) return false;
+  }
+  if (guard.requireOfflineEnabled && stored.offlinePinEnabled === false) {
+    return false;
+  }
+  if (guard.minPinRev !== undefined) {
+    const storedRev = typeof stored.pinRev === 'number' && Number.isFinite(stored.pinRev) ? stored.pinRev : null;
+    if (storedRev !== null && guard.minPinRev < storedRev) return false;
+  }
+  return true;
 }
 
 /**
@@ -291,15 +383,7 @@ export class LocalFinanceDB {
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_KV, 'readonly');
       const req = tx.objectStore(STORE_KV).get('meta');
-      req.onsuccess = () =>
-        resolve(
-          (req.result as LocalMeta) || {
-            lastSyncedAt: null,
-            pinEnabled: false,
-            pinSalt: null,
-            pinHash: null,
-          }
-        );
+      req.onsuccess = () => resolve((req.result as LocalMeta) || createDefaultLocalMeta());
       req.onerror = () => reject(req.error);
     });
   }
@@ -366,7 +450,16 @@ export class LocalFinanceDB {
     const req = kv.get('meta');
     req.onsuccess = () => {
       const stored = req.result as LocalMeta | undefined;
-      kv.put(stored ? { ...meta, ...pickAuthMeta(stored) } : meta, 'meta');
+      if (!stored) {
+        kv.put(meta, 'meta');
+        return;
+      }
+      const next: Record<string, unknown> = { ...meta };
+      for (const k of AUTH_META_FIELDS) {
+        if (k in stored) next[k] = (stored as unknown as Record<string, unknown>)[k];
+        else delete next[k];
+      }
+      kv.put(next as unknown as LocalMeta, 'meta');
     };
   }
 
@@ -387,6 +480,48 @@ export class LocalFinanceDB {
         kv.put(merged, 'meta');
       };
       tx.oncomplete = () => resolve(merged);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+    });
+  }
+
+  /**
+   * v2.53.0 (Pkg H1 §3.7): Read-check-modify-write PIN metadata inside a single IndexedDB readwrite
+   * transaction so async PBKDF2/network results are re-validated against the latest stored state before
+   * committing or authorizing lock-screen unlock.
+   */
+  async mutatePinMeta(
+    guard: PinMetaGuard,
+    compute: (stored: LocalMeta) => PinMetaMutationDecision,
+    fallbackMeta?: LocalMeta
+  ): Promise<PinMetaMutationResult> {
+    const db = this.getDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_KV, 'readwrite');
+      const kv = tx.objectStore(STORE_KV);
+      let result: PinMetaMutationResult | null = null;
+      const req = kv.get('meta');
+      req.onsuccess = () => {
+        const raw = req.result as LocalMeta | undefined;
+        const stored: LocalMeta = raw ? { ...raw } : fallbackMeta ? { ...fallbackMeta } : createDefaultLocalMeta();
+        const guardOk = checkPinMetaGuard(stored, guard);
+        const decision = compute(stored);
+        const hasDeletes = Boolean(decision.deleteKeys && decision.deleteKeys.length > 0);
+        if (!guardOk || (!decision.patch && !hasDeletes)) {
+          result = { applied: false, unlock: Boolean(decision.unlock), meta: stored };
+          return;
+        }
+        const next: LocalMeta = { ...stored, ...(decision.patch ?? {}) };
+        if (decision.deleteKeys) {
+          for (const k of decision.deleteKeys) {
+            delete (next as unknown as Record<string, unknown>)[k];
+          }
+        }
+        kv.put(next, 'meta');
+        result = { applied: true, unlock: Boolean(decision.unlock), meta: next };
+      };
+      tx.oncomplete = () =>
+        resolve(result ?? { applied: false, unlock: false, meta: fallbackMeta ? { ...fallbackMeta } : createDefaultLocalMeta() });
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });

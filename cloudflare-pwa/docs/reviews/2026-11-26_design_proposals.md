@@ -16,6 +16,8 @@
 
 ## 一、B5：PIN 改由伺服器驗證，離線解鎖改用每台裝置的驗證資料
 
+> 已細化為 `docs/SDD_pin_device_verifier.md`（H1 `v2.53.0`～H2）。
+
 ### 問題
 
 - `GET /api/auth/status` 回傳 `pinSalt`、`pinHash`，客戶端存在 IndexedDB 的 meta 中，以便離線解鎖（`web/src/ui/securityUi.ts` `verifyOfflinePin`）。

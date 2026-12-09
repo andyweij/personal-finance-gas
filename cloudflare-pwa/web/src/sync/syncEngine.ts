@@ -111,12 +111,19 @@ import {
   type StockTransactionInputPayload,
   mergeAssetBankFields,
 } from '../../../shared/validation';
+import { computePinId } from '../../../shared/pinId';
+import { LOCAL_PIN_MAX_FAILS, type LocalPinVerifier } from '../auth/pinLocal';
 import {
+  AUTH_META_FIELDS,
   createDefaultLedger,
+  createDefaultLocalMeta,
   createEmptySnapshot,
   StaleSnapshotError,
   type LocalFinanceDB,
   type LocalMeta,
+  type PinMetaGuard,
+  type PinMetaMutationDecision,
+  type PinMetaMutationResult,
 } from '../db/localDb';
 import { createCrossTabChannel, type CrossTabChannel } from './crossTab';
 
@@ -347,15 +354,37 @@ function mergeUtilityRecords(
 /** v1.8.15: cross-tab reload debounce */
 const CROSS_TAB_RELOAD_DEBOUNCE_MS = 150;
 
+/** v2.53.0 (Pkg H1 §3.4): Conditions 1–4 for one-time offline legacy PIN hash conversion. */
+export function canUseLegacyPin(meta: LocalMeta, derivedPinId: string | null): boolean {
+  if (!meta.pinEnabled) return false;
+  if (!meta.pinSalt || !meta.pinHash) return false;
+  // Condition 1: no valid pinLocal matching current pinId
+  const hasValidLocal = Boolean(
+    meta.pinLocal &&
+      meta.offlinePinEnabled !== false &&
+      meta.pinId &&
+      meta.pinLocal.pinId === meta.pinId
+  );
+  if (hasValidLocal) return false;
+  // Condition 2: offline PIN unlock must not be disabled
+  if (meta.offlinePinEnabled === false) return false;
+  // Condition 3: legacyPinState absent, or different salt, or not retired and failCount < 10
+  if (meta.legacyPinState && meta.legacyPinState.salt === meta.pinSalt) {
+    if (meta.legacyPinState.retired !== null) return false;
+    if ((Number(meta.legacyPinState.failCount) || 0) >= LOCAL_PIN_MAX_FAILS) return false;
+  }
+  // Condition 4: stored pinId is null (never synced with new server) or matches derivedPinId
+  if (!derivedPinId) return false;
+  if (meta.pinId != null && meta.pinId !== derivedPinId) return false;
+  return true;
+}
+
 export class SyncEngine {
   private snapshot: FinanceSnapshot = createEmptySnapshot();
   private meta: LocalMeta = {
-    lastSyncedAt: null,
+    ...createDefaultLocalMeta(),
     syncCursor: null,
     dataEpoch: null,
-    pinEnabled: false,
-    pinSalt: null,
-    pinHash: null,
   };
   private conflicts: SyncConflict[] = [];
   private rejections: SyncRejection[] = [];
@@ -443,7 +472,13 @@ export class SyncEngine {
     // P2-C3: Serialize all local CRUD & meta mutators through the shared Promise-chain mutex
     // so concurrent saves never read the same stale this.snapshot and overwrite each other.
     const serializedMethods = [
-      'updateLocalPinCache',
+      'mutatePinMeta',
+      'applyServerPinState',
+      'setOfflinePinEnabled',
+      'recordLocalPinFailure',
+      'recordLocalPinSuccess',
+      'recordLegacyPinConversion',
+      'recordLegacyPinFailure',
       'updateLocalBiometricCache',
       'updateLocalPasskeysCache',
       'saveLedger',
@@ -912,8 +947,324 @@ export class SyncEngine {
     };
   }
 
-  async updateLocalPinCache(pinEnabled: boolean, pinSalt: string | null, pinHash: string | null): Promise<void> {
-    await this.applyAuthMetaPatch({ pinEnabled, pinSalt, pinHash });
+  /** Copy every lock-screen / PIN auth field from a stored meta into this.meta (preserving deletions). */
+  private syncAuthFieldsFromMeta(source: LocalMeta): void {
+    const next: Record<string, unknown> = { ...this.meta };
+    for (const k of AUTH_META_FIELDS) {
+      if (k in source) next[k] = (source as unknown as Record<string, unknown>)[k];
+      else delete next[k];
+    }
+    this.meta = next as unknown as LocalMeta;
+  }
+
+  /**
+   * v2.53.0 (Pkg H1 §3.7): Execute a guarded read-check-modify-write PIN transaction on IndexedDB,
+   * sync in-memory auth meta, and notify other tabs when written.
+   */
+  async mutatePinMeta(
+    guard: PinMetaGuard,
+    compute: (stored: LocalMeta) => PinMetaMutationDecision
+  ): Promise<PinMetaMutationResult> {
+    return this.runPinMetaTx(guard, compute);
+  }
+
+  /** Internal un-serialized helper so composite serialized PIN methods do not deadlock on stateChain. */
+  private async runPinMetaTx(
+    guard: PinMetaGuard,
+    compute: (stored: LocalMeta) => PinMetaMutationDecision
+  ): Promise<PinMetaMutationResult> {
+    const res = await this.db.mutatePinMeta(guard, compute, this.meta);
+    this.syncAuthFieldsFromMeta(res.meta);
+    if (res.applied) {
+      this.broadcastDbChanged();
+    }
+    return res;
+  }
+
+  /**
+   * v2.53.0 (Pkg H1 §3.3): Apply server PIN state (from GET /api/auth/status, POST /api/auth/pin, or
+   * POST /api/auth/pin/verify) inside a single IndexedDB transaction with pinRev ordering and
+   * same-revision POST verifier backfill.
+   */
+  async applyServerPinState(input: {
+    pinEnabled: boolean;
+    pinId: string | null;
+    pinRev?: number | null;
+    source: 'status' | 'pin_config' | 'pin_verify';
+    newVerifier?: LocalPinVerifier | null;
+    now?: number;
+    /** Default false in H1 (keep legacy pinSalt/pinHash); true in H2 (delete legacy fields unconditionally). */
+    dropLegacyFields?: boolean;
+  }): Promise<PinMetaMutationResult & { inconsistentPinId: boolean }> {
+    const now = input.now ?? Date.now();
+    const dropLegacy = Boolean(input.dropLegacyFields);
+    const incomingRev =
+      typeof input.pinRev === 'number' && Number.isFinite(input.pinRev) ? input.pinRev : null;
+    const targetPinId = input.pinEnabled ? (input.pinId ?? null) : null;
+
+    // Precompute legacy pinId outside the IndexedDB transaction (SHA-256 is async).
+    let preMeta = await this.db.getMeta();
+    let knownLegacySalt: string | null = preMeta.pinSalt ?? null;
+    let knownLegacyPinId: string | null = knownLegacySalt ? await computePinId(knownLegacySalt) : null;
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let needRecomputeLegacy = false;
+      let inconsistentPinId = false;
+
+      const res = await this.runPinMetaTx({}, (stored) => {
+        if (!dropLegacy && stored.pinSalt && stored.pinSalt !== knownLegacySalt && attempt === 0) {
+          needRecomputeLegacy = true;
+          return { patch: null, unlock: false };
+        }
+
+        const hasLegacyToDelete = Boolean(
+          dropLegacy && ('pinSalt' in stored || 'pinHash' in stored || 'legacyPinState' in stored)
+        );
+        const deleteKeys: Array<keyof LocalMeta> | undefined = hasLegacyToDelete
+          ? ['pinSalt', 'pinHash', 'legacyPinState']
+          : undefined;
+
+        const storedRev =
+          typeof stored.pinRev === 'number' && Number.isFinite(stored.pinRev) ? stored.pinRev : null;
+
+        let cmp: 'newer' | 'equal' | 'older';
+        if (storedRev === null) {
+          cmp = 'newer';
+        } else if (incomingRev === null) {
+          cmp = 'older';
+        } else if (incomingRev > storedRev) {
+          cmp = 'newer';
+        } else if (incomingRev === storedRev) {
+          cmp = 'equal';
+        } else {
+          cmp = 'older';
+        }
+
+        const canBackfillVerifier =
+          (input.source === 'pin_config' || input.source === 'pin_verify') &&
+          input.pinEnabled &&
+          stored.offlinePinEnabled !== false &&
+          Boolean(input.newVerifier && targetPinId && input.newVerifier.pinId === targetPinId);
+
+        if (cmp === 'newer') {
+          const patch: Partial<LocalMeta> = {
+            pinEnabled: input.pinEnabled,
+            pinId: targetPinId,
+            pinRev: incomingRev !== null ? incomingRev : (stored.pinRev ?? null),
+            pinCheckedAt: now,
+          };
+
+          if (!input.pinEnabled) {
+            patch.pinLocal = null;
+            if (!dropLegacy) {
+              if (stored.pinSalt) {
+                patch.legacyPinState = {
+                  salt: stored.pinSalt,
+                  failCount: stored.legacyPinState?.salt === stored.pinSalt ? stored.legacyPinState.failCount : 0,
+                  retired: 'version_mismatch',
+                };
+              } else if (stored.legacyPinState) {
+                patch.legacyPinState = { ...stored.legacyPinState, retired: 'version_mismatch' };
+              }
+            }
+          } else {
+            let nextLocal = stored.pinLocal ?? null;
+            if (nextLocal && nextLocal.pinId !== targetPinId) {
+              nextLocal = null;
+            }
+            if (canBackfillVerifier && (!nextLocal || nextLocal.pinId !== targetPinId)) {
+              nextLocal = input.newVerifier!;
+            }
+            patch.pinLocal = nextLocal;
+
+            if (
+              !dropLegacy &&
+              stored.pinSalt &&
+              stored.pinSalt === knownLegacySalt &&
+              knownLegacyPinId &&
+              knownLegacyPinId !== targetPinId
+            ) {
+              patch.legacyPinState = {
+                salt: stored.pinSalt,
+                failCount: stored.legacyPinState?.salt === stored.pinSalt ? stored.legacyPinState.failCount : 0,
+                retired: 'version_mismatch',
+              };
+            }
+          }
+
+          const unlock = input.source === 'pin_verify' && input.pinEnabled;
+          return { patch, unlock, ...(deleteKeys ? { deleteKeys } : {}) };
+        }
+
+        if (cmp === 'equal') {
+          const storedPinEnabled = Boolean(stored.pinEnabled);
+          const storedPinId = stored.pinId ?? null;
+          if (storedPinEnabled !== input.pinEnabled || storedPinId !== targetPinId) {
+            // Same pin_rev should never disagree on pinEnabled/pinId; skip state write and ask caller to refresh.
+            inconsistentPinId = true;
+            return {
+              patch: null,
+              unlock: false,
+              ...(deleteKeys ? { deleteKeys } : {}),
+            };
+          }
+
+          const patch: Partial<LocalMeta> = { pinCheckedAt: now };
+          if (canBackfillVerifier && (!stored.pinLocal || stored.pinLocal.pinId !== targetPinId)) {
+            patch.pinLocal = input.newVerifier!;
+          }
+          const unlock =
+            input.source === 'pin_verify' &&
+            Boolean(stored.pinEnabled && (stored.pinId == null || stored.pinId === targetPinId));
+          return { patch, unlock, ...(deleteKeys ? { deleteKeys } : {}) };
+        }
+
+        // cmp === 'older': do not overwrite PIN state or create pinLocal; H2 still cleans legacy fields.
+        const unlock =
+          input.source === 'pin_verify' &&
+          Boolean(stored.pinEnabled && (stored.pinId == null || stored.pinId === targetPinId));
+        return {
+          patch: null,
+          unlock,
+          ...(deleteKeys ? { deleteKeys } : {}),
+        };
+      });
+
+      if (needRecomputeLegacy) {
+        preMeta = res.meta;
+        knownLegacySalt = preMeta.pinSalt ?? null;
+        knownLegacyPinId = knownLegacySalt ? await computePinId(knownLegacySalt) : null;
+        continue;
+      }
+
+      return { ...res, inconsistentPinId };
+    }
+
+    return { applied: false, unlock: false, meta: this.meta, inconsistentPinId: false };
+  }
+
+  /** v2.53.0 (Pkg H1 §3.7/§3.8): Toggle per-device offline PIN unlock (turning off deletes pinLocal atomically). */
+  async setOfflinePinEnabled(enabled: boolean): Promise<PinMetaMutationResult> {
+    return this.runPinMetaTx({}, () => ({
+      patch: enabled ? { offlinePinEnabled: true } : { offlinePinEnabled: false, pinLocal: null },
+      unlock: false,
+    }));
+  }
+
+  /** v2.53.0 (Pkg H1 §3.7): Record a failed local PIN verification (deletes pinLocal at 10 consecutive fails). */
+  async recordLocalPinFailure(verifierSalt: string): Promise<PinMetaMutationResult> {
+    return this.runPinMetaTx({ verifierSalt }, (stored) => {
+      if (!stored.pinLocal || stored.pinLocal.salt !== verifierSalt) {
+        return { patch: null, unlock: false };
+      }
+      const nextFails = (Number(stored.pinLocal.failCount) || 0) + 1;
+      return {
+        patch: {
+          pinLocal: nextFails >= LOCAL_PIN_MAX_FAILS ? null : { ...stored.pinLocal, failCount: nextFails },
+        },
+        unlock: false,
+      };
+    });
+  }
+
+  /** v2.53.0 (Pkg H1 §3.7): Reset failCount and authorize unlock only if stored verifier/settings still match. */
+  async recordLocalPinSuccess(verifierSalt: string, pinId: string): Promise<PinMetaMutationResult> {
+    return this.runPinMetaTx({ verifierSalt, requireOfflineEnabled: true, pinId }, (stored) => {
+      const stillValid =
+        Boolean(stored.pinEnabled) &&
+        stored.offlinePinEnabled !== false &&
+        stored.pinLocal?.salt === verifierSalt &&
+        stored.pinId === pinId &&
+        stored.pinLocal?.pinId === pinId;
+      if (!stillValid) {
+        return { patch: null, unlock: false };
+      }
+      return {
+        patch: {
+          pinLocal: { ...stored.pinLocal!, failCount: 0 },
+        },
+        unlock: true,
+      };
+    });
+  }
+
+  /** v2.53.0 (Pkg H1 §3.4): One-time offline conversion from legacy pinSalt/pinHash to per-device pinLocal. */
+  async recordLegacyPinConversion(params: {
+    legacySalt: string;
+    legacyHash: string;
+    derivedPinId: string;
+    newVerifier: LocalPinVerifier;
+    dropLegacyFields?: boolean;
+  }): Promise<PinMetaMutationResult> {
+    const { legacySalt, legacyHash, derivedPinId, newVerifier, dropLegacyFields } = params;
+    return this.runPinMetaTx({}, (stored) => {
+      // Another tab just finished converting this exact legacy hash → do not overwrite its pinLocal, still unlock.
+      const alreadyConvertedSameHash =
+        Boolean(stored.pinEnabled) &&
+        stored.offlinePinEnabled !== false &&
+        stored.legacyPinState?.salt === legacySalt &&
+        stored.legacyPinState?.retired === 'converted' &&
+        stored.pinLocal?.pinId === derivedPinId &&
+        (stored.pinId == null || stored.pinId === derivedPinId);
+      if (alreadyConvertedSameHash) {
+        return { patch: null, unlock: true };
+      }
+
+      const sameLegacy = stored.pinSalt === legacySalt && stored.pinHash === legacyHash;
+      const cond2 = stored.offlinePinEnabled !== false;
+      const stateSameSalt = stored.legacyPinState?.salt === legacySalt;
+      const cond3 =
+        !stateSameSalt ||
+        (stored.legacyPinState!.retired === null && (Number(stored.legacyPinState!.failCount) || 0) < LOCAL_PIN_MAX_FAILS);
+      const cond4 = stored.pinId == null || stored.pinId === derivedPinId;
+
+      if (!stored.pinEnabled || !sameLegacy || !cond2 || !cond3 || !cond4) {
+        return { patch: null, unlock: false };
+      }
+
+      const patch: Partial<LocalMeta> = {
+        pinLocal: newVerifier,
+        legacyPinState: { salt: legacySalt, failCount: 0, retired: 'converted' },
+        ...(stored.pinId == null ? { pinId: derivedPinId, pinRev: stored.pinRev ?? null } : {}),
+      };
+      return {
+        patch,
+        unlock: true,
+        ...(dropLegacyFields ? { deleteKeys: ['pinSalt', 'pinHash'] as Array<keyof LocalMeta> } : {}),
+      };
+    });
+  }
+
+  /** v2.53.0 (Pkg H1 §3.4): Record a failed legacy offline PIN attempt (retires at 10 failures). */
+  async recordLegacyPinFailure(params: {
+    legacySalt: string;
+    legacyHash: string;
+    dropLegacyFields?: boolean;
+  }): Promise<PinMetaMutationResult> {
+    const { legacySalt, legacyHash, dropLegacyFields } = params;
+    return this.runPinMetaTx({ legacyPinHash: legacyHash }, (stored) => {
+      if (stored.pinSalt !== legacySalt || stored.pinHash !== legacyHash) {
+        return { patch: null, unlock: false };
+      }
+      const sameSalt = stored.legacyPinState?.salt === legacySalt;
+      if (sameSalt && stored.legacyPinState!.retired !== null) {
+        return { patch: null, unlock: false };
+      }
+      const prevFails = sameSalt ? Number(stored.legacyPinState!.failCount) || 0 : 0;
+      const nextFails = prevFails + 1;
+      const hitLimit = nextFails >= LOCAL_PIN_MAX_FAILS;
+      return {
+        patch: {
+          legacyPinState: {
+            salt: legacySalt,
+            failCount: nextFails,
+            retired: hitLimit ? 'fail_limit' : null,
+          },
+        },
+        unlock: false,
+        ...(hitLimit && dropLegacyFields ? { deleteKeys: ['pinSalt', 'pinHash'] as Array<keyof LocalMeta> } : {}),
+      };
+    });
   }
 
   /** P2-C6: patch only the lock-screen fields in the stored meta and tell other tabs to reload. */
@@ -922,15 +1273,7 @@ export class SyncEngine {
     const merged = await this.db.patchAuthMeta(patch, this.meta);
     if (merged) {
       // M9: take every lock-screen field from the stored meta (another tab may have changed the ones not patched)
-      this.meta = {
-        ...this.meta,
-        pinEnabled: merged.pinEnabled,
-        pinSalt: merged.pinSalt,
-        pinHash: merged.pinHash,
-        biometricLockEnabled: merged.biometricLockEnabled,
-        passkeys: merged.passkeys,
-        ...patch,
-      };
+      this.syncAuthFieldsFromMeta(merged);
     } else {
       // No stored meta yet (first run): write the full meta once
       const nextMeta: LocalMeta = { ...this.meta, ...patch };
