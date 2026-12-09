@@ -2,8 +2,6 @@ import { STOCK_TX_TYPES } from './constants';
 import { resolveFxRate, type FxRateSource } from './currency';
 import type { ProjectedDividend } from './dividendForecast';
 import { roundTo } from './format';
-
-const YM_PREFIX = /^(\d{4})-(\d{2})-\d{2}$/;
 import { computeCustomNetWorth, type NetWorthCustomSelection } from './netWorthCustom';
 import type {
   AssetItem,
@@ -14,6 +12,8 @@ import type {
   StockPortfolioSummary,
   StockTransaction,
 } from './types';
+
+const YM_PREFIX = /^(\d{4})-(\d{2})-\d{2}$/;
 
 function shiftYearMonth(ym: string, deltaMonths: number): string | null {
   const m = /^(\d{4})-(\d{2})$/.exec(ym.trim());

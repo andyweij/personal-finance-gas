@@ -212,7 +212,8 @@ export function renderDividendCalendarCard(ctx: UiContext, container: HTMLElemen
   dTitle.textContent = `${cal.year} 年 ${selBucket.month} 月配息明細`;
   const dSum = document.createElement('strong');
   dSum.style.color = selBucket.totalTwd > 0 ? 'var(--pos)' : 'var(--text-muted)';
-  dSum.textContent = fmtMoney(selBucket.totalTwd, masked);
+  dSum.textContent = fmtMoney(selBucket.totalTwd, masked)
+    + (selBucket.projectedTotalTwd > 0 ? `（預估 +${fmtMoney(selBucket.projectedTotalTwd, masked)}）` : '');
   const hasProjected = selBucket.projectedItems.length > 0;
   dHead.appendChild(dTitle);
   dHead.appendChild(dSum);
