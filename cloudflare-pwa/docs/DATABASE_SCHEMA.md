@@ -1,10 +1,10 @@
-# 資料庫 Schema 設計架構（v2.51.0 / D1 Schema `0037`）
+# 資料庫 Schema 設計架構（v2.53.0 / D1 Schema `0038`）
 
 > **系統架構**：Cloudflare D1（SQLite）雲端主資料庫 ＋ 瀏覽器 IndexedDB 離線優先快取（`LocalFinanceDB`）
 >
-> **最新 Migration**：[`0037_category_rules.sql`](../migrations/0037_category_rules.sql)
+> **最新 Migration**：[`0038_pin_rev.sql`](../migrations/0038_pin_rev.sql)
 >
-> **對應版本**：`APP_VERSION = 2.51.0` / `DB_SCHEMA_VERSION = 0037` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
+> **對應版本**：`APP_VERSION = 2.53.0` / `DB_SCHEMA_VERSION = 0038` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
 
 ---
 
@@ -247,7 +247,7 @@ erDiagram
 
 | 資料表 | 主鍵 | 核心欄位與索引 | 用途 |
 | --- | --- | --- | --- |
-| `users` | `id` | `username (UNIQUE NOCASE)`, `display_name`, `role ('admin'\|'member')`, `password_hash`, `password_salt`, `pin_enabled`, `pin_hash`, `pin_salt`, `show_utility_tab`, `is_active`, `created_at`, `updated_at`, `last_login_at` | 多租戶帳號主表（`0007`） |
+| `users` | `id` | `username (UNIQUE NOCASE)`, `display_name`, `role ('admin'\|'member')`, `password_hash`, `password_salt`, `pin_enabled`, `pin_hash`, `pin_salt`, `pin_rev`（`0038`，v2.53.0）, `show_utility_tab`, `is_active`, `created_at`, `updated_at`, `last_login_at` | 多租戶帳號主表（`0007`／`0038`） |
 | `auth_sessions` | `token_hash` | `user_id`（`idx_auth_sessions_user`）, `device_label`, `expires_at`, `created_at`, `last_seen_at` | 伺服器端登入 Session（SHA-256） |
 | `auth_passkeys` | `credential_id` | `user_id`（`idx_auth_passkeys_user`）, `public_key`, `counter`, `transports`, `device_name`, `created_at` | WebAuthn / Face ID Passkey 憑證 |
 | `auth_challenges` | `challenge` | `user_id`, `purpose`, `expires_at` | WebAuthn 5 分鐘一次性 Challenge |

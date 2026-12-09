@@ -4615,6 +4615,8 @@ body { isolation: isolate; }
 .pin-dots.pin-shake { color: var(--danger); animation: pinShake 0.28s ease-in-out; }
 .pin-dots.pin-shake .pin-dot:not(.pin-dot-shaped) { border-color: var(--danger); }
 @keyframes pinShake { 25%, 75% { transform: translateX(-6px); } 50% { transform: translateX(6px); } }
+.pin-dots.pin-verifying { opacity: 0.65; animation: pinVerifyingPulse 0.9s ease-in-out infinite; }
+@keyframes pinVerifyingPulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.9; } }
 .pin-dot.pin-dot-shaped {
   width: 16px;
   height: 16px;
@@ -4627,7 +4629,7 @@ body { isolation: isolate; }
 .pin-dot-shaped.filled svg { fill: currentColor; }
 .pin-dots.pin-shake .pin-dot-shaped { color: inherit; }
 @media (prefers-reduced-motion: reduce) {
-  .guardian-swords, .guardian-sword, .pin-dots.pin-shake,
+  .guardian-swords, .guardian-sword, .pin-dots.pin-shake, .pin-dots.pin-verifying,
   .nav-btn:is(.active, .scrub-target) .nav-icon-slot :is(.nav-sticker-image, .nav-sticker-art) { animation: none; }
   .pin-dot, .lock-badge[data-guardian="chen"] img { transition: none; }
   .lock-badge[data-guardian-state="error"] img { transform: none; }

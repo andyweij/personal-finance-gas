@@ -11,7 +11,10 @@ import type {
 } from '@simplewebauthn/server';
 import { isoBase64URL } from '@simplewebauthn/server/helpers';
 import type { AdminUserSummary, AuthUser, InviteSummary } from '../shared/types';
+import { computePinId } from '../shared/pinId';
 import type { InviteRow, PasskeyRow, UserRow } from './types';
+
+export { computePinId };
 
 export const DEFAULT_OWNER_ID = 'owner';
 export const SESSION_COOKIE_NAME = 'pf_session';
@@ -397,11 +400,22 @@ export async function verifyUserPassword(
   return { ...user, last_login_at: nowIso };
 }
 
+export interface ConfigurePinResult {
+  userId: string;
+  pinEnabled: boolean;
+  pinId: string | null;
+  pinRev: number;
+  /** @deprecated H1 compat for old tabs; removed in H2 */
+  pinSalt: string | null;
+  /** @deprecated H1 compat for old tabs; removed in H2 */
+  pinHash: string | null;
+}
+
 export async function configureUserPin(
   db: D1Database,
   userId: string,
   payload: { enable: boolean; currentPin?: string; newPin?: string }
-): Promise<{ pinEnabled: boolean; pinSalt: string | null; pinHash: string | null }> {
+): Promise<ConfigurePinResult> {
   const user = await getUserById(db, userId);
   if (!user) throw new Error('找不到使用者帳號。');
 
@@ -416,13 +430,23 @@ export async function configureUserPin(
 
   const nowIso = new Date().toISOString();
   if (!payload.enable) {
-    await db
+    const updated = await db
       .prepare(
-        'UPDATE users SET pin_enabled = 0, pin_hash = NULL, pin_salt = NULL, updated_at = ? WHERE id = ?'
+        `UPDATE users
+         SET pin_enabled = 0, pin_hash = NULL, pin_salt = NULL, pin_rev = pin_rev + 1, updated_at = ?
+         WHERE id = ?
+         RETURNING pin_rev`
       )
       .bind(nowIso, userId)
-      .run();
-    return { pinEnabled: false, pinSalt: null, pinHash: null };
+      .first<{ pin_rev: number }>();
+    return {
+      userId,
+      pinEnabled: false,
+      pinId: null,
+      pinRev: Number(updated?.pin_rev ?? Number(user.pin_rev ?? 0) + 1),
+      pinSalt: null,
+      pinHash: null,
+    };
   }
 
   const nextPin = String(payload.newPin || '').trim();
@@ -431,14 +455,25 @@ export async function configureUserPin(
   }
   const pinSalt = generateRandomHex(16);
   const pinHash = await hashSecretPbkdf2(nextPin, pinSalt);
-  await db
+  const pinId = await computePinId(pinSalt);
+  const updated = await db
     .prepare(
-      'UPDATE users SET pin_enabled = 1, pin_hash = ?, pin_salt = ?, updated_at = ? WHERE id = ?'
+      `UPDATE users
+       SET pin_enabled = 1, pin_hash = ?, pin_salt = ?, pin_rev = pin_rev + 1, updated_at = ?
+       WHERE id = ?
+       RETURNING pin_rev`
     )
     .bind(pinHash, pinSalt, nowIso, userId)
-    .run();
+    .first<{ pin_rev: number }>();
 
-  return { pinEnabled: true, pinSalt, pinHash };
+  return {
+    userId,
+    pinEnabled: true,
+    pinId,
+    pinRev: Number(updated?.pin_rev ?? Number(user.pin_rev ?? 0) + 1),
+    pinSalt,
+    pinHash,
+  };
 }
 
 export async function updateUserProfile(
@@ -728,7 +763,7 @@ export async function resetPasswordWithCode(
     db
       .prepare(
         `UPDATE users SET password_hash = ?, password_salt = ?, pin_enabled = 0, pin_hash = NULL, pin_salt = NULL,
-           updated_at = ? WHERE id = ?`
+           pin_rev = pin_rev + 1, updated_at = ? WHERE id = ?`
       )
       .bind(hash, salt, nowIso, user.id),
     db.prepare('DELETE FROM auth_passkeys WHERE user_id = ?').bind(user.id),

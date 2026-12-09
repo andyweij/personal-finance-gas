@@ -38,6 +38,7 @@ export interface UserRow {
   pin_enabled: number;
   pin_hash: string | null;
   pin_salt: string | null;
+  pin_rev?: number;
   show_utility_tab: number;
   is_active: number;
   created_at: string;

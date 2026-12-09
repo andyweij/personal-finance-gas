@@ -880,9 +880,31 @@ describe('v1.8.12 lock settings changed in another tab (M9)', () => {
 
   it('applyAuthMetaToState copies PIN / biometric / passkeys from the engine meta into the UI state', async () => {
     const { applyAuthMetaToState } = await import('../web/src/ui/state');
-    const state = { pinEnabled: false, pinSalt: null, pinHash: null, biometricLockEnabled: false, passkeys: [], passkeyCount: 0 } as never as Parameters<typeof applyAuthMetaToState>[0];
-    applyAuthMetaToState(state, { pinEnabled: true, pinSalt: 's', pinHash: 'h', biometricLockEnabled: true, passkeys: [pk('x')] } as never);
-    expect([state.pinEnabled, state.pinSalt, state.pinHash, state.biometricLockEnabled, state.passkeyCount]).toEqual([true, 's', 'h', true, 1]);
+    const state = {
+      pinEnabled: false,
+      pinId: null,
+      hasLocalPin: false,
+      offlinePinEnabled: true,
+      biometricLockEnabled: false,
+      passkeys: [],
+      passkeyCount: 0,
+    } as never as Parameters<typeof applyAuthMetaToState>[0];
+    applyAuthMetaToState(state, {
+      pinEnabled: true,
+      pinId: '0123456789abcdef',
+      pinLocal: { v: 1, pinId: '0123456789abcdef', salt: 'aa', iterations: 100, hash: 'bb', length: 4, failCount: 0 },
+      offlinePinEnabled: true,
+      biometricLockEnabled: true,
+      passkeys: [pk('x')],
+    } as never);
+    expect([
+      state.pinEnabled,
+      state.pinId,
+      state.hasLocalPin,
+      state.offlinePinEnabled,
+      state.biometricLockEnabled,
+      state.passkeyCount,
+    ]).toEqual([true, '0123456789abcdef', true, true, true, 1]);
   });
 
   it('the UI refreshes lock settings from the engine on every reload and does not write the stale biometric flag on login', async () => {

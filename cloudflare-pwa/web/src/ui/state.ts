@@ -106,8 +106,9 @@ export interface AppUiState {
   idleMinutes: number;
   lastActivityAt: number;
   pinEnabled: boolean;
-  pinSalt: string | null;
-  pinHash: string | null;
+  pinId: string | null;
+  hasLocalPin: boolean;
+  offlinePinEnabled: boolean;
   biometricLockEnabled: boolean;
   passkeys: CachedPasskeyDto[];
   passkeyCount: number;
@@ -133,16 +134,26 @@ export interface UiContext {
 
 
 /**
- * M9 (v1.8.12): the lock-screen settings live in the engine's stored meta (shared by all tabs). Copy them into the
- * UI state whenever the engine reloads, so a PIN / Face ID change made in another tab is used here too.
+ * M9 (v1.8.12) / Pkg H1 (v2.53.0): the lock-screen settings live in the engine's stored meta (shared by all tabs).
+ * Copy them into the UI state whenever the engine reloads, so a PIN / Face ID change made in another tab is used here too.
+ * UI state never holds the verifier hash itself — only pinId, hasLocalPin, and offlinePinEnabled.
  */
 export function applyAuthMetaToState(
   state: AppUiState,
-  meta: Pick<LocalMeta, 'pinEnabled' | 'pinSalt' | 'pinHash' | 'biometricLockEnabled' | 'passkeys'>
+  meta: Pick<
+    LocalMeta,
+    'pinEnabled' | 'pinId' | 'pinLocal' | 'offlinePinEnabled' | 'biometricLockEnabled' | 'passkeys'
+  >
 ): void {
   state.pinEnabled = Boolean(meta.pinEnabled);
-  state.pinSalt = meta.pinSalt ?? null;
-  state.pinHash = meta.pinHash ?? null;
+  state.pinId = meta.pinId ?? null;
+  state.offlinePinEnabled = meta.offlinePinEnabled !== false;
+  state.hasLocalPin = Boolean(
+    meta.pinLocal &&
+      state.offlinePinEnabled &&
+      state.pinId &&
+      meta.pinLocal.pinId === state.pinId
+  );
   state.biometricLockEnabled = Boolean(meta.biometricLockEnabled);
   state.passkeys = meta.passkeys || [];
   state.passkeyCount = state.passkeys.length;

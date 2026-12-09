@@ -14,6 +14,7 @@ import {
   cleanupExpiredAuthData,
   listRecentSecurityEvents,
   clearRateLimit,
+  computePinId,
   configureUserPin,
   constantTimeEqual,
   createInviteCode,
@@ -24,6 +25,7 @@ import {
   finishPasskeyAuthentication,
   finishPasskeyRegistration,
   hasAnyUser,
+  hashSecretPbkdf2,
   listAdminUsers,
   listInvites,
   PasskeyClientError,
@@ -37,6 +39,7 @@ import {
   verifySessionCookie,
   verifyUserPassword,
 } from './auth';
+import { isClientVersionAtLeast, PIN_VERIFIER_MIN_CLIENT_VERSION } from '../shared/pinId';
 import {
   ensureAppSettings,
   exportFullSnapshot,
@@ -333,12 +336,27 @@ export function createApp() {
       .bind(user.id)
       .all<{ credential_id: string; public_key: string; transports: string }>();
 
+    const pinEnabled = Boolean(user.pin_enabled === 1 && user.pin_hash && user.pin_salt);
+    const pinId = pinEnabled ? await computePinId(user.pin_salt!) : null;
+    const pinRev = Number(user.pin_rev ?? 0);
+    if (pinEnabled) {
+      const clientVer = (c.req.header('x-client-version') || '').trim();
+      if (!isClientVersionAtLeast(clientVer, PIN_VERIFIER_MIN_CLIENT_VERSION)) {
+        // v2.53.0 (Pkg H1): observability signal for H2 rollout criterion #2 (no userId / IP / PIN fields)
+        console.log('[pin-compat] legacy-status', { v: clientVer || 'none' });
+      }
+    }
+
     return c.json({
       initialized,
       authenticated: true,
       user: toAuthUser(user),
-      pinEnabled: Boolean(user.pin_enabled === 1 && user.pin_hash),
+      pinEnabled,
+      pinId,
+      pinRev,
+      /** @deprecated H1 compat for old tabs; removed in H2 */
       pinSalt: user.pin_enabled === 1 ? user.pin_salt : null,
+      /** @deprecated H1 compat for old tabs; removed in H2 */
       pinHash: user.pin_enabled === 1 ? user.pin_hash : null,
       passkeyCount: passkeyRows.results.length,
       passkeys: passkeyRows.results.map((p) => ({
@@ -667,7 +685,14 @@ export function createApp() {
       // M2: changing / disabling the PIN checks the current PIN — limit guesses
       const limit = await checkRateLimit(c.env.DB, `pin:${user.id}`);
       if (limit.blocked) {
-        return c.json({ error: '嘗試次數過多，請稍後再試。' }, 429);
+        return c.json(
+          {
+            error: '嘗試次數過多，請稍後再試。',
+            code: 'RATE_LIMITED',
+            retryAfterSec: limit.retryAfterSec ?? 900,
+          },
+          429
+        );
       }
       const body = (await c.req.json()) as {
         enable: boolean;
@@ -680,6 +705,47 @@ export function createApp() {
     } catch (err) {
       return routeErrorResponse(c, err, 'PIN 設定失敗');
     }
+  });
+
+  // v2.53.0 (Pkg H1): Server-side PIN verification, sharing pin:${user.id} rate limit with /api/auth/pin
+  app.post('/api/auth/pin/verify', requireAuth, async (c) => {
+    const user = c.get('authUser');
+    const limit = await checkRateLimit(c.env.DB, `pin:${user.id}`);
+    if (limit.blocked) {
+      return c.json(
+        {
+          error: '嘗試次數過多，請稍後再試。',
+          code: 'RATE_LIMITED',
+          retryAfterSec: limit.retryAfterSec ?? 900,
+        },
+        429
+      );
+    }
+
+    const pinEnabled = user.pin_enabled === 1 && Boolean(user.pin_hash && user.pin_salt);
+    if (!pinEnabled) {
+      return c.json({ error: '這個帳號沒有啟用 PIN 鎖。', code: 'PIN_NOT_ENABLED' }, 400);
+    }
+
+    const body = (await c.req.json().catch(() => ({}))) as { pin?: unknown };
+    const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
+    if (!/^\d{4,6}$/.test(pin)) {
+      return c.json({ error: 'PIN 碼需為 4～6 位純數字。', code: 'PIN_FORMAT' }, 400);
+    }
+
+    const computed = await hashSecretPbkdf2(pin, user.pin_salt!);
+    if (!constantTimeEqual(computed, user.pin_hash!)) {
+      return c.json({ error: 'PIN 碼不正確。', code: 'PIN_INCORRECT' }, 403);
+    }
+
+    await clearRateLimit(c.env.DB, `pin:${user.id}`);
+    const pinId = await computePinId(user.pin_salt!);
+    return c.json({
+      ok: true,
+      userId: user.id,
+      pinId,
+      pinRev: Number(user.pin_rev ?? 0),
+    });
   });
 
   // Admin Family Member Management API (metadata only — ZERO financial data access)

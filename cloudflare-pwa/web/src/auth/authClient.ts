@@ -12,6 +12,7 @@ import type {
   InviteSummary,
 } from '../../../shared/types';
 import { forgetPushOnLogout } from '../ui/pushClient';
+import { APP_VERSION } from '../version';
 
 const LAST_ACCOUNT_KEY = 'finance_last_account_v1';
 
@@ -125,8 +126,12 @@ export async function verifyOfflinePin(
   return diff === 0;
 }
 
-export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
-  const res = await fetch('/api/auth/status', { credentials: 'same-origin' });
+export async function fetchAuthStatus(opts?: { signal?: AbortSignal }): Promise<AuthStatusResponse> {
+  const res = await fetch('/api/auth/status', {
+    credentials: 'same-origin',
+    headers: { 'x-client-version': APP_VERSION },
+    ...(opts?.signal ? { signal: opts.signal } : {}),
+  });
   if (!res.ok) throw new Error('無法取得驗證狀態');
   return (await res.json()) as AuthStatusResponse;
 }
@@ -312,29 +317,124 @@ export async function loginWithPasskey(username?: string): Promise<AuthUser | nu
   return verBody.user || null;
 }
 
-export async function savePinConfig(payload: {
-  enable: boolean;
-  currentPin?: string;
-  newPin?: string;
-}): Promise<{ pinEnabled: boolean; pinSalt: string | null; pinHash: string | null }> {
+export interface SavePinConfigResponse {
+  userId: string;
+  pinEnabled: boolean;
+  pinId: string | null;
+  pinRev: number;
+}
+
+export async function savePinConfig(
+  payload: {
+    enable: boolean;
+    currentPin?: string;
+    newPin?: string;
+  },
+  expectedUserId?: string
+): Promise<SavePinConfigResponse> {
+  const headers = expectedUserId
+    ? { 'content-type': 'application/json', 'x-expected-user': expectedUserId }
+    : authedHeaders({ 'content-type': 'application/json' });
   const res = await fetch('/api/auth/pin', {
     method: 'POST',
     credentials: 'same-origin',
-    headers: authedHeaders({ 'content-type': 'application/json' }),
+    headers,
     body: JSON.stringify(payload),
   });
   const body = (await res.json().catch(() => ({}))) as {
     error?: string;
+    userId?: string;
     pinEnabled?: boolean;
-    pinSalt?: string | null;
-    pinHash?: string | null;
+    pinId?: string | null;
+    pinRev?: number;
   };
   if (!res.ok) throw new Error(body.error || 'PIN 設定失敗');
   return {
+    userId: String(body.userId || ''),
     pinEnabled: Boolean(body.pinEnabled),
-    pinSalt: body.pinSalt || null,
-    pinHash: body.pinHash || null,
+    pinId: body.pinId ?? null,
+    pinRev: Number(body.pinRev ?? 0),
   };
+}
+
+export type VerifyOnlinePinResult =
+  | { ok: true; userId: string; pinId: string; pinRev: number }
+  | { ok: false; kind: 'incorrect'; error: string }
+  | { ok: false; kind: 'rate_limited'; error: string; retryAfterSec: number }
+  | { ok: false; kind: 'not_enabled'; error: string }
+  | { ok: false; kind: 'format'; error: string }
+  | { ok: false; kind: 'auth_required'; error: string }
+  | { ok: false; kind: 'account_mismatch'; error: string; expectedUserId?: string; actualUserId?: string }
+  | { ok: false; kind: 'network'; error: string };
+
+/** v2.53.0 (Pkg H1 §2.4/§3.5): Verify PIN online against server with strict x-expected-user binding. */
+export async function verifyOnlinePin(pin: string, expectedUserId: string): Promise<VerifyOnlinePinResult> {
+  let res: Response;
+  try {
+    res = await fetch('/api/auth/pin/verify', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'content-type': 'application/json',
+        'x-expected-user': expectedUserId,
+      },
+      body: JSON.stringify({ pin }),
+    });
+  } catch {
+    return { ok: false, kind: 'network', error: '無法連線至伺服器' };
+  }
+
+  if (res.status >= 500) {
+    return { ok: false, kind: 'network', error: '伺服器暫時無法回應' };
+  }
+
+  const body = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    code?: string;
+    userId?: string;
+    pinId?: string | null;
+    pinRev?: number;
+    retryAfterSec?: number;
+    expectedUserId?: string;
+    actualUserId?: string;
+  };
+
+  if (res.status === 200 && body.ok && body.userId && body.pinId) {
+    return {
+      ok: true,
+      userId: String(body.userId),
+      pinId: String(body.pinId),
+      pinRev: Number(body.pinRev ?? 0),
+    };
+  }
+  if (res.status === 401) {
+    return { ok: false, kind: 'auth_required', error: body.error || 'AUTH_REQUIRED' };
+  }
+  if (res.status === 409 || body.code === 'ACCOUNT_MISMATCH') {
+    return {
+      ok: false,
+      kind: 'account_mismatch',
+      error: body.error || '目前瀏覽器登入帳號已變更，請重新整理或切換帳號。',
+      expectedUserId: body.expectedUserId,
+      actualUserId: body.actualUserId,
+    };
+  }
+  if (res.status === 429 || body.code === 'RATE_LIMITED') {
+    return {
+      ok: false,
+      kind: 'rate_limited',
+      error: body.error || '嘗試次數過多，請稍後再試。',
+      retryAfterSec: Number(body.retryAfterSec) || 900,
+    };
+  }
+  if (res.status === 400 && body.code === 'PIN_NOT_ENABLED') {
+    return { ok: false, kind: 'not_enabled', error: body.error || '這個帳號沒有啟用 PIN 鎖。' };
+  }
+  if (res.status === 400 && body.code === 'PIN_FORMAT') {
+    return { ok: false, kind: 'format', error: body.error || 'PIN 碼需為 4～6 位純數字。' };
+  }
+  return { ok: false, kind: 'incorrect', error: body.error || 'PIN 碼不正確。' };
 }
 
 /* ==================== Admin Family Management API ==================== */

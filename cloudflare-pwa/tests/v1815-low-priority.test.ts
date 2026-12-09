@@ -213,9 +213,9 @@ describe('v1.8.15 sync engine details', () => {
     const db = new LocalFinanceDB(`v1815-meta-${crypto.randomUUID()}`);
     await db.open();
     const fallback = { ...(await db.getMeta()), lastSyncedAt: null };
-    const merged = await db.patchAuthMeta({ pinEnabled: true, pinSalt: 's', pinHash: 'h' }, fallback as never);
+    const merged = await db.patchAuthMeta({ pinEnabled: true, pinId: '0123456789abcdef' }, fallback as never);
     expect(merged?.pinEnabled).toBe(true);
-    expect((await db.getMeta()).pinHash).toBe('h');
+    expect((await db.getMeta()).pinId).toBe('0123456789abcdef');
     db.close();
   });
 

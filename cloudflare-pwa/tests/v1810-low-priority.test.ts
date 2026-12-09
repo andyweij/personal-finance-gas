@@ -318,7 +318,12 @@ describe('v1.8.10 client', () => {
     const fetchB: typeof fetch = async (input, init) => {
       if (changePinDuringSync && tabA) {
         changePinDuringSync = false;
-        await tabA.updateLocalPinCache(true, 'salt', 'hash');
+        await tabA.applyServerPinState({
+          pinEnabled: true,
+          pinId: 'pin-id-from-tab-a',
+          pinRev: 1,
+          source: 'status',
+        });
       }
       return realFetch(input, init);
     };
@@ -336,7 +341,7 @@ describe('v1.8.10 client', () => {
     await fresh.open();
     const meta = await fresh.getMeta();
     expect(meta.pinEnabled).toBe(true);
-    expect(meta.pinHash).toBe('hash');
+    expect(meta.pinId).toBe('pin-id-from-tab-a');
     expect(meta.syncCursor ?? 0).toBeGreaterThan(0);
 
     tabA.destroy();
