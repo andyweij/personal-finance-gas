@@ -197,3 +197,37 @@ describe('30 天活存水位預測', () => {
     ] }, '2026-01-10')).toEqual([]);
   });
 });
+
+describe('預估股利（Pkg J1）', () => {
+  const stockAsset = (): AssetItem => bank({
+    id: 'stock', itemName: '元大台灣50', subCategory: '台股', ticker: '0050', quantityOrAmount: 1000,
+    isLinkedSavings: false, unitPrice: 100,
+  });
+  const dividendTx = {
+    id: 'd1', assetId: 'stock', date: '2025-12-10', txType: 'cash_dividend' as const, shares: 0, totalAmount: 800, fee: 0,
+    note: '', createdAt: stamp, updatedAt: stamp,
+  };
+  const withStock = (overrides: Partial<ForecastInput> = {}) => input({
+    assetItems: [bank(), stockAsset()], stockTransactions: [{ ...dividendTx, date: '2024-12-10' }], ...overrides,
+  });
+
+  it('預設不包含預估股利；開啟後列為預估收入', () => {
+    expect(buildUpcomingObligations(withStock(), today).some((o) => o.sourceKind === 'dividend_estimate')).toBe(false);
+    const estimates = buildUpcomingObligations(withStock({ includeDividendEstimates: true }), today)
+      .filter((o) => o.sourceKind === 'dividend_estimate');
+    expect(estimates).toEqual([expect.objectContaining({
+      date: '2025-12-10', direction: 'in', isEstimate: true, amountNative: 800, title: '元大台灣50 股利（預估）',
+    })]);
+  });
+
+  it('預估股利不影響最低餘額', () => {
+    const base = project(withStock());
+    const withEstimate = project(withStock({ includeDividendEstimates: true }));
+    expect(withEstimate).toEqual(base);
+  });
+
+  it('帳單提醒用途不含預估股利', () => {
+    const list = buildUpcomingObligations(withStock({ includeDividendEstimates: true, purpose: 'billAlerts' }), today);
+    expect(list.some((o) => o.sourceKind === 'dividend_estimate')).toBe(false);
+  });
+});

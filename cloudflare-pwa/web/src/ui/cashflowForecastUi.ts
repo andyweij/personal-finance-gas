@@ -10,6 +10,7 @@ const SOURCE_LABELS: Record<UpcomingObligation['sourceKind'], string> = {
   credit_card_due: '信用卡繳款',
   loan_payment: '貸款月付',
   sinking_due: '攤提到期',
+  dividend_estimate: '預估股利',
 };
 
 export function renderCashflowForecast(
@@ -18,7 +19,7 @@ export function renderCashflowForecast(
 ): void {
   const snap = ctx.engine.getSnapshot();
   const today = todayInTimeZone();
-  const obligations = buildUpcomingObligations({ ...snap, ledgerId: ledger.id }, today);
+  const obligations = buildUpcomingObligations({ ...snap, ledgerId: ledger.id, includeDividendEstimates: true }, today);
   const savings = computeAllSavingsSummary(
     snap.assetItems, snap.cashflowLogs, snap.savingsAdjustments, snap.settings, ledger.id
   );
@@ -35,7 +36,7 @@ export function renderCashflowForecast(
     const date = (account.lowestBalanceDate || today).slice(5).replace('-', '/');
     const shortage = account.lowestBalanceDate ? '預計扣款後不足' : '目前低於零';
     message.textContent = `⚠️ ${account.accountName} 於 ${date} ${shortage} ${fmtRaw(account.shortfallNative, account.currency, masked)}`;
-    if (obligations.some((item) => item.accountId === account.accountId && item.isEstimate)) {
+    if (obligations.some((item) => item.accountId === account.accountId && item.isEstimate && item.sourceKind !== 'dividend_estimate')) {
       message.textContent += '（含未結帳卡費估計）';
     }
     warning.appendChild(message);
@@ -93,7 +94,7 @@ export function renderCashflowForecast(
     detail.className = 'muted';
     const source = item.installment ? '未綁卡分期' : SOURCE_LABELS[item.sourceKind];
     detail.textContent = masked ? accountName || '' :
-      [source, accountName, item.isTrialConversion && '🎁 試用期滿首扣', item.overdue && '已過繳款日未繳', item.isEstimate && '估計', item.mergedLoanTitle && `已合併貸款「${item.mergedLoanTitle}」`]
+      [source, accountName, item.isTrialConversion && '🎁 試用期滿首扣', item.overdue && '已過繳款日未繳', item.isEstimate && '估計', item.sourceKind === 'dividend_estimate' && '不計入最低餘額', item.mergedLoanTitle && `已合併貸款「${item.mergedLoanTitle}」`]
         .filter(Boolean).join(' · ');
     summary.appendChild(detail);
     row.appendChild(summary);

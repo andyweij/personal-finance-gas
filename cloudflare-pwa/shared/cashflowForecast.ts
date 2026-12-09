@@ -9,6 +9,7 @@ import {
 } from './creditCard';
 import { getCurrencyDecimals, resolveFxRate, type FxRateSource } from './currency';
 import { addDaysYmd } from './dates';
+import { projectDividends } from './dividendForecast';
 import { roundTo } from './format';
 import {
   buildMonthlyDedupKey, buildRecurringItemMonthKey, normalizeRecurringPostDay,
@@ -17,12 +18,12 @@ import {
 import { getSinkingProgress } from './sinkingProgress';
 import { isTrialConversionCharge, shouldSkipRecurringForTrial } from './subscriptionRadar';
 import type {
-  AssetItem, CashFlowLog, InstallmentPlan, RecurringItem, SavingsAccountSummary, SavingsAdjustment, SinkingFundItem,
+  AssetItem, CashFlowLog, InstallmentPlan, RecurringItem, SavingsAccountSummary, SavingsAdjustment, SinkingFundItem, StockTransaction,
 } from './types';
 
 export interface UpcomingObligation {
   date: string;
-  sourceKind: 'recurring' | 'credit_card_due' | 'loan_payment' | 'sinking_due';
+  sourceKind: 'recurring' | 'credit_card_due' | 'loan_payment' | 'sinking_due' | 'dividend_estimate';
   sourceId: string;
   direction: 'out' | 'in';
   title: string;
@@ -61,6 +62,10 @@ export interface ForecastInput {
   installmentPlans?: InstallmentPlan[];
   savingsAdjustments?: SavingsAdjustment[];
   sinkingItems?: SinkingFundItem[];
+  /** Pkg J1: 預估股利所需的股票交易；只有 includeDividendEstimates 為 true 時才會用到。 */
+  stockTransactions?: StockTransaction[];
+  /** Pkg J1: 把預估股利列入未來現金流（預設 false，只有現金流卡片開啟；不計入最低餘額）。 */
+  includeDividendEstimates?: boolean;
 }
 
 interface RecurringOccurrence {
@@ -300,6 +305,21 @@ export function buildUpcomingObligations(input: ForecastInput, todayYmd: string,
       }
     }
   }
+  if (input.includeDividendEstimates && !billAlerts) {
+    const names = new Map(assets.map((asset) => [asset.id, asset.itemName]));
+    const projected = projectDividends({
+      assets: input.assetItems, transactions: input.stockTransactions || [], cashflowLogs: input.cashflowLogs,
+      fx: input.settings, fromYmd: todayYmd, throughYmd: through, ledgerId,
+    });
+    for (const dividend of projected) {
+      add({
+        date: dividend.date, direction: 'in', sourceKind: 'dividend_estimate', sourceId: dividend.assetId,
+        title: `${names.get(dividend.assetId) || '股票'} 股利（預估）`, amountNative: dividend.amountNative,
+        currency: dividend.currency, accountId: dividend.accountId && accountIds.has(dividend.accountId) ? dividend.accountId : null,
+        isEstimate: true,
+      });
+    }
+  }
   return result.sort(inForecastOrder);
 }
 
@@ -308,7 +328,8 @@ export function projectAccountLiquidity(
 ): AccountLiquidityStatus[] {
   const byAccount = new Map<string, UpcomingObligation[]>();
   for (const item of obligations) {
-    if (!item.accountId) continue;
+    // 預估股利不確定，不計入最低餘額（SDD §2.4）
+    if (!item.accountId || item.sourceKind === 'dividend_estimate') continue;
     const items = byAccount.get(item.accountId) || [];
     items.push(item);
     byAccount.set(item.accountId, items);

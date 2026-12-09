@@ -2936,6 +2936,13 @@ mark.search-hit {
 .div-bar-col.active .div-bar-fill {
   background: var(--primary);
 }
+.div-bar-fill.div-bar-fill-projected,
+.div-bar-col.active .div-bar-fill.div-bar-fill-projected {
+  opacity: 0.4;
+}
+.div-detail-row-projected {
+  opacity: 0.8;
+}
 .div-bar-month {
   font-size: 10px;
   font-weight: 600;
