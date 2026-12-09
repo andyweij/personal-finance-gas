@@ -1,8 +1,10 @@
-# SDD：異常與漲價偵測、股利稅務試算、保單總覽與月結對帳精靈（`v2.52.0` ～ `v2.55.0`）
+# SDD：異常與漲價偵測、股利稅務試算、保單總覽與月結對帳精靈（`v2.52.0` ～ `v2.56.0`）
 
 > **適用範圍**：僅限 `cloudflare-pwa/`（不動根目錄 GAS 專案）
 > **前置文件**：[SDD_quick_capture_and_auto_category.md](./SDD_quick_capture_and_auto_category.md)（`v2.49.0`～`v2.51.0`，佔用 migration `0037`）
-> **基準版本**：假設前置文件已完成，`DB_SCHEMA_VERSION = '0037'`。若前置文件的版本號或遷移編號在實作時有變動，本文件的版本號與 `0038` 依序順延，內容不受影響。
+> **基準版本**：假設前置文件已完成，`DB_SCHEMA_VERSION = '0037'`。若前置文件的版本號或遷移編號在實作時有變動，本文件的版本號與遷移編號依序順延，內容不受影響。
+>
+> **版本順延紀錄**：Pkg D 已於 `v2.52.0` 完成（PR 88）。Pkg H（[SDD_pin_device_verifier.md](./SDD_pin_device_verifier.md)）的 H1 先於 Pkg E 實作，佔用 `v2.53.0` 與 migration `0038`（`0038_pin_rev.sql`，PR 91），因此 Pkg E～G 順延為 `v2.54.0`～`v2.56.0`，遷移改為 **`0039`**。實作 Pkg E 時以當時 `web/src/version.ts` 的 `DB_SCHEMA_VERSION` 為準，若已不是 `0038`，再依序順延。
 > **涵蓋主題**（「第二級：台灣情境的財務深度」與「第三級：智慧提醒」）：
 > 1. 異常與漲價偵測（重複記帳、固定費用變動、分類暴增、大額單筆）
 > 2. 股利的二代健保補充保費與綜所稅試算
@@ -38,7 +40,7 @@
 ## 1. 硬性架構準則（全部工作包適用）
 
 1. **Cloudflare 免費方案預算守恆**：單次請求或 Cron 的 D1 查詢數 `<= 50`（`worker/d1Budget.ts`）。本階段新增的資料都附掛在既有的 `app_settings` 同步列，**同步 +0 D1 查詢**。推播排程（`worker/push.ts`）本來就會讀取 `app_settings`（約 217 行），保單提醒也是 **+0 查詢**。
-2. **單一向後相容遷移（`0038`）**：3 個新欄位統一放在 `migrations/0038_tax_insurance_month_close.sql`，全部是 `ALTER TABLE app_settings ADD COLUMN ... NOT NULL DEFAULT ...`，在 Pkg E 一次建立（比照 `0036` 的做法）。寫入時沿用 `worker/sync.ts` 的 `optionalSettingCols` 偵測未升級的資料庫。
+2. **單一向後相容遷移（`0039`）**：3 個新欄位統一放在 `migrations/0039_tax_insurance_month_close.sql`，全部是 `ALTER TABLE app_settings ADD COLUMN ... NOT NULL DEFAULT ...`，在 Pkg E 一次建立（比照 `0036` 的做法）。寫入時沿用 `worker/sync.ts` 的 `optionalSettingCols` 偵測未升級的資料庫。
 3. **雙介面版本對齊**：新增入口登記在 `web/src/ui/featureEntries.ts`（簡潔版放在「更多」時要補 `moreTab.ts` 的 `MORE_ACTIONS`），並通過 `tests/feature-entries.test.ts` 與 `tests/e2e/ui-variants.e2e.mjs`。
 4. **首屏分包守恆**：稅務試算、保單總覽、月結精靈都用 `deferredUi.ts` 的 `lazyModule` 按需載入。異常偵測的首頁卡片只載入輕量的結果渲染，計算本身在 `requestIdleCallback`（不支援時用 `setTimeout`）裡執行。
 5. **100% 離線優先與確定性計算**：所有判斷與試算都是 `shared/` 的純函式，可以單元測試，不呼叫 AI。唯一需要網路的步驟是月結精靈的「更新本月快照」，它沿用既有的 `/api/automation/snapshot`。
@@ -51,17 +53,17 @@
 
 ```mermaid
 flowchart TD
-    Base["基準 v2.51.x (Schema 0037)"]
+    Base["基準 v2.53.x (Schema 0038，含 Pkg D 與 Pkg H1)"]
     PD["Pkg D (v2.52.0): 異常與漲價偵測"]
-    M38["Migration 0038<br/>tax_profile / insurance_policies / month_close"]
-    PE["Pkg E (v2.53.0): 股利稅務試算"]
-    PF["Pkg F (v2.54.0): 保單總覽"]
-    PG["Pkg G (v2.55.0): 月結對帳精靈"]
+    M39["Migration 0039<br/>tax_profile / insurance_policies / month_close"]
+    PE["Pkg E (v2.54.0): 股利稅務試算"]
+    PF["Pkg F (v2.55.0): 保單總覽"]
+    PG["Pkg G (v2.56.0): 月結對帳精靈"]
 
     Base --> PD
-    Base --> M38 --> PE
-    M38 --> PF
-    M38 --> PG
+    Base --> M39 --> PE
+    M39 --> PF
+    M39 --> PG
     PD --> PG
     PF -.選用：保價金更新步驟.-> PG
 ```
@@ -69,23 +71,23 @@ flowchart TD
 | 工作包 | 版本 | 核心內容 | 主要模組 | Migration |
 | :--- | :--- | :--- | :--- | :--- |
 | **Pkg D** 異常偵測 | `v2.52.0` | 4 種偵測規則、首頁／總覽「留意」卡片、忽略清單（每台裝置） | `shared/insights.ts`（新）, `web/src/ui/insightsUi.ts`（新）, `homeTab.ts`, `overviewTab.ts` | 無 |
-| **Pkg E** 股利稅務試算 | `v2.53.0` | 年度股利彙整（毛額、已扣與預估補充保費、美股預扣）、合併與分開計稅比較、年度稅制設定檔 | `migrations/0038_*.sql`, `shared/taxRules.ts`（新）, `shared/dividendTax.ts`（新）, `web/src/ui/dividendTaxUi.ts`（新）, `worker/sync.ts`, `syncEngine.ts` | **`0038`**（本包建立） |
-| **Pkg F** 保單總覽 | `v2.54.0` | 保單資料、年繳保費日曆、繳費與滿期提醒、一鍵記錄保費、連結保價金資產與大額攤提 | `shared/insurance.ts`（新）, `web/src/ui/insuranceUi.ts`（新）, `shared/cashflowForecast.ts`, `shared/pushNotifications.ts`, `shared/constants.ts`, `web/src/sync/syncEngine.ts`, `worker/push.ts` | 沿用 `0038` |
-| **Pkg G** 月結對帳精靈 | `v2.55.0` | 6 步驟精靈：待確認項目 → 活存對帳 → 信用卡對帳 → 手動資產更新 → 異常回顧 → 更新快照；月結紀錄 | `shared/monthClose.ts`（新）, `web/src/ui/monthCloseUi.ts`（新）, `homeTab.ts`, `assetsTab.ts`, `creditCardUi.ts` | 沿用 `0038` |
+| **Pkg E** 股利稅務試算 | `v2.54.0` | 年度股利彙整（毛額、已扣與預估補充保費、美股預扣）、合併與分開計稅比較、年度稅制設定檔 | `migrations/0039_*.sql`, `shared/taxRules.ts`（新）, `shared/dividendTax.ts`（新）, `web/src/ui/dividendTaxUi.ts`（新）, `worker/sync.ts`, `syncEngine.ts` | **`0039`**（本包建立） |
+| **Pkg F** 保單總覽 | `v2.55.0` | 保單資料、年繳保費日曆、繳費與滿期提醒、一鍵記錄保費、連結保價金資產與大額攤提 | `shared/insurance.ts`（新）, `web/src/ui/insuranceUi.ts`（新）, `shared/cashflowForecast.ts`, `shared/pushNotifications.ts`, `shared/constants.ts`, `web/src/sync/syncEngine.ts`, `worker/push.ts` | 沿用 `0039` |
+| **Pkg G** 月結對帳精靈 | `v2.56.0` | 6 步驟精靈：待確認項目 → 活存對帳 → 信用卡對帳 → 手動資產更新 → 異常回顧 → 更新快照；月結紀錄 | `shared/monthClose.ts`（新）, `web/src/ui/monthCloseUi.ts`（新）, `homeTab.ts`, `assetsTab.ts`, `creditCardUi.ts` | 沿用 `0039` |
 
 **建議實作順序**：D → E → F → G，每包各開一個 PR。D 不需要遷移，可以最先上線；G 會用到 D 的偵測結果，以及 F 的保價金資產（可選）。
 
-### Migration `0038`
+### Migration `0039`
 
 ```sql
--- migrations/0038_tax_insurance_month_close.sql
--- v2.53.0–v2.55.0: 股利稅務設定、保單、月結紀錄（向後相容、+0 D1 查詢）
+-- migrations/0039_tax_insurance_month_close.sql
+-- v2.54.0–v2.56.0: 股利稅務設定、保單、月結紀錄（向後相容、+0 D1 查詢）
 ALTER TABLE app_settings ADD COLUMN tax_profile_json TEXT NOT NULL DEFAULT '{}';
 ALTER TABLE app_settings ADD COLUMN insurance_policies_json TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE app_settings ADD COLUMN month_close_json TEXT NOT NULL DEFAULT '{}';
 ```
 
-- **取捨**：Pkg F、G 的欄位在 Pkg E 一次建立，換取只跑一次遷移；代價是欄位名稱提早定案。之後若要改結構，另開 `0039+`，不回頭修改已套用的 `0038`。
+- **取捨**：Pkg F、G 的欄位在 Pkg E 一次建立，換取只跑一次遷移；代價是欄位名稱提早定案。之後若要改結構，另開 `0040+`，不回頭修改已套用的 `0039`。
 - 3 個欄位各自比照 `quickTemplates` 的處理方式：讀取時 `normalize*` 容錯（壞資料丟棄、不拋錯）；寫入時 `p.x !== undefined ? validate*(p.x) : normalize*(existing.x)`，舊版客戶端不送欄位時保留伺服器上的值；加入 `optionalSettingCols`；JSON 備份匯入匯出比照 `quickTemplates`；衝突欄位名稱加進 `conflictUi.ts`。
 - **為什麼放在 `app_settings` 而不是新資料表**：保單最多 50 筆、設定與月結紀錄都很小（序列化後合計 ≤ 40 KB），而且屬於個人設定。新資料表需要 entity registry、delta 讀取、共同帳本權限等一整套機制，成本遠高於收益。代價是這幾項與其他設定共用同一個樂觀鎖版本，兩台裝置同時修改設定時，比較容易出現衝突視窗；以這些資料的修改頻率，可以接受。
 
@@ -169,7 +171,7 @@ export function detectInsights(input: InsightInput, opts?: { enabled?: Partial<R
 
 ---
 
-## 4. Pkg E：股利二代健保補充保費與綜所稅試算（`v2.53.0`）
+## 4. Pkg E：股利二代健保補充保費與綜所稅試算（`v2.54.0`）
 
 ### 4.1 年度稅制設定檔（`shared/taxRules.ts`）
 
@@ -257,7 +259,7 @@ export interface TaxProfile {
 
 ---
 
-## 5. Pkg F：保單繳費與到期總覽（`v2.54.0`）
+## 5. Pkg F：保單繳費與到期總覽（`v2.55.0`）
 
 ### 5.1 資料模型（`app_settings.insurance_policies_json`）
 
@@ -357,7 +359,7 @@ insurancePremiumRecordId(ledgerId, policyId, dueYmd) = `ins-${ledgerHash8(ledger
 
 ---
 
-## 6. Pkg G：月結對帳精靈（`v2.55.0`）
+## 6. Pkg G：月結對帳精靈（`v2.56.0`）
 
 ### 6.1 時機與入口
 
@@ -451,7 +453,7 @@ export interface MonthCloseState {
 
 每個工作包合併時：
 
-- `package.json` 版本號、`web/src/version.ts` 的 `APP_VERSION` 預設值與 `VERSION_HIGHLIGHTS` 新增一條（Pkg E 註明「需要資料庫遷移 `0038`」）。
+- `package.json` 版本號、`web/src/version.ts` 的 `APP_VERSION` 預設值與 `VERSION_HIGHLIGHTS` 新增一條（Pkg E 註明「需要資料庫遷移 `0039`」）。
 - `README.md` 核心特色補一行。
 - `docs/DATABASE_SCHEMA.md` 補上 `app_settings` 的 3 個新欄位（Pkg E）。
 - `helpGuideUi.ts` 使用說明補對應章節；Pkg E 的說明要包含「試算僅供參考」與資料品質提示的意義。

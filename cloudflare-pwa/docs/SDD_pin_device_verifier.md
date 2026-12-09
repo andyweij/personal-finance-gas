@@ -1,9 +1,10 @@
-# SDD：PIN 改由伺服器驗證，離線解鎖改用每台裝置的驗證資料（`v2.56.0`～`v2.57.0`）
+# SDD：PIN 改由伺服器驗證，離線解鎖改用每台裝置的驗證資料（H1 `v2.53.0`，H2 另定）
 
 > **適用範圍**：僅限 `cloudflare-pwa/`（不動根目錄 GAS 專案）
 > **來源**：[`reviews/2026-11-26_design_proposals.md`](./reviews/2026-11-26_design_proposals.md) 第一節「B5」，該文件建議的先後順序第 1 項。本文件把它細化成可以實作的規格，並修正原提案中幾個與現況不符的地方（見 §0.3）。
-> **前置文件**：[SDD_insights_tax_insurance_month_close.md](./SDD_insights_tax_insurance_month_close.md)（`v2.52.0`～`v2.55.0`）。本工作包與它**沒有功能相依**，不改同步協定，可以排在 Pkg E～G 之前或之後實作。H1 需要一個小 migration（`users.pin_rev`，§2.1）：Pkg E 已預定 `0038`，本文件暫用 **`0039`**；若 H1 先於 Pkg E 實作，改用當時下一個可用編號，Pkg E 依序順延。版本號同樣依實際順序調整。
-> **工作包代號**：Pkg H，分兩階段：H1（`v2.56.0`，主要實作）與 H2（`v2.57.0`，相容期至少 14 天且符合 §2.5 判準後停止下發舊欄位）
+> **前置文件**：[SDD_insights_tax_insurance_month_close.md](./SDD_insights_tax_insurance_month_close.md)。本工作包與它**沒有功能相依**，不改同步協定。
+> **實際版本**：H1 先於 Pkg E 實作，使用 **`v2.53.0`** 與 migration **`0038_pin_rev.sql`**（PR 91）；Pkg E～G 已順延為 `v2.54.0`～`v2.56.0`、migration `0039`。H2 不需要 migration，版本號取發布時下一個可用版本。
+> **工作包代號**：Pkg H，分兩階段：H1（`v2.53.0`，主要實作）與 H2（發布時下一個可用版本，相容期至少 14 天且符合 §2.5 判準後停止下發舊欄位）
 >
 > **狀態**：草案，待審核。本文件只描述規格與拆分方式，不含程式碼變更。
 
@@ -65,7 +66,7 @@
 ## 1. 硬性架構準則
 
 1. **Cloudflare 免費方案預算**：`POST /api/auth/pin/verify` 單次請求的 D1 查詢數為 `requireAuth`（session 查詢與續期）＋限速 1＋成功時清除限速 1，遠低於 50。`/api/auth/status` 的查詢數不變（`pinId` 由已讀出的 `pin_salt` 計算）。
-2. **只新增一個 migration**（暫定 `0039_pin_rev.sql`：`ALTER TABLE users ADD COLUMN pin_rev INTEGER NOT NULL DEFAULT 0;`），`web/src/version.ts` 的 `DB_SCHEMA_VERSION` 同步更新。部署流程本來就會先執行 `wrangler d1 migrations apply`（`.github/workflows/deploy.yml`）。
+2. **只新增一個 migration**（`0038_pin_rev.sql`：`ALTER TABLE users ADD COLUMN pin_rev INTEGER NOT NULL DEFAULT 0;`），`web/src/version.ts` 的 `DB_SCHEMA_VERSION` 同步更新。部署流程本來就會先執行 `wrangler d1 migrations apply`（`.github/workflows/deploy.yml`）。
 3. **新增的端點與錯誤訊息不得回傳 `pin_hash`、`pin_salt`**；H2 起所有回應（包含 `/api/auth/status`、`POST /api/auth/pin`、管理員 API）都不得回傳。以測試保證（§5）。
 4. **本機驗證值只存在 IndexedDB 的 meta**，不寫入 `localStorage`、不進同步、不進匯出 / 備份檔。
 5. **不讓使用者被鎖在外面**：任何情況下至少保留一條解鎖路徑（線上 PIN、Face ID、主密碼登入）。離線且沒有本機驗證值、也沒有 Face ID 時，鎖定畫面要明確說明「需要連線」並保留「使用主密碼登入」按鈕。
@@ -145,16 +146,16 @@ H1 起新版客戶端呼叫 `/api/auth/status` 時帶 `x-client-version` 標頭�
 
 | 階段 | 版本 | 伺服器 | 新版客戶端對舊欄位的處理 |
 | :--- | :--- | :--- | :--- |
-| **H1** | `v2.56.0` | 新增 `pinId` 與 `/api/auth/pin/verify`；`/api/auth/status`、`POST /api/auth/pin` **仍回傳** `pinSalt` / `pinHash`（標記 deprecated） | 不讀取回應中的舊欄位，也**不寫入、不刪除** meta 裡的舊欄位（留給仍在執行的舊分頁使用）；只在 §3.4 的條件下拿來做一次性轉換 |
-| **H2** | `v2.57.0` | 停止回傳 `pinSalt` / `pinHash` | 在線取得狀態後、或轉換成功時，在同一筆交易中刪除舊欄位（§3.4） |
+| **H1** | `v2.53.0` | 新增 `pinId` 與 `/api/auth/pin/verify`；`/api/auth/status`、`POST /api/auth/pin` **仍回傳** `pinSalt` / `pinHash`（標記 deprecated） | 不讀取回應中的舊欄位，也**不寫入、不刪除** meta 裡的舊欄位（留給仍在執行的舊分頁使用）；只在 §3.4 的條件下拿來做一次性轉換 |
+| **H2** | 下一個可用版本 | 停止回傳 `pinSalt` / `pinHash` | 在線取得狀態後、或轉換成功時，在同一筆交易中刪除舊欄位（§3.4） |
 
 - **H2 的發布判準**（另開一個小 PR，只改伺服器回應、客戶端刪除舊欄位與對應測試）：「開過 App」不代表新版已安裝、更新橫幅已顯示，或舊分頁已重新載入，因此 14 天只是**最短相容期**，另外必須滿足可以驗證的條件：
 
   | # | 條件 | 怎麼驗證 |
   | :--- | :--- | :--- |
   | 1 | H1 上線滿 14 天（最短相容期） | 部署紀錄 |
-  | 2 | 最近連續 7 天，**啟用 PIN 的帳號**沒有任何不帶 `x-client-version`（或版本低於 `2.56.0`）的 `/api/auth/status` 請求 | H1 在伺服器對這類請求輸出 `console.log('[pin-compat] legacy-status', { v })`（`v` 為標頭值或 `none`；**不記錄使用者 id、IP 或 PIN 相關欄位**）。以 `wrangler tail --search pin-compat`，或在 `wrangler.toml` 啟用 `[observability]` 後於 Workers Logs 查詢 |
-  | 3 | 家庭成員每台常用裝置的「安全設定 → 版本」都顯示 `2.56.0` 以上 | 管理員逐一確認（家用規模可以人工完成） |
+  | 2 | 最近連續 7 天，**啟用 PIN 的帳號**沒有任何不帶 `x-client-version`（或版本低於 `2.53.0`）的 `/api/auth/status` 請求 | H1 在伺服器對這類請求輸出 `console.log('[pin-compat] legacy-status', { v })`（`v` 為標頭值或 `none`；**不記錄使用者 id、IP 或 PIN 相關欄位**）。以 `wrangler tail --search pin-compat`，或在 `wrangler.toml` 啟用 `[observability]` 後於 Workers Logs 查詢 |
+  | 3 | 家庭成員每台常用裝置的「安全設定 → 版本」都顯示 `2.53.0` 以上 | 管理員逐一確認（家用規模可以人工完成） |
 
   條件 2 無法確認時（例如沒有開啟 Workers Logs），以條件 1＋3 為準，並在 H2 PR 說明中註明。
 - **H1 期間外流問題尚未修補**（與現況相同）；H2 上線後才修補。這是用約兩週的延後換取舊版不會突然失去 PIN 鎖。
@@ -205,18 +206,18 @@ export async function checkLocalPin(pin: string, v: LocalPinVerifier): Promise<b
    pinEnabled: boolean;
 -  pinSalt: string | null;
 -  pinHash: string | null;
-+  /** v2.56.0: 伺服器目前的 PIN 版本（不可用來比對） */
++  /** v2.53.0: 伺服器目前的 PIN 版本（不可用來比對） */
 +  pinId?: string | null;
-+  /** v2.56.0: 上次由伺服器確認 pinId 的時間（epoch ms），§3.6 用 */
++  /** v2.53.0: 上次由伺服器確認 pinId 的時間（epoch ms），§3.6 用 */
 +  pinCheckedAt?: number | null;
-+  /** v2.56.0: 這台裝置的離線 PIN 驗證值；null 代表需要線上驗證 */
++  /** v2.53.0: 這台裝置的離線 PIN 驗證值；null 代表需要線上驗證 */
 +  pinLocal?: LocalPinVerifier | null;
-+  /** v2.56.0: 這台裝置是否允許離線 PIN 解鎖（預設 true） */
++  /** v2.53.0: 這台裝置是否允許離線 PIN 解鎖（預設 true） */
 +  offlinePinEnabled?: boolean;
-+  /** v2.56.0: 目前已套用的伺服器 PIN 修訂序號（§2.1）；null 代表尚未取得伺服器狀態，用來拒絕較舊的回應 */
++  /** v2.53.0: 目前已套用的伺服器 PIN 修訂序號（§2.1）；null 代表尚未取得伺服器狀態，用來拒絕較舊的回應 */
 +  pinRev?: number | null;
 +  /**
-+   * v2.56.0: 舊欄位的使用紀錄，綁定到某一份舊雜湊（以它的 salt 識別）。
++   * v2.53.0: 舊欄位的使用紀錄，綁定到某一份舊雜湊（以它的 salt 識別）。
 +   * 舊分頁在 H1 期間可能寫入新的舊欄位，salt 不同就是另一份，重新計算。
 +   */
 +  legacyPinState?: { salt: string; failCount: number; retired: null | 'converted' | 'fail_limit' | 'version_mismatch' } | null;
@@ -409,16 +410,16 @@ mutatePinMeta(
 
 ## 4. 工作拆分
 
-**PR 1（H1，`v2.56.0`）**，建議依下列順序提交 commit：
+**PR 1（H1，`v2.53.0`，PR 91）**，建議依下列順序提交 commit：
 
 1. `shared/pinId.ts`＋單元測試。
-2. Migration `0039_pin_rev.sql`（編號依 §前置文件說明調整）與 `DB_SCHEMA_VERSION`；伺服器：所有 PIN 寫入同時遞增 `pin_rev`、`computePinId`、`/api/auth/status` 與 `/api/auth/pin` 加上 `pinId`（舊欄位保留並標記 deprecated）、`/api/auth/pin/verify`、型別；Worker 測試。
+2. Migration `0038_pin_rev.sql` 與 `DB_SCHEMA_VERSION`；伺服器：所有 PIN 寫入同時遞增 `pin_rev`、`computePinId`、`/api/auth/status` 與 `/api/auth/pin` 加上 `pinId`（舊欄位保留並標記 deprecated）、`/api/auth/pin/verify`、型別；Worker 測試。
 3. `web/src/auth/pinLocal.ts`＋單元測試。
 4. `LocalMeta`、`AUTH_META_FIELDS`、`LocalDb.mutatePinMeta`、`SyncEngine.applyServerPinState`、`state.ts`；既有測試（`tests/v1810-low-priority.test.ts`、`tests/v1815-low-priority.test.ts` 中 `pinHash` 相關斷言）改寫。
 5. 鎖定畫面、版本確認（§3.6）、舊欄位轉換（§3.4）、安全設定 UI；`tests/auth-offline.test.ts` 的「Offline PIN Auto-Unlock」改寫。
 6. e2e、版本號與文件。
 
-**PR 2（H2，`v2.57.0`，符合 §2.5 的 H2 判準後）**：伺服器移除 `pinSalt` / `pinHash`；客戶端在 §3.3、§3.4 刪除舊欄位；§5.1 的「不含舊欄位」測試從 H2 起生效。
+**PR 2（H2，下一個可用版本，符合 §2.5 的 H2 判準後）**：伺服器移除 `pinSalt` / `pinHash`；客戶端在 §3.3、§3.4 刪除舊欄位；§5.1 的「不含舊欄位」測試從 H2 起生效。
 
 ---
 
@@ -427,7 +428,7 @@ mutatePinMeta(
 ### 5.1 Worker（`tests/pin-verify.test.ts`，新檔）
 
 - H1：`/api/auth/status` 已登入且有 PIN 時回應有 `pinEnabled: true`、16 字元的 `pinId`、數字 `pinRev`，且 `pinId` 等於 `shared/pinId.ts` 對資料庫 `pin_salt` 的計算結果；舊欄位仍存在（相容測試）。
-- H1：啟用 PIN 的帳號以不帶 `x-client-version` 的請求呼叫 status 時輸出 `[pin-compat] legacy-status` log，帶 `2.56.0` 時不輸出；log 內容不含使用者 id、IP、PIN 欄位（以 `vi.spyOn(console, 'log')` 驗證）。
+- H1：啟用 PIN 的帳號以不帶 `x-client-version` 的請求呼叫 status 時輸出 `[pin-compat] legacy-status` log，帶 `2.53.0` 時不輸出；log 內容不含使用者 id、IP、PIN 欄位（以 `vi.spyOn(console, 'log')` 驗證）。
 - H2：同上，但**沒有** `pinSalt`、`pinHash` 這兩個鍵（否定斷言），並對整份 JSON 字串比對不含資料庫中的 `pin_hash` 與 `pin_salt` 值。
 - `POST /api/auth/pin` 設定成功：回應含 `userId`、`pinId`、`pinRev`；`x-expected-user` 不符時回 409 且資料庫的 PIN 欄位與 `pin_rev` 都沒有變更；變更 PIN 後 `pinId` 改變、`pinRev` 加 1；關閉 PIN 也加 1；重置碼重設密碼清除 PIN 時加 1。H2 起不含雜湊與鹽。
 - `pin_rev`：同一毫秒內連續兩次變更（固定 `Date.now`）仍得到不同且遞增的 `pinRev`；status 回應的 `pinRev` 與 `pinEnabled` / `pinId` 取自同一列（先讀狀態、再變更 PIN，較早的回應 `pinRev` 較小）。
@@ -535,10 +536,10 @@ e2e 沒有後端（`/api/` 一律 503，依 §3.6 視為無法連線），以 `a
 
 ## 8. 版本與文件更新清單
 
-- `package.json`、`web/src/version.ts`：H1 → `2.56.0`，H2 → `2.57.0`（若 Pkg E～G 尚未完成，依實際順序調整）。
+- `package.json`、`web/src/version.ts`：H1 → `2.53.0`；H2 → 發布時下一個可用版本。
 - `README.md` 安全性段落：PIN 的驗證方式、離線解鎖開關、離線期間接受上次確認的 PIN 等限制。
 - `docs/SDD_multi_tenant.md` 信任模型（H2）：補一句「PIN 雜湊不再下發到客戶端」。
-- `docs/reviews/2026-11-26_design_proposals.md` 第一節開頭加註：「已細化為 `docs/SDD_pin_device_verifier.md`（`v2.56.0`～`v2.57.0`）」。
+- `docs/reviews/2026-11-26_design_proposals.md` 第一節開頭加註：「已細化為 `docs/SDD_pin_device_verifier.md`」。
 - H1 發布說明：每台裝置第一次在新版解鎖時，連線狀態下需要按 ✓ 確認（之後輸入到正確位數就自動解鎖）；新增「這台裝置可離線用 PIN 解鎖」開關。
 - `wrangler.toml.example`：補上註解掉的 `[observability]` 範例，並在 README 說明 H2 判準 2 需要它（使用 `WRANGLER_TOML` secret 部署者要自行更新 secret）。
 - H2 發布說明：請確認所有裝置都已更新到新版；仍在使用舊版的裝置會暫時失去 PIN 鎖，更新後即恢復。
