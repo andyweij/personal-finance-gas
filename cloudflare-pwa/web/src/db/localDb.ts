@@ -1,4 +1,5 @@
 import { DEFAULT_BUDGET_SCOPE } from '../../../shared/budget';
+import { normalizeTaxProfile } from '../../../shared/dividendTax';
 import {
   DEFAULT_EMERGENCY_MONTHS,
   DEFAULT_LEDGER_ID,
@@ -54,6 +55,7 @@ export function createEmptySnapshot(): FinanceSnapshot {
       customCategories: {},
       quickTemplates: [],
       categoryRules: [],
+      taxProfile: {},
       budgetScope: { ...DEFAULT_BUDGET_SCOPE },
       updatedAt: '',
     },
@@ -329,6 +331,7 @@ export class LocalFinanceDB {
                 quickTemplates: Array.isArray(raw.settings.quickTemplates)
                   ? raw.settings.quickTemplates
                   : [],
+                taxProfile: normalizeTaxProfile(raw.settings.taxProfile),
                 enabledCurrencies: Array.isArray(raw.settings.enabledCurrencies)
                   ? raw.settings.enabledCurrencies
                   : ['TWD', 'USD'],

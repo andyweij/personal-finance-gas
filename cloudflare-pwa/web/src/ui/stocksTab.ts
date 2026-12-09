@@ -395,16 +395,19 @@ export function renderStocksTab(ctx: UiContext): void {
   // Render stock allocation chart, dividend calendar, and rebalance cards (holdings only)
   const chartCard = el('stocksChartCard');
   const dividendCard = el('stocksDividendCard');
+  const dividendTaxBtn = document.getElementById('openDividendTaxBtn');
   const rebalanceCard = el('stocksRebalanceCard');
   if (subtab === 'holdings') {
     renderStockChartCard(ctx, portfolio, chartCard, {
       onManageCategories: () => openStockCategoryManagerModal(ctx),
     });
     renderDividendCalendarCard(ctx, dividendCard);
+    if (dividendTaxBtn) dividendTaxBtn.style.display = '';
     renderRebalanceCard(ctx, portfolio, rebalanceCard);
   } else {
     chartCard.style.display = 'none';
     dividendCard.style.display = 'none';
+    if (dividendTaxBtn) dividendTaxBtn.style.display = 'none';
     rebalanceCard.style.display = 'none';
   }
 

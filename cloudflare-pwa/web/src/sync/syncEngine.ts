@@ -4,6 +4,7 @@ import { getCashFlowEditPolicy, type CashFlowEditableField } from '../../../shar
 import { normalizeBudgetScope, normalizeLedgerBudgetScope } from '../../../shared/budget';
 import { validateCategoryBudgetsInput } from '../../../shared/categoryBudget';
 import { validateProjectBudgetsInput } from '../../../shared/projectTags';
+import { normalizeTaxProfile, validateTaxProfileInput } from '../../../shared/dividendTax';
 import { normalizeCashSplitState, type CashSplitState } from '../../../shared/cashSplit';
 import { compareMemos, memoDisplayTitle, validateMemoInput } from '../../../shared/memo';
 import { mergeTaskToggles } from '../../../shared/memoMarkdown';
@@ -2152,6 +2153,34 @@ export class SyncEngine {
     const nextSettings: AppSettings = {
       ...this.snapshot.settings,
       categoryRules: validated,
+      updatedAt: nowIso,
+    };
+    const nextSnapshot: FinanceSnapshot = {
+      ...this.snapshot,
+      settings: nextSettings,
+    };
+    await this.commitAndMaybeSync(nextSnapshot, [
+      {
+        mutationId: crypto.randomUUID(),
+        entity: 'settings',
+        op: 'upsert',
+        recordId: '1',
+        clientTimestamp: nowIso,
+        ...(baseVersion !== undefined ? { baseVersion } : {}),
+        payload: { ...nextSettings },
+      },
+    ]);
+    return validated;
+  }
+
+  /** v2.56.0 (0040, Pkg E): 儲存股利稅務試算設定（附掛於 app_settings，樂觀鎖同步） */
+  async saveTaxProfile(profile: import('../../../shared/types').TaxProfile): Promise<import('../../../shared/types').TaxProfile> {
+    const validated = validateTaxProfileInput(profile);
+    const nowIso = new Date().toISOString();
+    const baseVersion = this.snapshot.settings.version;
+    const nextSettings: AppSettings = {
+      ...this.snapshot.settings,
+      taxProfile: validated,
       updatedAt: nowIso,
     };
     const nextSnapshot: FinanceSnapshot = {
@@ -5459,6 +5488,7 @@ export class SyncEngine {
             ...(p.customCategories !== undefined ? { customCategories: normalizeCustomCategories(p.customCategories) } : {}),
             ...(p.quickTemplates !== undefined ? { quickTemplates: normalizeQuickTemplates(p.quickTemplates) } : {}),
             ...(p.categoryRules !== undefined ? { categoryRules: normalizeCategoryRules(p.categoryRules) } : {}),
+            ...(p.taxProfile !== undefined ? { taxProfile: normalizeTaxProfile(p.taxProfile) } : {}),
           },
         };
       } else if (pendingMut.op === 'delete') {
@@ -6206,6 +6236,7 @@ export class SyncEngine {
                 ...(p.customCategories !== undefined ? { customCategories: normalizeCustomCategories(p.customCategories) } : {}),
                 ...(p.quickTemplates !== undefined ? { quickTemplates: normalizeQuickTemplates(p.quickTemplates) } : {}),
                 ...(p.categoryRules !== undefined ? { categoryRules: normalizeCategoryRules(p.categoryRules) } : {}),
+                ...(p.taxProfile !== undefined ? { taxProfile: normalizeTaxProfile(p.taxProfile) } : {}),
               };
               merged = { ...merged, settings: rebasedSettings };
               if (canRebaseVersion && effectiveServerVersion !== undefined) {

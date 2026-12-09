@@ -1,10 +1,10 @@
-# 資料庫 Schema 設計架構（v2.55.0 / D1 Schema `0039`）
+# 資料庫 Schema 設計架構（v2.56.0 / D1 Schema `0040`）
 
 > **系統架構**：Cloudflare D1（SQLite）雲端主資料庫 ＋ 瀏覽器 IndexedDB 離線優先快取（`LocalFinanceDB`）
 >
-> **最新 Migration**：[`0039_ledger_budget_scope.sql`](../migrations/0039_ledger_budget_scope.sql)
+> **最新 Migration**：[`0040_tax_insurance_month_close.sql`](../migrations/0040_tax_insurance_month_close.sql)
 >
-> **對應版本**：`APP_VERSION = 2.55.0` / `DB_SCHEMA_VERSION = 0039` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
+> **對應版本**：`APP_VERSION = 2.56.0` / `DB_SCHEMA_VERSION = 0040` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
 
 ---
 
@@ -97,6 +97,9 @@ erDiagram
 | `category_budgets_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | JSON 物件，分類子預算月度軟上限（TWD，最多 30 個分類，`0036`，v2.39.0） |
 | `project_budgets_json` | `TEXT` | `NOT NULL DEFAULT '[]'` | JSON 陣列，`#專案標籤` 預算與封存設定（最多 50 筆，`0036`，v2.40.0） |
 | `category_rules_json` | `TEXT` | `NOT NULL DEFAULT '[]'` | JSON 陣列，記帳自動分類規則 `[{id,keyword,field,type,category,renameTo?,enabled}]`（最多 100 條、上限 16 KB，純子字串比對，順序即優先序，`0037`，v2.50.0） |
+| `tax_profile_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | JSON 物件，股利稅務試算設定 `{incomeYear?,netIncomeExDividendTwd?,householdNote?,nhiExempt?,includeLedgerIds?}`（`0040`，v2.56.0） |
+| `insurance_policies_json` | `TEXT` | `NOT NULL DEFAULT '[]'` | JSON 陣列，保單繳費與到期總覽資料（上限 50 張保單，預留給 Pkg F，`0040`，v2.56.0 建立欄位） |
+| `month_close_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | JSON 物件，月結對帳紀錄（保留最近 24 個月，預留給 Pkg G，`0040`，v2.56.0 建立欄位） |
 
 ---
 
@@ -328,6 +331,7 @@ flowchart LR
 | `0034` | `0034_push_bill_alerts.sql` | 在 `push_subscriptions` 加入 `bill_alert`（每台裝置的帳單與到期提醒，預設開啟）及 `sent_alerts_json`（去重鍵與送出日期，保留最多 45 天並控制在 2 KB 內）。沿用既有每小時推播排程（v2.28.0） |
 | `0035` | `0035_account_bank_info.sql` | `asset_items` 新增 `bank_code`、`bank_account_no`、`td_start_date`、`td_term_months`（現金類帳戶的銀行代碼、帳號與定存期限；推播去重鍵 `td:<assetId>:<到期日>:-7`／`:0`）。未遷移時同步帶入這些值會被拒絕並提示遷移，備份匯入則略過這些欄位（v2.34.0） |
 | `0036` | `0036_budgets_projects_subs_perks.sql` | `app_settings` 新增 `category_budgets_json`、`project_budgets_json`；`recurring_items` 新增 `trial_end_date`（免費試用到期日，推播去重鍵 `trial:<recurringId>:<到期日>:-3`／`:-1`）；`asset_items` 新增 `card_perks_json`（信用卡回饋規則）。+0 額外 D1 查詢（v2.39.0–v2.42.0） |
+| `0040` | `0040_tax_insurance_month_close.sql` | `app_settings` 新增 `tax_profile_json`（股利稅務試算設定，Pkg E）、`insurance_policies_json`（保單總覽，Pkg F）與 `month_close_json`（月結對帳紀錄，Pkg G）。向後相容、+0 額外 D1 查詢（v2.56.0–v2.58.0） |
 
 ---
 

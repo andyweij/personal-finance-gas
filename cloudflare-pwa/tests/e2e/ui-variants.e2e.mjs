@@ -1569,6 +1569,36 @@ try {
 
   await checkPinLockAndOfflineToggle('classic');
   await checkPinLockAndOfflineToggle('simple');
+
+  // v2.56.0 (Pkg E): 股利稅務試算在雙介面皆可開啟、顯示免責標示並可試算與儲存設定
+  async function checkDividendTaxModal(variant) {
+    const { context, page, errors } = await openApp(browser, variant);
+    try {
+      if (variant === 'classic') {
+        await page.click('#bottomNav .nav-btn[data-tab="stocks"]');
+        await page.waitForTimeout(200);
+        await page.click('#openDividendTaxBtn');
+      } else {
+        await page.click('#simpleMoreBtn');
+        await page.waitForTimeout(150);
+        await page.click('#moreEntries [data-more-action="dividend_tax"]');
+      }
+      await page.locator('#dividendTaxModalContent').waitFor({ state: 'visible', timeout: 5000 });
+      const text = (await page.textContent('#dividendTaxModalContent')) || '';
+      check(`${variant}: Pkg E dividend tax shows disclaimer`, text.includes('試算僅供參考'), text.slice(0, 120));
+      await page.fill('#dtaxNetIncomeInput', '800000');
+      await page.click('#dtaxSaveProfileBtn');
+      await page.waitForTimeout(250);
+      const afterText = (await page.textContent('#dividendTaxModalContent')) || '';
+      check(`${variant}: Pkg E dividend tax shows combined vs separate comparison`, afterText.includes('合併計稅') && afterText.includes('分開計稅'));
+      await closeOverlays(page);
+      check(`${variant}: Pkg E dividend tax no page errors`, errors.length === 0, errors.join(' | '));
+    } finally {
+      await context.close();
+    }
+  }
+  await checkDividendTaxModal('classic');
+  await checkDividendTaxModal('simple');
 } finally {
   await browser.close();
   server.close();
