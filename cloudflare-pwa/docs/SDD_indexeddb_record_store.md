@@ -126,9 +126,15 @@ I1 不改資料結構（仍是整份快照），只改開啟資料庫的方式�
    - **不做任何轉換或清除**，資料庫維持原狀。`open()` 回傳 `UpgradeFailedError`，畫面顯示「本機資料結構無法判定，資料未受影響」，並提供「重試」按鈕。
    - **`'unknown'` 不提供任何清除選項**：不認得的 store 可能含有無法重新下載的資料。只提供「重試」，並提示更新到最新版本，或聯絡管理員。
    - **`'ambiguous'` 才提供「清除快取並重新下載」**，而且只在 `outbox` 與 `frozen_outbox` 都是空的時候顯示，由使用者確認後執行。
-     - 清除的範圍**只限已知、可以從伺服器重新下載的快照副本**：`records` store 與 `kv` 的 `snapshot`。
+     - 清除的範圍**只限已知、可以從伺服器重新下載的快照副本**，也就是 `records` store。
+       - `records` 中每筆紀錄都有鍵。兩個待送佇列都是空的，代表其中沒有尚未同步的本機編輯，所以內容都能從伺服器重新下載。
+     - `kv` 的 `snapshot` **不刪除，改為原樣搬移**到 `kv` 的 `cleared_snapshot_backups`，格式為 `Array<{ clearedAt: string; snapshot: unknown }>`，新的一筆附加在後面。
+       - 舊版快照可能含有缺鍵紀錄、多餘欄位等無法從伺服器重新下載的內容，而且這時還沒經過 §3.6 移入 `upgrade_orphans`，`kv.snapshot` 是它們唯一的副本。
+       - 原樣搬移，不做任何拆解，保證可以完整恢復。
+       - `cleared_snapshot_backups` 不會自動刪除，登出刪除資料庫時一併刪除。I1 的降版轉換保留 `kv` 的所有 key，所以它也會保留下來。
      - 以下內容一律保留：
        - `upgrade_orphans`：可能是缺鍵紀錄等舊資料唯一保留的副本，§3.6；
+       - 既有的 `cleared_snapshot_backups`；
        - `kv` 的其他 key；
        - `outbox`。
      - `'ambiguous'` 的判定本身已排除不認得的 store，所以不會刪除任何不認得的資料。
@@ -137,7 +143,7 @@ I1 不改資料結構（仍是整份快照），只改開啟資料庫的方式�
        1. **重新執行 `detectLayout`**。結果不再是 `'ambiguous'`（例如其他分頁已修復，或已完成轉換）時，取消清除，不改任何資料，然後從第 1 步重新開啟。
        2. **重新檢查 `outbox` 與 `frozen_outbox`**。任一不是空的，就中止交易，資料庫維持原狀，並提示「其他分頁剛新增了尚未同步的資料，已取消清除」。
      - 兩項檢查都通過才清除。在同一筆交易中執行以下步驟：
-       1. 刪除 `records` store 與 `kv` 的 `snapshot`；
+       1. 把 `kv.snapshot` 原樣附加到 `cleared_snapshot_backups`，再刪除 `kv.snapshot`；接著刪除 `records` store。這些都在同一筆交易中完成，中途失敗時全部不生效；
        2. 建立本版本的結構並寫入標記；
        3. 依 §2.1 降版轉換第 2 點的規則調整 `meta`（清除同步游標、保留鎖定欄位）；
        4. 遞增 `snapshot_rev`。
@@ -234,7 +240,7 @@ engine 進入「已停用」狀態後：
 
 | Store | 狀態 | 內容 |
 |---|---|---|
-| `kv` | 保留 | 原有 key，**移除 `snapshot`**；新增 `layout`；新增 `upgrade_orphans`（§3.6，只在有孤立紀錄時存在） |
+| `kv` | 保留 | 原有 key，**移除 `snapshot`**；新增 `layout`；新增 `upgrade_orphans`（§3.6，只在有孤立紀錄時存在）；新增 `cleared_snapshot_backups`（§2.1 第 6 點，只在執行過清除時存在） |
 | `outbox` | 保留，不變 | 待送異動 |
 | `records` | 新增 | keyPath `['f', 'k']`，值為 `{ f: string; k: string; v: unknown }`，不建其他索引 |
 
@@ -541,7 +547,11 @@ export const SNAPSHOT_LAYOUT = {
     - 確認前，另一個連線新增一筆 outbox 異動並提交；
     - 執行清除時，版本變更交易重新檢查，發現佇列不是空的，於是中止。這筆異動與原有資料都完整保留，畫面顯示已取消清除。
   - 確認清除時佇列仍是空的：清除完成，標記正確，`snapshot_rev` 遞增，下一次同步整份下載。
-  - 清除只動快照副本：`'ambiguous'` 且兩個佇列都是空的，但 `kv` 有 `upgrade_orphans` 與雜項 key。清除後 `upgrade_orphans`、雜項 key 與 `meta` 的鎖定欄位都完整保留，只有 `records` 與 `kv.snapshot` 被移除。
+  - 清除只動快照副本：`'ambiguous'` 且兩個佇列都是空的，但 `kv` 有 `upgrade_orphans` 與雜項 key。清除後 `upgrade_orphans`、雜項 key 與 `meta` 的鎖定欄位都完整保留，只有 `records` 被移除。
+  - 缺鍵紀錄只存在於舊快照：`'ambiguous'`、兩個佇列都是空的，`kv.snapshot` 含一筆缺 id 的流水帳與一個多餘欄位，且沒有 `upgrade_orphans`。清除後：
+    - `kv.snapshot` 已不存在；
+    - `cleared_snapshot_backups` 最後一筆的 `snapshot` 與原本的 `kv.snapshot` 深度相等，缺鍵紀錄與多餘欄位都在其中。
+  - 清除交易在搬移後中止（模擬錯誤）：`kv.snapshot`、`records` 與 `cleared_snapshot_backups` 都維持清除前的狀態。
   - `'unknown'`：兩個佇列都是空的，另有一個不認得的 store 並放入資料。畫面不提供清除選項，不認得的 store 及其資料、以及所有其他 store 都不變。
   - 確認前已被修復：A 顯示清除選項後，B 移除多出的那份資料並補上標記，使結構恢復正常。A 確認清除時，重新判定的結果不再是 `'ambiguous'`，於是取消清除。B 修復後的快照完整保留，A 隨後正常開啟。
 - **新增快照欄位**：型別測試（`expectTypeOf`）確認 `SNAPSHOT_LAYOUT` 涵蓋全部 `FinanceSnapshot` 欄位。
@@ -564,7 +574,7 @@ export const SNAPSHOT_LAYOUT = {
 | 交錯轉換讓開啟請求收到 `VersionError` | 重新探查版本與 `layout`，最多 5 次（§2.1） |
 | 標記遺失或與實際結構不一致 | 依實際的 store 與 key 判定結構；標記遺失但資料完整時只補標記；無法判定或不認得時，I1 與 I2 都中止，不清除任何資料（§2.1） |
 | 等待使用者確認清除期間，其他分頁新增待送異動或修復資料庫 | 清除在版本變更交易中執行，並在同一筆交易中重新判定結構、重新檢查兩個佇列，任一不符就取消（§2.1 第 6 點） |
-| 清除刪掉本機唯一的副本 | 只有無法判定的情況可以清除，且只清除可重新下載的快照副本；`upgrade_orphans` 與其他 key 保留；不認得的結構不提供清除（§2.1 第 6 點） |
+| 清除刪掉本機唯一的副本 | 只有無法判定的情況可以清除，且只刪除可重新下載的 `records`；舊版 `kv.snapshot` 原樣搬到 `cleared_snapshot_backups`；`upgrade_orphans` 與其他 key 保留；不認得的結構不提供清除（§2.1 第 6 點） |
 | 清空資料後其他分頁以舊快照通過檢查 | `clearAll()` 遞增修訂號並通知整份重讀（§3.8） |
 | 同步把其他分頁已清除的凍結異動、拒絕紀錄寫回 | 三個同步狀態清單的寫入也比對並推進 `snapshot_rev`，過時就重算（§3.4） |
 | 基準過時時寫入，漏掉其他分頁的變更或回應要求的刪除 | 所有寫入快照的交易先比對修訂號，不一致就中止，重讀後以最新狀態重算（§3.4） |
