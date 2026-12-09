@@ -90,17 +90,30 @@ I1 不改資料結構（仍是整份快照），只改開啟資料庫的方式�
 | `'snapshot-v1'` | 同上 | I1 降版轉換後 |
 | `'records-v2'` | 逐筆儲存（§3） | I2 |
 
+**判定實際結構**（`detectLayout`）：不能只看標記，要和實際的 store 與 key 一起判斷。標記可能遺失，例如資料被手動清除，或程式有錯。
+
+| 標記 | 實際內容 | 判定結果 |
+|---|---|---|
+| 存在 | 與標記一致：`'records-v2'` 有 `records` store；`'snapshot-v1'` 沒有 `kv` 與 `outbox` 以外的 store | 標記的值 |
+| 存在 | 與標記不一致 | `'ambiguous'`（無法判定） |
+| 不存在 | 只有 `kv` 與 `outbox` | `'snapshot-v1'`（I1 之前的正常情況） |
+| 不存在 | 有 `records`，且 `kv` 沒有 `snapshot` | `'records-v2'`（標記遺失的 I2 資料庫，資料在 `records`） |
+| 不存在 | 有 `records`，`kv` 也有 `snapshot` | `'ambiguous'` |
+| 任何 | 有不認得的其他 store | `'unknown'` |
+
 每個程式版本都宣告自己支援的結構（`SUPPORTED_LAYOUT`）：I1 為 `'snapshot-v1'`，I2 為 `'records-v2'`。不再用固定的 `DB_VERSION` 開啟，IndexedDB 的版本號只當作「觸發版本變更交易」的計數器，永遠只往上加。
 
 `LocalFinanceDB.open()`：
 
 1. **不指定版本開啟**（`indexedDB.open(name)`）。
    - 資料庫不存在時，會觸發 `onupgradeneeded`（`oldVersion === 0`）。直接建立本版本的結構並寫入標記。
-2. 讀取 `layout`。等於 `SUPPORTED_LAYOUT` 就完成開啟。
-3. 不相等時：
+2. 判定實際結構。
+   - 結果等於 `SUPPORTED_LAYOUT`：完成開啟。若只是標記遺失，在一般的讀寫交易中補寫標記，不動任何資料。
+   - 結果為 `'ambiguous'`：依第 6 點處理。
+3. 結果是其他可轉換的結構時：
    - 關閉連線，以 `indexedDB.open(name, 目前版本 + 1)` 重新開啟。
-   - 在 `onupgradeneeded` 中，用版本變更交易（`request.transaction`）**重新讀取** `layout`，不沿用第 2 步讀到的值，因為另一個分頁可能剛完成轉換。
-   - 依讀到的值執行轉換並寫入新標記；若已經等於 `SUPPORTED_LAYOUT`，什麼都不做。
+   - 在 `onupgradeneeded` 中，用版本變更交易（`request.transaction`）**重新判定**實際結構，不沿用第 2 步的結果，因為另一個分頁可能剛完成轉換。
+   - 依判定結果執行轉換並寫入新標記；若已經等於 `SUPPORTED_LAYOUT`，只補寫標記；若為 `'ambiguous'`，中止交易，依第 6 點處理。
    - 以「目前版本 + 1」開啟時可能收到 `VersionError`：在第 2 步之後，其他分頁已完成一次以上的轉換，資料庫的版本已經超過這個請求的版本。例如其他分頁已完成 I2 → I1 → I2，資料庫從 N 變成 N+2。
      - 這時回到第 1 步，重新探查目前版本與 `layout`。
      - 最多重新探查 5 次，仍失敗就依第 4 點處理。
@@ -109,10 +122,18 @@ I1 不改資料結構（仍是整份快照），只改開啟資料庫的方式�
    - 執行 I1 以後版本的分頁會依 §2.2 自動關閉連線。
    - 3 秒後仍被擋住，就顯示「請關閉其他分頁後重新整理」。開啟請求繼續等候，其他分頁關閉後轉換會繼續。
    - 若這個分頁先被關閉，請求隨之取消，資料庫不變。
+6. 實際結構無法判定（`'ambiguous'`）時：
+   - **不做任何轉換或清除**，資料庫維持原狀。`open()` 回傳 `UpgradeFailedError`，畫面顯示「本機資料結構無法判定，資料未受影響」，並提供「重試」按鈕。
+   - 只有當 `outbox` 與 `frozen_outbox` 都是空的（沒有尚未同步的編輯），才另外提供「清除本機資料並重新下載」，由使用者確認後執行。
+   - 這只會發生在資料庫被外力修改，或程式有錯時。
 
 I1 之前的程式以固定的版本 1 開啟。資料庫版本被 I1 或 I2 往上加之後，那些程式就無法開啟（`VersionError`），所以它們不能當作退回目標（§2.2 已知限制）。
 
-**I1 的降版轉換**（在版本變更交易中，讀到的 `layout` 不是 I1 認得的值時）：
+**I1 的降版轉換**（在版本變更交易中，判定結果不是 `'snapshot-v1'` 時，包括 `'records-v2'`、`'unknown'` 與 `'ambiguous'`）：
+
+- I1 只認得整份快照的結構。對 I1 來說，`kv` 與 `outbox` 以外的 store 都是較新版本的伺服器資料副本，可以重新下載，所以這些情況都安全地降版。
+- `'ambiguous'` 時 `kv` 若有 `snapshot`，照常保留並使用。
+
 
 1. 刪除 `kv` 與 `outbox` 以外的所有 object store，例如 I2 的 `records`。這些 store 只存伺服器資料的本機副本，可以重新下載。
    - 本機尚未同步的編輯都在 `outbox` 或 `kv` 的 `frozen_outbox`；被拒絕的異動及其內容在 `rejections`。這些都完整保留。
@@ -324,7 +345,11 @@ export const SNAPSHOT_LAYOUT = {
 
 沿用 §2.1 的開啟流程：I2 讀到的 `layout` 不存在或為 `'snapshot-v1'` 時，以「目前版本 + 1」開啟，在版本變更交易中轉換。
 
-1. 建立 `records` store。若它已經存在（例如標記遺失的資料庫），改為清空它，不重新建立，避免 `ConstraintError` 造成轉換失敗。轉換一律以 `kv` 的 `snapshot` 為來源。
+1. 建立 `records` store。
+   - 依 §2.1 的判定規則，進入這個轉換時 `records` 一定不存在：
+     - 已存在且沒有 `kv.snapshot`，判定為 `'records-v2'`，只補標記；
+     - 已存在且有 `kv.snapshot`，判定為 `'ambiguous'`，中止。
+   - 若仍遇到 `records` 已存在，視為無法判定，中止交易，**不清空任何資料**。
 2. 讀取 `kv` 的 `snapshot`。若存在，依 `SNAPSHOT_LAYOUT` 逐欄位處理，不做正規化（讀取時才正規化）：
    - 單一值欄位：寫入 `{ f, k: '_', v }`。
    - 陣列欄位：依陣列順序逐筆取得鍵。
@@ -394,8 +419,10 @@ export const SNAPSHOT_LAYOUT = {
 
 - `clearAll()`：
   - 一併清除 `records`，但**保留 `kv` 的 `layout`**：在同一筆交易中清空 `kv` 後，立即寫回 `layout = SUPPORTED_LAYOUT`。
-  - 清除後把 `baseline` 設為 `null`，`lastSnapshotRev` 設為 0。
-  - 否則下次開啟時會把缺少標記的資料庫當成 `'snapshot-v1'` 再轉換一次。
+  - **`snapshot_rev` 照常遞增**，不歸零：在同一筆交易中讀取舊值，清除後寫回「舊值 + 1」。
+    - 若歸零，其他分頁可能停在相同的修訂號，用清除前的快照通過寫入檢查。
+  - 交易完成後，`baseline` 設為 `null`，`lastSnapshotRev` 設為新值。寫入紀錄的 `keys` 為 `null`，其他分頁收到通知後整份重讀（§3.7）。
+  - 保留 `layout`，是為了讓下次開啟時判定結果仍是 `'records-v2'`，不會被誤判成其他結構。
 - `getKv` / `setKv` / `deleteKv` 的雜項 key 不變。
 - `deleteDatabase()`（登出）不變。
 
@@ -480,7 +507,17 @@ export const SNAPSHOT_LAYOUT = {
   - 三個清單的單獨寫入方法在 `snapshot_rev` 不一致時中止，成功時推進 `snapshot_rev`。
 - **`clearAll()`**：
   - 呼叫後關閉、重新開啟：`layout` 仍是 `'records-v2'`，不會觸發轉換，可以正常讀寫。
-  - 防呆：手動刪除 `layout`，但保留已存在的 `records` store，重新開啟後轉換成功，不會丟出 `ConstraintError`。
+  - `snapshot_rev` 為清除前的值 + 1，其他分頁收到 `keys: null` 的通知。
+  - 舊分頁：B 停在修訂 r。A 呼叫 `clearAll()`（修訂 r+1）後再新增一筆（修訂 r+2）。B 在收到通知前用舊快照嘗試寫入，因修訂號不符而中止。
+- **實際結構判定**（§2.1）：
+  - 標記遺失、資料在 `records`：
+    - 先以 I2 寫入一份含多筆紀錄的快照，再手動刪除 `kv` 的 `layout`；
+    - 重新開啟後判定為 `'records-v2'`，只補回標記，`getSnapshot()` 與刪除標記前完全相同，資料庫版本不變。
+  - 同時有 `records` 與 `kv.snapshot`、沒有標記：
+    - 判定為 `'ambiguous'`，`open()` 回傳 `UpgradeFailedError`，兩份資料都不變；
+    - outbox 不是空的時，不提供清除選項。
+  - 標記為 `'records-v2'` 但沒有 `records` store：判定為 `'ambiguous'`，處理同上。
+  - I1 遇到 `'ambiguous'`：降版轉換刪除 `records`，保留並使用 `kv.snapshot`，outbox 不變。
 - **新增快照欄位**：型別測試（`expectTypeOf`）確認 `SNAPSHOT_LAYOUT` 涵蓋全部 `FinanceSnapshot` 欄位。
 
 ### 5.3 e2e（`tests/e2e/ui-variants.e2e.mjs`，兩種介面）
@@ -499,7 +536,8 @@ export const SNAPSHOT_LAYOUT = {
 | 升級或降版失敗、中斷 | 轉換只在版本變更交易中進行，交易是原子的；失敗或中斷時資料庫維持原狀，並提供重試（§1 第 7 點、§2.1） |
 | 轉換期間其他分頁寫入 | 版本變更交易開始前，其他連線都已關閉、已開始的交易都已完成；之後的開啟請求會排隊等候（§1 第 7 點） |
 | 交錯轉換讓開啟請求收到 `VersionError` | 重新探查版本與 `layout`，最多 5 次（§2.1） |
-| 清空資料後標記遺失，下次開啟轉換失敗 | `clearAll()` 保留 `layout`；轉換時 `records` 已存在就清空，不重新建立（§3.6、§3.8） |
+| 標記遺失或與實際結構不一致 | 依實際的 store 與 key 判定結構；標記遺失但資料完整時只補標記；無法判定時中止，不清除任何資料（§2.1） |
+| 清空資料後其他分頁以舊快照通過檢查 | `clearAll()` 遞增修訂號並通知整份重讀（§3.8） |
 | 同步把其他分頁已清除的凍結異動、拒絕紀錄寫回 | 三個同步狀態清單的寫入也比對並推進 `snapshot_rev`，過時就重算（§3.4） |
 | 基準過時時寫入，漏掉其他分頁的變更或回應要求的刪除 | 所有寫入快照的交易先比對修訂號，不一致就中止，重讀後以最新狀態重算（§3.4） |
 | 其他分頁持續寫入，使同步一直重算 | 最多 3 次，之後依現有的「回應未套用」路徑重送（§3.4） |
