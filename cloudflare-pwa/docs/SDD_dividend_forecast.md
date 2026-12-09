@@ -7,7 +7,7 @@
 >
 > **工作包代號**：Pkg J，分兩階段：
 > - **J1**：依使用者自己的股利紀錄推估。完全離線，不需要 D1 migration，D1 查詢 +0。
-> - **J2**：串接官方除權息預告，提供除息提醒。上市（TWSE）的欄位已依實際回應確認；上櫃（TPEx）端點、Worker 連線與更新時間仍待確認，完成前不實作（§4.1）。
+> - **J2**：串接官方除權息預告，提供除息提醒。上市與上櫃的端點、欄位都已實測。上市由 Worker 直接抓；上櫃會擋 Cloudflare Workers，改經現有的 Apps Script 中繼抓取（§4.1、§4.4）。需要 migration。
 >
 > **版本**：取實作時的下一個可用版本。目前 `main` 為 `v2.56.1`，Pkg F、G 預定 `v2.57.0`、`v2.58.0`。
 > **狀態**：草案，待審核。本文件只描述規格與拆分方式，不含程式碼變更。
@@ -184,45 +184,59 @@ export function projectDividends(params: {
 
 ---
 
-## 4. J2：官方除權息預告與除息提醒（上市部分已驗證，其餘待確認）
+## 4. J2：官方除權息預告與除息提醒
 
-J1 只知道入帳日。要提供除息日與「除息前提醒」，需要官方的除權息預告資料。
+J1 只知道入帳日。要提供除息日與「除息前提醒」，需要官方的除權息預告資料。以下依 2026-12-09 的實測結果撰寫。
 
-### 4.1 資料來源與驗證狀態
+### 4.1 資料來源與驗證結果
 
-| 市場 | 端點 | 狀態 |
+| 市場 | 端點 | Worker 直接連線 | 採用方式 |
+|---|---|---|---|
+| 上市 | TWSE OpenAPI `https://openapi.twse.com.tw/v1/exchangeReport/TWT48U_ALL` | **可以**（200，不需額外標頭） | Worker 直接抓 |
+| 上櫃 | TPEx OpenAPI `https://www.tpex.org.tw/openapi/v1/tpex_exright_prepost` | **不行**：整站一律 302 轉到 `/errors`，加瀏覽器標頭也一樣 | 經 Apps Script 中繼抓（§4.4），未設定中繼時不支援上櫃 |
+| 美股 | — | — | 不支援 |
+
+**上櫃被擋的實測**：
+
+- 測試在 Cloudflare Workers Playground 進行（Cloudflare 邊緣，香港節點）。
+- 預設跟隨轉址時會變成 `Too many redirects` 例外，耗時 5～12 秒；改設 `redirect: "manual"` 則立即得到 302。
+- 首頁、swagger、CSV 版本都一樣被擋，判斷是櫃買中心前端的 Cloudflare WAF 擋掉來自 Workers 的請求，不是流量限制。
+- 這與 `mis.twse.com.tw` 擋 Workers 的情況相同（v2.44.0，見 `docs/TWSE_MIS_PROXY.md`）。
+
+**資料更新時間**：
+
+- **TWSE**：檔案每天約台北 **05:29** 產出一次，內容比證交所網站版晚一天（白天的新公告隔天凌晨才會出現）。目前只觀察到一次產出。
+- **TPEx**：檔案每 2 小時整點重新產生，但內容不一定有變；`Last-Modified` 不能用來判斷有無新資料。
+
+證交所網站版（`www.twse.com.tw/rwd/zh/exRight/TWT48U?response=json`）較即時，Worker 也連得到，但它不是 OpenAPI，格式沒有承諾穩定，所以不採用。
+
+**實作前仍需確認**（都不影響 §4.2～§4.3 的設計）：
+
+- 以 `wrangler dev --remote` 或正式環境再確認一次（Playground 的結果推測相同）；
+- Apps Script 的 `UrlFetchApp` 能否連到 TPEx（未測）；
+- 再觀察幾天，確認 TWSE 每天的產出時間固定。
+
+### 4.2 兩個來源的實際格式
+
+兩者回應都是 JSON 陣列，每筆的欄位都是字串。
+
+| 用途 | TWSE `TWT48U_ALL` | TPEx `tpex_exright_prepost` |
 |---|---|---|
-| 上市 | TWSE OpenAPI `https://openapi.twse.com.tw/v1/exchangeReport/TWT48U_ALL`（除權除息預告表） | **欄位已確認**（2026-12-09 取得的實際回應，見 §4.2）。Worker 能否連線、資料更新時間仍待確認 |
-| 上櫃 | 櫃買中心 OpenAPI 的除權除息預告（`www.tpex.org.tw/openapi`） | **未驗證**：端點路徑與欄位都未確認 |
-| 美股 | 暫不支援 | Yahoo 的公開 chart API 只有已發生的配息事件 |
-
-**實作前仍需完成**：
-
-- 確認櫃買中心的端點與欄位，比照 §4.2 記錄；
-- 以 `wrangler dev --remote` 確認 Cloudflare Workers 連得到兩個端點（不被地區或 IP 限制擋下）；
-- 確認資料每天何時更新，據此決定抓取時間（§4.4）。
-
-### 4.2 TWSE `TWT48U_ALL` 的實際格式
-
-回應是 JSON 陣列，2026-12-09 取得時共 59 筆，每筆的欄位都是字串：
-
-| 欄位 | 意義 | 實際觀察 |
-|---|---|---|
-| `Date` | 除權息日 | **民國年 7 碼**，例如 `1151210` = 2026-12-10 |
-| `Code` | 證券代號 | 含英文字尾的 ETF 與債券 ETF，例如 `00400A`、`00945B`、`01010T`、`009802` |
-| `Name` | 名稱 | 可能帶符號，例如 `長華*` |
-| `Exdividend` | 類別 | `息`、`權`、`權息` |
-| `CashDividend` | 每股現金股利（元） | 字串、六位小數，例如 `7.000001`；**尚未公告時為空字串**（多數 ETF 在除息前幾天才有金額）；只有「權」的為 `0` |
-| `StockDividendRatio` | 每股配股比例 | 例如 `0.02416742`；沒有時為空字串 |
-| `SubscriptionRatio`、`SubscriptionPricePerShare`、`SharesOffered`、`SharesEmpOwner`、`SharesholderOwner`、`StockHoldingRatio` | 現金增資認購資料 | 認購價可能是 `尚未公告`；本功能不使用 |
+| 除權息日 | `Date`，民國 7 碼，例 `1151210` | `ExRrightsExDividendDate`（原文拼字多一個 r），同為民國 7 碼；已出現跨年的 `1160105` |
+| 代號 | `Code` | `SecuritiesCompanyCode` |
+| 類別 | `Exdividend`：`息`、`權`、`權息` | `ExRrightsExDividend`：`除息`、`除權`（推測另有 `除權息`，本次未出現） |
+| 每股現金股利 | `CashDividend`，六位小數，例 `7.000001` | `CashDividend`，八位小數，例 `6.00000000` |
+| 金額尚未公告 | 空字串 | `尚未公告` |
+| 只有「權」 | `0` | `0.00000000` |
+| 2026-12-09 筆數 | 59 | 67（52 筆是 ETF，46 筆尚未公告） |
+| 涵蓋範圍 | 前一兩天到約三週後 | **本月已除息的列全部保留**，往後約四週 |
 
 **觀察到的重點**：
 
-- **「權」不一定是配股**：例子中的「權」都是現金增資認購（`SubscriptionRatio` 有值，`StockDividendRatio` 空白）。
-- **已經過去的日期還會留在表上**：12/09 取得的資料仍有 12/07、12/08 除息的項目。
-- **只涵蓋近期**：資料範圍約為前兩天到三週後（12/07～12/30），只能用來做短期提醒，不能取代 J1 的一年期推估。
-- **包含 ETF**：ETF 的除息日公布得早，金額常在除息前幾天才補上。
-- **金額是稅前**：與 J1 用的實際入帳淨額不同。
+- **「權」不一定是配股**：兩邊的「權」多是現金增資認購，配股比例欄是空的或 0。
+- **都包含 ETF**，代號可能帶英文字尾，例如 `00400A`、`00687B`、`01010T`、`009802`。ETF 常先公布除息日，接近除息時才補上金額。
+- **已經除息的項目仍留在表上**，寫入與使用時都要過濾。
+- **金額是稅前**，J1 用的則是實際入帳的淨額。
 
 範例（原樣保留，實作時存成測試 fixture）：
 
@@ -233,16 +247,28 @@ J1 只知道入帳日。要提供除息日與「除息前提醒」，需要官�
 {"Date":"1151207","Code":"2646","Name":"星宇航空","Exdividend":"權","StockDividendRatio":"","SubscriptionRatio":"0.09970967","SubscriptionPricePerShare":"15.5000","CashDividend":"0","SharesOffered":"30000000.00","SharesEmpOwner":"30000000.00","SharesholderOwner":"240000000.00","StockHoldingRatio":"79.76774292"}
 ```
 
+```json
+{"ExRrightsExDividendDate":"1151229","SecuritiesCompanyCode":"6488","CompanyName":"環球晶","ExRrightsExDividend":"除息","StockDividendRatio":"0.00000000","SubscriptionRatioToNewSharesIssued":"0.00000000","SubscriptionPricePerShare":"0.00","CashDividend":"6.00000000","AllocatedForPublicUnderwriting":"0","SubscribedByEmployees":"0","SubscribedByExistingShareholders":"0","SubscribedProRataInThousandShares":"0.00000000"}
+{"ExRrightsExDividendDate":"1151216","SecuritiesCompanyCode":"00687B","CompanyName":"國泰20年美債","ExRrightsExDividend":"除息","StockDividendRatio":"0.00000000","SubscriptionRatioToNewSharesIssued":"0.00000000","SubscriptionPricePerShare":"0.00","CashDividend":"尚未公告","AllocatedForPublicUnderwriting":"0","SubscribedByEmployees":"0","SubscribedByExistingShareholders":"0","SubscribedProRataInThousandShares":"0.00000000"}
+{"ExRrightsExDividendDate":"1151203","SecuritiesCompanyCode":"6160","CompanyName":"欣技","ExRrightsExDividend":"除權","StockDividendRatio":"0.00000000","SubscriptionRatioToNewSharesIssued":"0.16060945","SubscriptionPricePerShare":"10.00","CashDividend":"0.00000000","AllocatedForPublicUnderwriting":"1100000","SubscribedByEmployees":"1650000","SubscribedByExistingShareholders":"8250000","SubscribedProRataInThousandShares":"120.45708866"}
+```
+
 ### 4.3 解析規則（`shared/dividendSchedule.ts`，純函式）
 
-- **日期**：`Date` 必須是 7 碼數字，民國年 + 1911 轉成 `YYYY-MM-DD`，並檢查是合法日期；不符合就略過該筆。
-- **代號**：`Code` 去空白、轉大寫，必須符合 `^[0-9]{4,6}[A-Z]?$`；不符合就略過。
-- **只收除息**：`Exdividend` 含「息」才收。只有「權」的（現金增資或配股）不收，與 §0.3 的非目標一致。
+兩個來源各有一個欄位對應，之後走同一套規則：
+
+- **日期**：必須是 7 碼數字。以數值拆出民國年、月、日，年 + 1911 轉成 `YYYY-MM-DD`，並檢查是合法日期。不可用字串比較判斷跨年。
+- **代號**：去空白、轉大寫，必須符合 `^[0-9]{4,6}[A-Z]?$`。
+- **只收除息**：類別含「息」才收。只有「權」的（現金增資或配股）屬於**刻意排除**，與 §0.3 的非目標一致。
 - **每股現金股利**：
-  - 空字串表示**尚未公告**，存成 `NULL`；
-  - 其他值去掉逗號後轉數字，必須是有限且大於 0 的數，否則略過該筆。
+  - 空字串或 `尚未公告` 表示**尚未公告**，存成 `NULL`；
+  - 其他值去掉逗號後轉數字，必須是有限且大於 0 的數。
+- **過濾已過去的日期**：只保留 `ex_date >= 今天（台北時間）` 的項目。
 - 同一代號、同一除息日只保留一筆（最後出現的）。
-- 解析出的筆數為 0，或略過的筆數超過一半時，視為格式改變：不寫入，並記一筆錯誤日誌。這樣不會用壞資料覆蓋舊資料。
+- **格式改變的保護**：
+  - 不符合上述格式而略過的筆數（不含刻意排除的「權」與已過去的日期），超過該來源總筆數的一半；
+  - 或整份回應不是陣列、筆數為 0；
+  - 這兩種情況都視為格式改變，該來源本次不寫入，並記一筆錯誤日誌。舊資料保留，不會被壞資料覆蓋。
 
 ### 4.4 儲存與抓取
 
@@ -261,23 +287,36 @@ J1 只知道入帳日。要提供除息日與「除息前提醒」，需要官�
 
   這份資料不屬於任何使用者，不需要 `user_id`，也不經過同步。
 
-- **抓取**：
-  - 每日一次，掛在現有的每日台股報價 cron 之後；
-  - 以一條 `json_each` 陳述式 upsert 全部資料。後來才公告的金額會覆蓋先前的 `NULL`；
-  - 另一條陳述式刪除 `ex_date` 早於 30 天前的資料；
-  - 共 2 個 D1 查詢、每個市場 1 次對外連線，沿用 `fetchBudget`。
-
+- **抓取時機**：掛在台北 06:00 的每日 cron（`0 22 * * *`，現在負責美股收盤與匯率）。
+  - TWSE 的檔案約 05:29 產出，06:00 已經是當天的版本；
+  - 推播在 9～12 點，可以用到當天早上的資料。
+- **TWSE**：Worker 直接抓，`redirect: "manual"`，非 200 視為失敗。
+- **TPEx**：經 Apps Script 中繼抓。
+  - 沿用現有的 `scripts/twse-mis-proxy.gs` 部署與金鑰（`TWSE_MIS_PROXY_URL`、`TWSE_MIS_PROXY_KEY`），不新增 Worker secret。
+  - 中繼新增一個參數 `dataset=tpex_exright_prepost`：
+    - 只能抓這一個固定網址（白名單），不接受任意 URL；
+    - `followRedirects: false`；
+    - 原樣回傳 JSON。
+  - 使用者需要重新部署 Apps Script 才會生效。舊版中繼不認得這個參數時，視為「不支援上櫃」，不影響上市。
+  - 沒有設定中繼時，不抓上櫃。
+  - Worker **不直接**連 TPEx，以免每天白白等 5～12 秒的轉址失敗。
+- **寫入**：
+  - 每個來源以一條 `json_each` 陳述式 upsert。後來才公告的金額會覆蓋先前的 `NULL`；
+  - 一條陳述式刪除 `ex_date` 早於 30 天前的資料；
+  - 某個來源失敗或觸發格式保護時，只跳過該來源，不清除它既有的資料；
+  - 合計最多 3 個 D1 查詢、2 次對外連線，沿用 `fetchBudget` 與 `shouldStop`。
 - **比對持股**：用 `normalizeMarketTicker`（`worker/market.ts`）把使用者的台股代號轉成不含 `.TW`／`.TWO` 的 `code`，再比對 `dividend_schedule.code`。上市與上櫃的代號不重複，所以不需要比對市場別。
 
 ### 4.5 使用方式
 
-官方資料只有近三週、金額是稅前，入帳日也不在表上。因此 J2 **不改動 J1 的推估與未來現金流**，只做兩件事：
+官方資料只有近三、四週、金額是稅前，入帳日也不在表上。因此 J2 **不改動 J1 的推估與未來現金流**，只做兩件事：
 
 1. **除息提醒推播**：在現有的帳單提醒時段（`BILL_ALERT_HOURS`）提醒「明天除息」，內容為代號、名稱、目前持股，以及有公告金額時的「每股 X 元（稅前），約 Y 元」。
-   - 需要讀取使用者的股票資產與交易計算持股，會增加每位使用者的 D1 查詢數；實作前需在推播的 50 個查詢預算內重新估算；
-   - 同一檔、同一除息日只推一次，沿用現有推播的去重機制。
-2. **股票頁顯示**：新增唯讀端點，依使用者持有的代號回傳未來 30 天的除息資料。在股利行事曆卡片上方列出「近期除息」：除息日、每股金額（未公告時顯示「尚未公告」）、以目前持股估算的稅前金額。
+   - 需要讀取使用者的股票資產與交易來計算持股，會增加每位使用者的 D1 查詢數。實作前需在推播的 50 個查詢預算內重新估算。
+   - 同一檔、同一除息日只推一次，沿用現有推播的提醒紀錄去重。
+2. **股票頁顯示**：新增唯讀端點，依使用者持有的代號回傳未來 30 天的除息資料。在股利行事曆卡片上方列出「近期除息」：除息日、每股金額（未公告時顯示「尚未公告」），以及以目前持股估算的稅前金額。
    - 離線時不顯示這一區，不影響其他內容。
+   - 持有上櫃股票但沒有上櫃資料時（未設定中繼或中繼抓取失敗），在這一區註明「上櫃股票的除息資料需要設定證交所轉接服務」，並連到設定說明。
 
 ## 5. 工作拆分
 
@@ -292,13 +331,14 @@ J1 只知道入帳日。要提供除息日與「除息前提醒」，需要官�
 5. 測試：§3。
 6. `package.json`、`web/src/version.ts`（`APP_VERSION`、`VERSION_HIGHLIGHTS`，註明不需要資料庫遷移）、`docs/DATABASE_SCHEMA.md` 標頭：下一個可用版本。
 
-**PR 2（J2）**：§4.1 的待確認項目完成並修訂本文件後才開始。
+**PR 2（J2）**：§4.1 最後的待確認項目完成後才開始。
 
 1. migration：`dividend_schedule` 表（§4.4），同時更新 `DB_SCHEMA_VERSION`。
-2. `shared/dividendSchedule.ts`：解析規則（§4.3），以 §4.2 的範例為 fixture 測試。
-3. `worker/automation.ts`：每日抓取與清除舊資料。
-4. 唯讀端點與股票頁「近期除息」（§4.5 第 2 點）。
-5. 除息提醒推播（§4.5 第 1 點），附查詢預算的估算。
+2. `shared/dividendSchedule.ts`：兩個來源的欄位對應與解析規則（§4.3），以 §4.2 的範例為 fixture 測試。測試內容：跨年日期、尚未公告、只有「權」、已過去的日期、格式保護。
+3. `scripts/twse-mis-proxy.gs`：新增 `dataset=tpex_exright_prepost`（固定網址白名單、不跟隨轉址），並更新 `docs/TWSE_MIS_PROXY.md` 與 `tests/twse-mis-proxy.test.ts`。
+4. `worker/automation.ts`：在 06:00 的 cron 抓取、寫入與清除舊資料；一個來源失敗不影響另一個。
+5. 唯讀端點與股票頁「近期除息」（§4.5 第 2 點）。
+6. 除息提醒推播（§4.5 第 1 點），附查詢預算的估算。
 
 ---
 
@@ -309,5 +349,8 @@ J1 只知道入帳日。要提供除息日與「除息前提醒」，需要官�
    - 另一個做法是依殖利率或年度總額平均分配，但會失去入帳月份的資訊。
 2. **預估股利是否計入最低餘額**：建議不計入（§2.4）。
 3. **已入帳的去重範圍**：建議 ±20 天（§1.2 第 6 步）。
-4. **J2 的處理方式**：建議先只做 J1。J2 等 §4.1 的待確認項目完成後再做。
-5. **官方資料是否修正 J1 的預估金額**：建議不修正（§4.5）。官方金額是稅前、入帳日未知、只涵蓋三週，混用會讓預估更難解釋。
+4. **J2 的處理方式**：建議先只做 J1。J2 等 §4.1 最後的待確認項目完成後再做。
+5. **官方資料是否修正 J1 的預估金額**：建議不修正（§4.5）。官方金額是稅前、入帳日未知、只涵蓋三、四週，混用會讓預估更難解釋。
+6. **上櫃資料的取得方式**：建議沿用現有的 Apps Script 中繼，由 Worker 主動向中繼要資料（§4.4）。
+   - 另一個做法是由外部排程（Apps Script 時間觸發器或 GitHub Actions）抓 TPEx，再推給 Worker 的新寫入 API。這需要新增一支對外可寫的 API 與一組 secret，攻擊面較大。
+   - 也可以只支援上市，但上櫃 ETF（例如債券 ETF）很常見，不建議。
