@@ -928,14 +928,10 @@ export interface AuthStatusResponse {
   authenticated: boolean;
   user?: AuthUser;
   pinEnabled?: boolean;
-  /** v2.53.0 (Pkg H1): non-reversible PIN version derived from pin_salt */
+  /** v2.53.0 (Pkg H1/H2): non-reversible PIN version derived from pin_salt */
   pinId?: string | null;
-  /** v2.53.0 (Pkg H1): monotonic server revision of PIN state */
+  /** v2.53.0 (Pkg H1/H2): monotonic server revision of PIN state */
   pinRev?: number;
-  /** @deprecated H1 compat for old tabs; removed in H2 */
-  pinSalt?: string | null;
-  /** @deprecated H1 compat for old tabs; removed in H2 */
-  pinHash?: string | null;
   passkeyCount?: number;
   passkeys?: CachedPasskeyDto[];
   /** H1: security events of the last 30 days (e.g. password reset with an admin-issued code) */

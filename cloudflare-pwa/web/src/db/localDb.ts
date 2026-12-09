@@ -167,9 +167,6 @@ export function createDefaultLocalMeta(): LocalMeta {
     pinLocal: null,
     offlinePinEnabled: true,
     pinRev: null,
-    legacyPinState: null,
-    pinSalt: null,
-    pinHash: null,
   };
 }
 

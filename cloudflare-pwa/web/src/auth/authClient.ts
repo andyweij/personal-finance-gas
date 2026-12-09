@@ -333,8 +333,12 @@ export async function savePinConfig(
   expectedUserId?: string
 ): Promise<SavePinConfigResponse> {
   const headers = expectedUserId
-    ? { 'content-type': 'application/json', 'x-expected-user': expectedUserId }
-    : authedHeaders({ 'content-type': 'application/json' });
+    ? {
+        'content-type': 'application/json',
+        'x-expected-user': expectedUserId,
+        'x-client-version': APP_VERSION,
+      }
+    : authedHeaders({ 'content-type': 'application/json', 'x-client-version': APP_VERSION });
   const res = await fetch('/api/auth/pin', {
     method: 'POST',
     credentials: 'same-origin',

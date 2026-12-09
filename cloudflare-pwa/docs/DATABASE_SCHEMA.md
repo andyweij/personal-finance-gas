@@ -1,10 +1,10 @@
-# 資料庫 Schema 設計架構（v2.54.0 / D1 Schema `0039`）
+# 資料庫 Schema 設計架構（v2.55.0 / D1 Schema `0039`）
 
 > **系統架構**：Cloudflare D1（SQLite）雲端主資料庫 ＋ 瀏覽器 IndexedDB 離線優先快取（`LocalFinanceDB`）
 >
 > **最新 Migration**：[`0039_ledger_budget_scope.sql`](../migrations/0039_ledger_budget_scope.sql)
 >
-> **對應版本**：`APP_VERSION = 2.54.0` / `DB_SCHEMA_VERSION = 0039` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
+> **對應版本**：`APP_VERSION = 2.55.0` / `DB_SCHEMA_VERSION = 0039` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
 
 ---
 

@@ -313,6 +313,22 @@ export function createApp() {
     return next();
   });
 
+  // v2.55.0 (Pkg H2): fail closed for clients without >= 2.53.0 x-client-version so legacy clients
+  // (< 2.53.0) cannot overwrite their local pinHash with null and silently disable the lock screen.
+  const rejectLegacyPinClient = (c: AppContext, tag: 'blocked-legacy-status' | 'blocked-legacy-pin') => {
+    const clientVer = (c.req.header('x-client-version') || '').trim();
+    if (isClientVersionAtLeast(clientVer, PIN_VERIFIER_MIN_CLIENT_VERSION)) return null;
+    console.log(`[pin-compat] ${tag}`, { v: clientVer ? clientVer.slice(0, 32) : 'none' });
+    return c.json(
+      {
+        error: 'App 版本過舊，請重新整理或更新至最新版本後再試。',
+        code: 'CLIENT_UPDATE_REQUIRED',
+        minVersion: PIN_VERIFIER_MIN_CLIENT_VERSION,
+      },
+      426
+    );
+  };
+
   // Auth status (public when unauthenticated — NEVER leaks tenant/user/passkey info)
   app.get('/api/auth/status', async (c) => {
     const initialized = await hasAnyUser(c.env.DB);
@@ -340,11 +356,8 @@ export function createApp() {
     const pinId = pinEnabled ? await computePinId(user.pin_salt!) : null;
     const pinRev = Number(user.pin_rev ?? 0);
     if (pinEnabled) {
-      const clientVer = (c.req.header('x-client-version') || '').trim();
-      if (!isClientVersionAtLeast(clientVer, PIN_VERIFIER_MIN_CLIENT_VERSION)) {
-        // v2.53.0 (Pkg H1): observability signal for H2 rollout criterion #2 (no userId / IP / PIN fields)
-        console.log('[pin-compat] legacy-status', { v: clientVer ? clientVer.slice(0, 32) : 'none' });
-      }
+      const rejected = rejectLegacyPinClient(c, 'blocked-legacy-status');
+      if (rejected) return rejected;
     }
 
     return c.json({
@@ -354,10 +367,6 @@ export function createApp() {
       pinEnabled,
       pinId,
       pinRev,
-      /** @deprecated H1 compat for old tabs; removed in H2 */
-      pinSalt: user.pin_enabled === 1 ? user.pin_salt : null,
-      /** @deprecated H1 compat for old tabs; removed in H2 */
-      pinHash: user.pin_enabled === 1 ? user.pin_hash : null,
       passkeyCount: passkeyRows.results.length,
       passkeys: passkeyRows.results.map((p) => ({
         id: p.credential_id,
@@ -681,6 +690,8 @@ export function createApp() {
 
   app.post('/api/auth/pin', requireAuth, async (c) => {
     try {
+      const rejected = rejectLegacyPinClient(c, 'blocked-legacy-pin');
+      if (rejected) return rejected;
       const user = c.get('authUser');
       // M2: changing / disabling the PIN checks the current PIN — limit guesses
       const limit = await checkRateLimit(c.env.DB, `pin:${user.id}`);

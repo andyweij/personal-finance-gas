@@ -1511,8 +1511,6 @@ try {
                   length: 4,
                   failCount: 0,
                 },
-                pinSalt: null,
-                pinHash: null,
               },
               'meta'
             );

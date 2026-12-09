@@ -405,10 +405,6 @@ export interface ConfigurePinResult {
   pinEnabled: boolean;
   pinId: string | null;
   pinRev: number;
-  /** @deprecated H1 compat for old tabs; removed in H2 */
-  pinSalt: string | null;
-  /** @deprecated H1 compat for old tabs; removed in H2 */
-  pinHash: string | null;
 }
 
 export async function configureUserPin(
@@ -444,8 +440,6 @@ export async function configureUserPin(
       pinEnabled: false,
       pinId: null,
       pinRev: Number(updated?.pin_rev ?? Number(user.pin_rev ?? 0) + 1),
-      pinSalt: null,
-      pinHash: null,
     };
   }
 
@@ -471,8 +465,6 @@ export async function configureUserPin(
     pinEnabled: true,
     pinId,
     pinRev: Number(updated?.pin_rev ?? Number(user.pin_rev ?? 0) + 1),
-    pinSalt,
-    pinHash,
   };
 }
 

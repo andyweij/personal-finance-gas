@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.54.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.55.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0039';
@@ -10,7 +10,10 @@ export const DB_SCHEMA_VERSION = '0039';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.55.0：PIN 鎖安全性升級完成（Pkg H2）：伺服器 `/api/auth/status` 與 `POST /api/auth/pin` 正式停止下發 `pinSalt`／`pinHash`，徹底杜絕伺服器 PIN 雜湊透過 API 外流；缺少或低於 v2.53.0 版本標頭的裝置呼叫 `POST /api/auth/pin`（含未重整的 v2.53.0 分頁）及已啟用 PIN 時呼叫 `/api/auth/status` 會改回傳 426 要求更新，避免舊版清空本機鎖定。注意：舊版收到 `/api/auth/status` 的 426 會被視為離線而不會顯示更新提示，更新前仍沿用本機舊 PIN 快取且收不到安全通知（如管理員重設碼通知），請重新整理至新版。新版首次連線取得狀態即立即清除本機殘留的舊雜湊，若尚未以 PIN 解鎖建立本機驗證值便立即離線，須待下次連線驗證一次 PIN（或改用 Face ID／主密碼）後恢復離線解鎖。不需要資料庫遷移。',
+
   'v2.54.0：每個帳本可以各自設定「計入預算的支出」（訂閱扣款、固定支出、稅金與大額）；在帳本設定取消「沿用主帳本」即可分開設定，未設定的帳本維持沿用主帳本，數字與之前相同。需執行資料庫遷移 0039。',
+
   'v2.53.0：PIN 鎖安全性升級（Pkg H1）：新增伺服器端 PIN 驗證端點（與變更 PIN 共用每帳號 5 次／15 分鐘限速），改以每台裝置各自產生的隨機鹽與 600,000 次 PBKDF2 本機驗證值提供離線解鎖（連續錯 10 次自動清除），安全設定新增「這台裝置可離線用 PIN 解鎖」開關並清楚說明 PIN 鎖不加密本機資料；每台裝置第一次在新版解鎖時，連線狀態下需輸入 PIN 並按「解鎖」確認一次（之後輸入到正確位數即自動解鎖）。需執行資料庫遷移 0038。',
 
   'v2.52.0：新增「異常與漲價留意」（100% 本機離線偵測，不推播、不上傳）：自動辨識疑似重複記帳（含跨帳本重複電子發票）、固定費用漲價／變動、日常花費分類暴增（已設子預算的分類不重複提醒，含月初保護）與大額單筆支出；顯示於簡潔版首頁與經典版總覽頂部，點擊直達對應流水帳明細，重複項目支援選刪其中一筆（含樂觀鎖與權限檢查），忽略清單與規則開關皆獨立存於本機。不需要資料庫遷移。',
