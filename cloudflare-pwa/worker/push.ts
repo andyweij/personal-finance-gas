@@ -29,7 +29,7 @@ import {
   type PushPrefs,
 } from '../shared/pushNotifications';
 import { countD1Queries } from './d1Budget';
-import { normalizeMarketTicker } from './market';
+import { taiwanStockCode } from '../shared/dividendSchedule';
 import {
   mapAppSettingsRow, mapAssetRow, mapCashFlowRow, mapInstallmentPlanRow, mapRecurringRow,
   mapSavingsAdjustmentRow, mapSinkingRow, mapStockTransactionRow,
@@ -292,11 +292,11 @@ function exDividendHoldings(
   const transactions = txRows.map(mapStockTransactionRow);
   const byCode = new Map<string, { name: string; shares: number }>();
   for (const asset of assets) {
-    const norm = normalizeMarketTicker(asset.ticker, { subCategory: asset.subCategory, currency: asset.currency });
-    if (norm?.market !== 'TW') continue;
-    const entry = byCode.get(norm.code) || { name: asset.itemName, shares: 0 };
+    const code = taiwanStockCode(asset.ticker, { subCategory: asset.subCategory, currency: asset.currency });
+    if (!code) continue;
+    const entry = byCode.get(code) || { name: asset.itemName, shares: 0 };
     entry.shares += computeAssetEffectiveShares(asset, transactions);
-    byCode.set(norm.code, entry);
+    byCode.set(code, entry);
   }
   return exDates.flatMap((row) => {
     const held = byCode.get(row.code);

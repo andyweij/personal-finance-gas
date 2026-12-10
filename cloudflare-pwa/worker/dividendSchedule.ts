@@ -4,10 +4,10 @@
  */
 import { addDaysYmd } from '../shared/dates';
 import {
-  classifyDividendSchedule, parseDividendSchedule, UPCOMING_EX_DATE_DAYS,
+  classifyDividendSchedule, parseDividendSchedule, taiwanStockCode, UPCOMING_EX_DATE_DAYS,
   type DividendScheduleParseResult, type DividendScheduleSource, type UpcomingExDateResponse,
 } from '../shared/dividendSchedule';
-import { normalizeMarketTicker, type FetchLike, type TwseMisProxyConfig } from './market';
+import type { FetchLike, TwseMisProxyConfig } from './market';
 
 export const TWSE_EXRIGHT_URL = 'https://openapi.twse.com.tw/v1/exchangeReport/TWT48U_ALL';
 export const TPEX_PROXY_DATASET = 'tpex_exright_prepost';
@@ -119,11 +119,19 @@ export interface UpcomingExDate {
   cashPerShare: number | null;
 }
 
-/** 讀取指定代號、日期區間內的除息預告。代號依 SQLite 變數上限分批，一般只需 1 個查詢。 */
+/** 單一查詢最多放幾個代號（D1 綁定變數上限 100，扣掉兩個日期） */
+export const MAX_CODES_PER_QUERY = 90;
+
+/** 讀取指定代號、日期區間內的除息預告（1 個查詢）。 */
 export async function readUpcomingExDates(
   db: D1Database, codes: string[], fromYmd: string, throughYmd: string
 ): Promise<UpcomingExDate[]> {
-  const unique = [...new Set(codes)].slice(0, 90);
+  // SQLite 單一查詢的綁定變數有上限（D1 為 100），扣掉兩個日期後最多放 90 個代號；超過的部分不查並記一行警告
+  const all = [...new Set(codes)];
+  const unique = all.slice(0, MAX_CODES_PER_QUERY);
+  if (all.length > unique.length) {
+    console.warn(`[dividend-schedule] ${all.length} codes held; only the first ${MAX_CODES_PER_QUERY} are checked`);
+  }
   if (!unique.length) return [];
   const rows = await db.prepare(
     `SELECT code, ex_date, source, cash_per_share FROM dividend_schedule
@@ -144,8 +152,8 @@ export async function readHeldTaiwanCodes(db: D1Database, userId: string): Promi
   ).bind(userId).all<{ ticker: string; sub_category: string | null; currency: string | null }>();
   const codes = new Set<string>();
   for (const r of rows.results || []) {
-    const norm = normalizeMarketTicker(r.ticker, { subCategory: r.sub_category, currency: r.currency });
-    if (norm?.market === 'TW') codes.add(norm.code);
+    const code = taiwanStockCode(r.ticker, { subCategory: r.sub_category, currency: r.currency });
+    if (code) codes.add(code);
   }
   return [...codes];
 }
