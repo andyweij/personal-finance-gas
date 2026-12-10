@@ -134,6 +134,8 @@ export default defineConfig(({ mode }) => ({
       output: {
         onlyExplicitManualChunks: true,
         manualChunks(id) {
+          // Pkg K（SDD_stocks_tab_split.md §1 第 4 點）：持股頁拆出的子模組與只給持股頁用的試算，一律留在 chunk-stocks
+          if (/\/web\/src\/ui\/stocks\/[^/]+\.ts$/.test(id) || /\/shared\/stockForms\.ts$/.test(id)) return 'chunk-stocks';
           const name = /\/web\/src\/ui\/([^/]+)\.ts$/.exec(id)?.[1];
           return Object.keys(LAZY_CHUNKS).find((chunk) => name && LAZY_CHUNKS[chunk].includes(name));
         },
