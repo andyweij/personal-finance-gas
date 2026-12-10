@@ -1,6 +1,7 @@
 import { DEFAULT_BUDGET_SCOPE } from '../../../shared/budget';
 import { normalizeTaxProfile } from '../../../shared/dividendTax';
 import { normalizeInsurancePolicies } from '../../../shared/insurance';
+import { normalizeMonthCloseState } from '../../../shared/monthClose';
 import {
   DEFAULT_EMERGENCY_MONTHS,
   DEFAULT_LEDGER_ID,
@@ -77,6 +78,7 @@ export function createEmptySnapshot(): FinanceSnapshot {
       categoryRules: [],
       taxProfile: {},
       insurancePolicies: [],
+      monthClose: { closes: {} },
       budgetScope: { ...DEFAULT_BUDGET_SCOPE },
       updatedAt: '',
     },
@@ -794,6 +796,7 @@ export class LocalFinanceDB {
                   : [],
                 taxProfile: normalizeTaxProfile(raw.settings.taxProfile),
                 insurancePolicies: normalizeInsurancePolicies(raw.settings.insurancePolicies),
+                monthClose: normalizeMonthCloseState(raw.settings.monthClose),
                 enabledCurrencies: Array.isArray(raw.settings.enabledCurrencies)
                   ? raw.settings.enabledCurrencies
                   : ['TWD', 'USD'],

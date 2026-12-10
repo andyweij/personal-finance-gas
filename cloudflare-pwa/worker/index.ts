@@ -59,6 +59,7 @@ import {
 } from './sharedLedgers';
 import {
   runMonthEndSnapshotD1,
+  getTaiwanDateParts,
   runMonthlyRecurringD1,
   runScheduledAutomation,
   setAppTimeZone,
@@ -1019,7 +1020,30 @@ export function createApp() {
     const user = c.get('authUser');
     const mismatch = checkExpectedUserMismatch(c.req.header('x-expected-user'), user.id);
     if (mismatch) return c.json(mismatch, 409);
-    const result = await runMonthEndSnapshotD1(c.env.DB, user.id);
+    // v2.60.0 (Pkg G §6.2): 選填 expectedYearMonth（月結精靈）。用與快照相同的台灣時間基準先比對，
+    // 不符時回報月份不符、不寫入快照；省略時行為與之前完全相同。
+    const body = (await c.req.json().catch(() => null)) as { expectedYearMonth?: unknown } | null;
+    const expected = body && typeof body === 'object' ? body.expectedYearMonth : undefined;
+    const now = new Date();
+    if (expected !== undefined && expected !== null) {
+      if (typeof expected !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(expected)) {
+        return c.json({ ok: false, error: 'expectedYearMonth 格式須為 YYYY-MM。' }, 400);
+      }
+      const actual = getTaiwanDateParts(now).yearMonth;
+      if (actual !== expected) {
+        return c.json(
+          {
+            ok: false,
+            code: 'month_mismatch',
+            yearMonth: actual,
+            expectedYearMonth: expected,
+            error: `目前已是 ${actual}，與月結的 ${expected} 不符，未寫入快照。`,
+          },
+          409
+        );
+      }
+    }
+    const result = await runMonthEndSnapshotD1(c.env.DB, user.id, now);
     return c.json({ ok: true, ...result });
   });
 

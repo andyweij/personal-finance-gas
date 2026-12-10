@@ -4,6 +4,7 @@ import { isEmptyCategoryBudgets, normalizeCategoryBudgets, validateCategoryBudge
 import { normalizeProjectBudgets, validateProjectBudgetsInput } from '../shared/projectTags';
 import { isEmptyTaxProfile, normalizeTaxProfile, validateTaxProfileInput } from '../shared/dividendTax';
 import { normalizeInsurancePolicies, validateInsurancePoliciesInput } from '../shared/insurance';
+import { isEmptyMonthCloseState, normalizeMonthCloseState, validateMonthCloseStateInput } from '../shared/monthClose';
 import { normalizeCardPerks } from '../shared/cardPerks';
 import { MEMO_MAX_PER_USER, normalizeMemoColor, normalizeMemoLinks, normalizeMemoTags, validateMemoInput } from '../shared/memo';
 import { createEmptyCashSplitState, isEmptyCashSplitState, normalizeCashSplitState } from '../shared/cashSplit';
@@ -154,6 +155,7 @@ export function mapAppSettingsRow(row: Record<string, unknown>): AppSettings {
     categoryRules: normalizeCategoryRules(row.category_rules_json),
     taxProfile: normalizeTaxProfile(row.tax_profile_json),
     insurancePolicies: normalizeInsurancePolicies(row.insurance_policies_json),
+    monthClose: normalizeMonthCloseState(row.month_close_json),
     updatedAt: String(row.updated_at),
     version: Number(row.version ?? 1),
   };
@@ -326,6 +328,7 @@ async function ensureAppSettingsWithRow(
       categoryRules: [],
       taxProfile: {},
       insurancePolicies: [],
+      monthClose: { closes: {} },
       updatedAt: nowIso,
       version: 1,
     },
@@ -1514,6 +1517,11 @@ async function applySingleMutation(
             validateInsurancePoliciesInput(p.insurancePolicies, { enabledCurrencies, existing: existingInsurance })
           )
         : existingInsurance;
+    // v2.60.0 (0040, Pkg G §6.4): 月結紀錄；舊版客戶端未送欄位時保留伺服器上的值（+0 D1 查詢）
+    const monthClose =
+      p.monthClose !== undefined
+        ? runValidation(() => validateMonthCloseStateInput(p.monthClose))
+        : normalizeMonthCloseState(existing.monthClose);
     const optionalSettingCols: Array<{
       col: string;
       hasNonDefaultPayload: boolean;
@@ -1594,6 +1602,12 @@ async function applySingleMutation(
         hasNonDefaultPayload: p.insurancePolicies !== undefined && insurancePolicies.length > 0,
         value: JSON.stringify(insurancePolicies),
         label: '保單',
+      },
+      {
+        col: 'month_close_json',
+        hasNonDefaultPayload: p.monthClose !== undefined && !isEmptyMonthCloseState(monthClose),
+        value: JSON.stringify(monthClose),
+        label: '月結紀錄',
       },
     ];
     const extraCols: string[] = [];
@@ -4740,6 +4754,9 @@ export async function importFullSnapshot(
     const insurancePolicies = normalizeInsurancePolicies(
       data.settings.insurancePolicies ?? (mode === 'replace' ? [] : currentSettings.insurancePolicies)
     );
+    const monthClose = normalizeMonthCloseState(
+      data.settings.monthClose ?? (mode === 'replace' ? { closes: {} } : currentSettings.monthClose)
+    );
     const fxRates = normalizeFxRates(
       data.settings.fxRates ?? (mode === 'replace' ? { USD: fxForImport } : currentSettings.fxRates),
       fxForImport
@@ -4832,6 +4849,12 @@ export async function importFullSnapshot(
         hasNonDefaultPayload: data.settings.insurancePolicies !== undefined && insurancePolicies.length > 0,
         value: JSON.stringify(insurancePolicies),
         label: '保單',
+      },
+      {
+        col: 'month_close_json',
+        hasNonDefaultPayload: data.settings.monthClose !== undefined && !isEmptyMonthCloseState(monthClose),
+        value: JSON.stringify(monthClose),
+        label: '月結紀錄',
       },
     ];
     const importExtraCols: string[] = [];

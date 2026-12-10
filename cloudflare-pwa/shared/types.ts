@@ -80,6 +80,8 @@ export interface AppSettings {
   taxProfile?: TaxProfile;
   /** v2.59.0 (0040, Pkg F §5.1): 保單（最多 50 張）；未設定 = 空陣列 */
   insurancePolicies?: InsurancePolicy[];
+  /** v2.60.0 (0040, Pkg G §6.4): 月結紀錄（最近 24 個月）；未設定 = { closes: {} } */
+  monthClose?: import('./monthClose').MonthCloseState;
   updatedAt: string;
   version?: number;
 }
