@@ -24,20 +24,22 @@ import { previousYearMonth, todayInTimeZone, ymdInTimeZone } from '../../../shar
 import { detectInsights } from '../../../shared/insights';
 import {
   MONTH_CLOSE_STEPS,
+  monthCloseMode,
+  monthCloseMonthLabel,
+  monthCloseTargetMonth,
+  normalizeMonthCloseState,
+  type MonthCloseProgress,
+  type MonthCloseRecord,
+} from '../../../shared/monthClose';
+import {
   countMonthClosePending,
   evaluateSnapshotReadiness,
   isMonthCloseProgressFresh,
   listOtherCategoryLogs,
   listStaleManualAssets,
   monthCloseDiffEntry,
-  monthCloseMode,
-  monthCloseMonthLabel,
-  monthCloseTargetMonth,
-  normalizeMonthCloseState,
   previousMonthClose,
-  type MonthCloseProgress,
-  type MonthCloseRecord,
-} from '../../../shared/monthClose';
+} from '../../../shared/monthCloseWizard';
 import type { AssetItem } from '../../../shared/types';
 import { openAiHealthCheck } from './aiHealthCard';
 import { isAiQuickEntryReady } from './aiUi';

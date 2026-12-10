@@ -11,20 +11,22 @@ import { todayInTimeZone } from '../shared/dates';
 import {
   MONTH_CLOSE_DIFF_ITEM_NAME,
   MONTH_CLOSE_KEEP,
+  monthCloseMode,
+  monthCloseTargetMonth,
+  normalizeMonthCloseProgress,
+  normalizeMonthCloseState,
+  upsertMonthClose,
+  validateMonthCloseStateInput,
+  type MonthCloseRecord,
+} from '../shared/monthClose';
+import {
   countMonthClosePending,
   evaluateSnapshotReadiness,
   isMonthCloseProgressFresh,
   listStaleManualAssets,
   monthCloseDiffEntry,
-  monthCloseMode,
-  monthCloseTargetMonth,
-  normalizeMonthCloseProgress,
-  normalizeMonthCloseState,
   previousMonthClose,
-  upsertMonthClose,
-  validateMonthCloseStateInput,
-  type MonthCloseRecord,
-} from '../shared/monthClose';
+} from '../shared/monthCloseWizard';
 import type { AssetItem, CashFlowLog, InsurancePolicy, SyncMutation } from '../shared/types';
 import { createApp } from '../worker/index';
 import { exportFullSnapshot, importFullSnapshot, processSyncRequest } from '../worker/sync';
