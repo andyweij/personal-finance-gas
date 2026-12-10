@@ -212,11 +212,12 @@ export function renderDividendCalendarCard(ctx: UiContext, container: HTMLElemen
   kpiRow.className = 'nw-detail-grid tnum';
   const avgLabel =
     cal.averageMonthsCount < 12 ? `月均被動收入（前${cal.averageMonthsCount}月）` : '月均被動收入（全年）';
-  const kpis: Array<[string, string, string]> = [
-    ['累計配息總額（已入帳）', fmtMoney(cal.annualTotalTwd, masked), cal.annualTotalTwd > 0 ? 'pos' : ''],
-    ...(cal.projectedCount > 0
-      ? [['含預估', fmtMoney(cal.annualWithProjectedTwd, masked), 'inv'] as [string, string, string]]
-      : []),
+  // 維持 3 格：含預估的合計以小字放在「累計配息總額」那一格，避免手機寬度擠成兩列
+  const kpis: Array<[string, string, string, string?]> = [
+    [
+      '累計配息總額', fmtMoney(cal.annualTotalTwd, masked), cal.annualTotalTwd > 0 ? 'pos' : '',
+      cal.projectedCount > 0 ? `含預估 ${fmtMoney(cal.annualWithProjectedTwd, masked)}` : undefined,
+    ],
     [avgLabel, fmtMoney(cal.monthlyAverageTwd, masked), 'inv'],
     [
       '月均消費覆蓋率',
@@ -228,7 +229,7 @@ export function renderDividendCalendarCard(ctx: UiContext, container: HTMLElemen
       cal.expenseCoveragePct !== null && cal.expenseCoveragePct >= 10 ? 'pos' : '',
     ],
   ];
-  for (const [k, v, cls] of kpis) {
+  for (const [k, v, cls, note] of kpis) {
     const cell = document.createElement('div');
     cell.className = 'nw-detail-cell';
     const kl = document.createElement('span');
@@ -239,6 +240,13 @@ export function renderDividendCalendarCard(ctx: UiContext, container: HTMLElemen
     vl.textContent = v;
     cell.appendChild(kl);
     cell.appendChild(vl);
+    if (note) {
+      const nl = document.createElement('span');
+      nl.className = 'muted';
+      nl.style.cssText = 'display:block;font-size:11px;margin-top:2px';
+      nl.textContent = note;
+      cell.appendChild(nl);
+    }
     kpiRow.appendChild(cell);
   }
   container.appendChild(kpiRow);
@@ -320,8 +328,16 @@ export function renderDividendCalendarCard(ctx: UiContext, container: HTMLElemen
   dTitle.textContent = `${cal.year} 年 ${selBucket.month} 月配息明細`;
   const dSum = document.createElement('strong');
   dSum.style.color = selBucket.totalTwd > 0 ? 'var(--pos)' : 'var(--text-muted)';
-  dSum.textContent = fmtMoney(selBucket.totalTwd, masked)
-    + (selBucket.projectedTotalTwd > 0 ? `（預估 +${fmtMoney(selBucket.projectedTotalTwd, masked)}）` : '');
+  dSum.style.textAlign = 'right';
+  dSum.textContent = fmtMoney(selBucket.totalTwd, masked);
+  if (selBucket.projectedTotalTwd > 0) {
+    // 預估另起一行小字，手機寬度下標題與金額才不會被折斷
+    const projectedSum = document.createElement('span');
+    projectedSum.className = 'muted';
+    projectedSum.style.cssText = 'display:block;font-size:11px;font-weight:500';
+    projectedSum.textContent = `預估 +${fmtMoney(selBucket.projectedTotalTwd, masked)}`;
+    dSum.appendChild(projectedSum);
+  }
   const hasProjected = selBucket.projectedItems.length > 0;
   dHead.appendChild(dTitle);
   dHead.appendChild(dSum);
