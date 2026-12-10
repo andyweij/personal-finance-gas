@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { normalizeMarketTicker } from '../worker/market';
 import { classifyDividendSchedule, parseDividendSchedule, rocDateToYmd, taiwanStockCode } from '../shared/dividendSchedule';
 
 const TODAY = '2026-12-09';
@@ -91,14 +92,34 @@ describe('parseDividendSchedule', () => {
   });
 });
 
-describe('taiwanStockCode', () => {
-  it('支援 .TW／.TWO 與前綴，非台股代號回傳 null', () => {
+describe('taiwanStockCode（前後端共用的台股代號規則）', () => {
+  it('支援 .TW／.TWO 與 TPE:／TWSE:／TW:／TPEX:／TWO:／OTC: 前綴，非台股回傳 null', () => {
     expect(taiwanStockCode('2330')).toBe('2330');
     expect(taiwanStockCode(' 6488.two ')).toBe('6488');
     expect(taiwanStockCode('TPEX:00687B')).toBe('00687B');
+    expect(taiwanStockCode('TPE:2330')).toBe('2330');
+    expect(taiwanStockCode('TW:0056')).toBe('0056');
     expect(taiwanStockCode('0050.TW')).toBe('0050');
     expect(taiwanStockCode('VOO')).toBeNull();
     expect(taiwanStockCode('BRK.B')).toBeNull();
     expect(taiwanStockCode('')).toBeNull();
+  });
+
+  it('參考子分類與幣別提示：美股或其他幣別的純數字代號不當成台股', () => {
+    expect(taiwanStockCode('2330', { subCategory: '台股', currency: 'TWD' })).toBe('2330');
+    expect(taiwanStockCode('1234', { subCategory: '美股/ETF', currency: 'USD' })).toBeNull();
+    expect(taiwanStockCode('0700', { currency: 'HKD' })).toBeNull();
+  });
+
+  it('與 Worker 的 normalizeMarketTicker 對同一批代號的結果相同', () => {
+    const tickers = ['2330', '2330.TW', '6488.TWO', 'TPE:2330', 'TWSE:0050', 'TW:0056', 'TPEX:00679B', 'OTC:6488',
+      'VOO', 'NASDAQ:AAPL', 'BRK.B', '7203.T', '0700'];
+    const hints = [undefined, { subCategory: '台股', currency: 'TWD' }, { subCategory: '美股/ETF', currency: 'USD' }, { currency: 'HKD' }];
+    for (const ticker of tickers) {
+      for (const hint of hints) {
+        const norm = normalizeMarketTicker(ticker, hint);
+        expect(taiwanStockCode(ticker, hint), `${ticker} ${JSON.stringify(hint)}`).toBe(norm?.market === 'TW' ? norm.code : null);
+      }
+    }
   });
 });

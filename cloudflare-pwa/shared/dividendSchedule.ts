@@ -1,3 +1,5 @@
+import { normalizeMarketTicker, type TickerHint } from './marketTicker';
+
 /** Pkg J2 §4.3: 官方除權息預告（TWSE OpenAPI TWT48U_ALL、TPEx tpex_exright_prepost）的解析。純函式。 */
 
 export type DividendScheduleSource = 'twse' | 'tpex';
@@ -97,12 +99,14 @@ export interface UpcomingExDateResponse {
   holdsTaiwanStocks: boolean;
 }
 
-/** 資產的 ticker 轉成不含 .TW／.TWO 的台股代號；非台股回傳 null。與 worker 的 normalizeMarketTicker 一致。 */
+/** 「近期除息」查詢的天數 */
 export const UPCOMING_EX_DATE_DAYS = 30;
 
-/** 台股 ticker（可帶 .TW／.TWO 或 TWSE:／TPEX:／TWO:／OTC:／TSE: 前綴）轉成代號；不是台股代號回傳 null。 */
-export function taiwanStockCode(ticker: unknown): string | null {
-  const cleaned = String(ticker ?? '').trim().toUpperCase()
-    .replace(/^(?:TWSE|TSE|TPEX|TWO|OTC):/, '').replace(/\.(?:TW|TWO)$/, '');
-  return /^[0-9]{4,6}[A-Z]?$/.test(cleaned) ? cleaned : null;
+/**
+ * 資產的 ticker 轉成不含 .TW／.TWO 與前綴的台股代號；不是台股回傳 null。
+ * 前端與 Worker 都用這個函式（內部即 normalizeMarketTicker），確保兩邊對同一檔持股的判斷一致。
+ */
+export function taiwanStockCode(ticker: unknown, hint?: TickerHint): string | null {
+  const norm = normalizeMarketTicker(String(ticker ?? ''), hint);
+  return norm?.market === 'TW' ? norm.code : null;
 }

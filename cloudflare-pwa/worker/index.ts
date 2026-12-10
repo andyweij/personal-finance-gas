@@ -1278,6 +1278,9 @@ export function createApp() {
   // Pkg J2: 使用者持有的台股在未來 30 天的除息預告（唯讀；代號由伺服器依帳號的持股決定，不經網址參數）
   app.get('/api/dividend-schedule', requireAuth, async (c) => {
     const user = c.get('authUser');
+    // 其他分頁切換帳號後，這個分頁不應拿到另一個帳號的持股結果
+    const mismatch = checkExpectedUserMismatch(c.req.header('x-expected-user'), user.id);
+    if (mismatch) return c.json(mismatch, 409);
     return c.json(await loadUpcomingExDatesForUser(c.env.DB, user.id, todayInTimeZone(c.env.APP_TIMEZONE?.trim() || undefined)));
   });
 

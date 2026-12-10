@@ -5,6 +5,7 @@ import {
 import { todayInTimeZone } from '../../../shared/dates';
 import { addYearsYmd, projectDividends } from '../../../shared/dividendForecast';
 import { taiwanStockCode, type UpcomingExDateResponse } from '../../../shared/dividendSchedule';
+import type { AssetItem } from '../../../shared/types';
 import { fmtMoney, fmtPct, fmtRaw } from './helpers';
 import { getActiveLedgers } from './ledgerUi';
 import type { UiContext } from './state';
@@ -32,7 +33,9 @@ async function loadUpcomingExDates(userKey: string): Promise<UpcomingExDateRespo
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
   exDateInflight ??= (async () => {
     try {
-      const res = await fetch('/api/dividend-schedule', { credentials: 'same-origin' });
+      // 帶上這個分頁登入的帳號；其他分頁切換帳號時伺服器回 409，這裡不顯示
+      const headers: Record<string, string> = userKey ? { 'x-expected-user': userKey } : {};
+      const res = await fetch('/api/dividend-schedule', { credentials: 'same-origin', headers });
       if (!res.ok) return null;
       const data = (await res.json()) as UpcomingExDateResponse;
       if (!Array.isArray(data?.items)) return null;
@@ -50,12 +53,16 @@ async function loadUpcomingExDates(userKey: string): Promise<UpcomingExDateRespo
 function fillUpcomingExDates(ctx: UiContext, box: HTMLElement, data: UpcomingExDateResponse): void {
   const snap = ctx.engine.getSnapshot();
   const masked = ctx.state.masked;
-  const assets = snap.assetItems.filter((a) => isStockAsset(a) && !!taiwanStockCode(a.ticker));
-  const nameOf = (code: string) => assets.find((a) => taiwanStockCode(a.ticker) === code)?.itemName || code;
+  // 與伺服器用同一個 taiwanStockCode（含子分類與幣別提示）比對代號
+  const codeOf = (a: AssetItem) => taiwanStockCode(a.ticker, { subCategory: a.subCategory, currency: a.currency });
+  const assets = snap.assetItems.filter((a) => isStockAsset(a) && !!codeOf(a));
+  const nameOf = (code: string) => assets.find((a) => codeOf(a) === code)?.itemName || code;
   const sharesOf = (code: string) => assets
-    .filter((a) => taiwanStockCode(a.ticker) === code)
+    .filter((a) => codeOf(a) === code)
     .reduce((sum, a) => sum + computeAssetEffectiveShares(a, snap.stockTransactions || []), 0);
+  // 只有管理員能設定 Worker secret：設定說明只給管理員，一般成員只說明暫時無法取得
   const missingTpex = data.holdsTaiwanStocks && !data.tpexDataPresent;
+  const isAdmin = ctx.state.currentUser?.role === 'admin';
   const items = data.items.filter((item) => sharesOf(item.code) > 0);
   box.replaceChildren();
   if (!items.length && !missingTpex) {
@@ -105,13 +112,17 @@ function fillUpcomingExDates(ctx: UiContext, box: HTMLElement, data: UpcomingExD
     const note = document.createElement('div');
     note.className = 'muted';
     note.style.cssText = 'font-size:11px;margin-top:6px';
-    note.append('上櫃股票的除息資料需要設定證交所轉接服務，');
-    const link = document.createElement('a');
-    link.href = PROXY_DOC_URL;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    link.textContent = '查看設定說明';
-    note.appendChild(link);
+    if (isAdmin) {
+      note.append('上櫃股票的除息資料需要設定證交所轉接服務，');
+      const link = document.createElement('a');
+      link.href = PROXY_DOC_URL;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = '查看設定說明';
+      note.appendChild(link);
+    } else {
+      note.textContent = '上櫃股票的除息資料暫時無法取得。';
+    }
     box.appendChild(note);
   }
 }

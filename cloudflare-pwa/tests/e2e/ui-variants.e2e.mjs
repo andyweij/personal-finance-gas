@@ -736,7 +736,10 @@ async function checkDividendForecast(page, variant) {
       card.includes('含預估') && card.includes('預估') && card.includes('1,234') && card.includes('僅供參考'), card);
     check(`${variant}: 近期除息 lists the held stock only, with an estimate and the 上櫃 note`,
       card.includes('近期除息') && card.includes('股利測試股') && card.includes('每股 2 元（稅前）') && card.includes('2,000')
-      && !card.includes('1101') && card.includes('上櫃股票的除息資料需要設定證交所轉接服務'), card);
+      && !card.includes('1101') && card.includes('上櫃股票的除息資料'), card);
+    // 只有管理員能設定 Worker secret。這個 e2e 沒有登入（不是管理員），所以只顯示「暫時無法取得」，沒有設定說明連結
+    check(`${variant}: 上櫃說明不對一般成員顯示設定連結`,
+      card.includes('上櫃股票的除息資料暫時無法取得') && (await page.locator('#stocksDividendCard a', { hasText: '查看設定說明' }).count()) === 0, card);
     check(`${variant}: 配息月曆 draws a projected bar`, (await page.locator('#stocksDividendCard .div-bar-fill-projected').count()) > 0);
   } finally {
     await page.unroute('**/api/dividend-schedule');
