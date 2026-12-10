@@ -36,7 +36,7 @@ import {
 import { normalizeEnabledCurrencies } from '../../../shared/validation';
 import type { AssetItem, InsurancePolicy, PolicyStatus, PolicyType, PremiumCycle } from '../../../shared/types';
 import { openCashFlowEditModal } from './cashflowEditUi';
-import { fmtMoney, fmtRaw, openModal, showToast } from './helpers';
+import { bindSubmit, fmtMoney, fmtRaw, openModal, showToast } from './helpers';
 import { getActiveLedgers } from './ledgerUi';
 import type { UiContext } from './state';
 
@@ -176,7 +176,7 @@ export function openInsuranceModal(ctx: UiContext): void {
     const nextText = upcoming[0]
       ? `${upcoming[0].p.name}・${upcoming[0].next.date.slice(5).replace('-', '/')}（${daysUntil(today, upcoming[0].next.date)} 天後）`
       : '—';
-    put(root, 
+    put(root,
       h('div', { className: 'ins-summary' }, [
         h('div', { className: 'ins-summary-tile' }, [
           h('div', { className: 'muted', text: '有效保單' }),
@@ -206,14 +206,14 @@ export function openInsuranceModal(ctx: UiContext): void {
       const bar = h('div', { className: 'ins-cal-bar' });
       bar.style.height = `${total > 0 ? Math.max(6, Math.round((total / maxMonth) * 100)) : 0}%`;
       put(track, bar);
-      put(col, 
+      put(col,
         h('div', { className: 'ins-cal-count muted tnum', text: m.items.length ? String(m.items.length) : '' }),
         track,
         h('div', { className: 'ins-cal-label muted', text: String(m.month) })
       );
       put(bars, col);
     }
-    put(root, 
+    put(root,
       h('div', { className: 'card compact ins-section' }, [
         h('div', { className: 'ins-section-title', text: `${year} 年繳費日曆` }),
         bars,
@@ -236,7 +236,7 @@ export function openInsuranceModal(ctx: UiContext): void {
       }
       go({ kind: 'edit', policyId: null });
     }, 'insuranceAddBtn');
-    put(root, 
+    put(root,
       h('div', { className: 'ins-toolbar' }, [
         addBtn,
         h('div', { className: 'ins-filters' }, [statusSel, typeSel, insuredSel]),
@@ -286,7 +286,7 @@ export function openInsuranceModal(ctx: UiContext): void {
     card.dataset.policyId = p.id;
 
     const meta = [p.insurer, POLICY_TYPE_LABELS[p.policyType], p.policyNoMasked].filter(Boolean).join('・');
-    put(card, 
+    put(card,
       h('div', { className: 'ins-card-head' }, [
         h('span', { className: 'ins-card-icon', text: POLICY_TYPE_ICONS[p.policyType] }),
         h('div', { className: 'ins-card-title' }, [
@@ -318,7 +318,7 @@ export function openInsuranceModal(ctx: UiContext): void {
     put(card, dl);
 
     if (looksPaidUp(p, today)) {
-      put(card, 
+      put(card,
         h('div', { className: 'ins-paidup-hint' }, [
           h('span', { text: '依繳費年期推算已繳完所有期數，已繳清？' }),
           button('標示為已繳清', 'btn-tinted', () => {
@@ -436,7 +436,7 @@ export function openInsuranceModal(ctx: UiContext): void {
     }
 
     const row = (...nodes: HTMLDivElement[]) => h('div', { className: 'ins-form-row' }, nodes);
-    put(form, 
+    put(form,
       field('保單名稱 *', nameInp),
       row(field('保險公司', insurerInp), field('類型', typeSel)),
       row(field('被保險人', insuredInp), field('保單號碼（後 4 碼）', policyNoInp)),
@@ -458,10 +458,8 @@ export function openInsuranceModal(ctx: UiContext): void {
     ]);
     put(form, actions);
 
-    let saving = false;
-    form.addEventListener('submit', (e) => {
+    bindSubmit(form, async (e) => {
       e.preventDefault();
-      if (saving) return;
       const policyNo = policyNoInp.value.trim();
       const draft: Record<string, unknown> = {
         id: existing?.id || crypto.randomUUID(),
@@ -489,11 +487,7 @@ export function openInsuranceModal(ctx: UiContext): void {
       const next = existing
         ? current.map((p) => (p.id === existing.id ? (draft as unknown as InsurancePolicy) : p))
         : [...current, draft as unknown as InsurancePolicy];
-      saving = true;
-      void save(next, existing ? '已更新保單' : '已新增保單').then((ok) => {
-        saving = false;
-        if (ok) go({ kind: 'list' });
-      });
+      if (await save(next, existing ? '已更新保單' : '已新增保單')) go({ kind: 'list' });
     });
     window.setTimeout(() => nameInp.focus(), 0);
   }
@@ -549,7 +543,7 @@ export function openInsuranceModal(ctx: UiContext): void {
     noteInp.maxLength = 200;
     const existingBox = h('div', { className: 'ins-existing', id: 'insRecExisting' });
 
-    put(form, 
+    put(form,
       h('div', { className: 'muted ins-hint', text: `類型「${CASHFLOW_TYPES.TAX_LARGE}」・分類「${INSURANCE_PREMIUM_CATEGORY}」・幣別 ${p.currency}${sinkingValid ? '・連結大額攤提' : ''}` }),
       field('期別（原定繳費日）', periodSel),
       existingBox,
@@ -567,7 +561,7 @@ export function openInsuranceModal(ctx: UiContext): void {
       existingBox.replaceChildren();
       submitBtn.disabled = Boolean(log);
       if (!log) return;
-      put(existingBox, 
+      put(existingBox,
         h('div', { text: `這一期已在「${ledgerNames.get(log.ledgerId || 'default') || '其他帳本'}」記錄（${log.date}，${fmtRaw(log.amount, log.currency, ctx.state.masked)}）。` }),
         button('開啟這筆紀錄', 'btn-tinted', () => openCashFlowEditModal(ctx, log))
       );
@@ -578,10 +572,8 @@ export function openInsuranceModal(ctx: UiContext): void {
     });
     refreshExisting();
 
-    let saving = false;
-    form.addEventListener('submit', (e) => {
+    bindSubmit(form, async (e) => {
       e.preventDefault();
-      if (saving) return;
       const due = periodSel.value;
       const amount = Number(amountInp.value);
       if (!dateInp.value || !Number.isFinite(amount) || amount <= 0) {
@@ -596,28 +588,26 @@ export function openInsuranceModal(ctx: UiContext): void {
         showToast(err instanceof Error ? err.message : '無法產生紀錄 ID', 'error');
         return;
       }
-      saving = true;
-      void ctx.engine.addCashFlow({
-        date: dateInp.value,
-        type: CASHFLOW_TYPES.TAX_LARGE,
-        category: INSURANCE_PREMIUM_CATEGORY,
-        itemName: itemInp.value.trim() || `${p.name} 保費`,
-        amount,
-        currency: p.currency,
-        note: noteInp.value.trim(),
-        sinkingItemId: sinkingValid ? p.linkedSinkingId : null,
-        linkedAccountId: accountSel.value || null,
-        ledgerId,
-      }, { id }).then((created) => {
+      try {
+        const created = await ctx.engine.addCashFlow({
+          date: dateInp.value,
+          type: CASHFLOW_TYPES.TAX_LARGE,
+          category: INSURANCE_PREMIUM_CATEGORY,
+          itemName: itemInp.value.trim() || `${p.name} 保費`,
+          amount,
+          currency: p.currency,
+          note: noteInp.value.trim(),
+          sinkingItemId: sinkingValid ? p.linkedSinkingId : null,
+          linkedAccountId: accountSel.value || null,
+          ledgerId,
+        }, { id });
         ctx.scheduleSync();
         ctx.renderAll();
         showToast(`已記錄保費：${created.itemName}（${fmtMoney(created.twdAmount, ctx.state.masked)}）`, 'success');
         go({ kind: 'list' });
-      }).catch((err: unknown) => {
+      } catch (err) {
         showToast(err instanceof Error ? err.message : '寫入失敗', 'error');
-      }).finally(() => {
-        saving = false;
-      });
+      }
     });
   }
 
