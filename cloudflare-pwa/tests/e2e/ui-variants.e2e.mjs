@@ -745,6 +745,173 @@ async function checkDividendForecast(page, variant) {
   }
 }
 
+// Pkg K0（SDD_stocks_tab_split.md §2）：持股頁各視窗的 e2e 安全網，拆分 stocksTab.ts 前後行為必須一致
+async function checkStocksTab(page, variant) {
+  const classic = variant === 'classic';
+  const HOLD = 'k0-stock';
+  const WATCH = 'k0-watch';
+  const editSnapshot = (mode) => page.evaluate(async ({ m, hold, watch }) => {
+    const stamp = new Date().toISOString();
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('personal-finance-pwa-db');
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => resolve(request.result);
+    });
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction('kv', 'readwrite');
+      const store = transaction.objectStore('kv');
+      const get = store.get('snapshot');
+      get.onsuccess = () => {
+        const snap = get.result;
+        const assets = (snap.assetItems || []).filter((item) => item.id !== hold && item.id !== watch);
+        const txs = (snap.stockTransactions || []).filter((tx) => tx.assetId !== hold && tx.assetId !== watch);
+        const base = { ledgerId: 'default', majorType: '資產', subCategory: '台股', liquidity: '高流動', currency: 'TWD',
+          updateMode: '手動快照', note: '', createdAt: stamp, updatedAt: stamp };
+        store.put({
+          ...snap,
+          assetItems: m === 'add' ? [...assets,
+            { ...base, id: hold, itemName: 'K0測試股', ticker: '9998', quantityOrAmount: 1000, unitPrice: 120, costBasis: 100000 },
+            { ...base, id: watch, itemName: 'K0觀察股', ticker: '9997', quantityOrAmount: 0, unitPrice: 50, isWatchlist: true },
+          ] : assets,
+          stockTransactions: txs,
+        }, 'snapshot');
+      };
+      transaction.oncomplete = () => { db.close(); resolve(); };
+      transaction.onabort = () => { db.close(); reject(transaction.error); };
+    });
+    localStorage.setItem('finance_masked', '0');
+    localStorage.setItem('finance_stock_card_mode', 'list');
+  }, { m: mode, hold: HOLD, watch: WATCH });
+  const reload = async () => {
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.addStyleTag({ content: '#authScreen,#lockScreen,.loading-bar{display:none!important}' });
+  };
+  const modalText = async () => (await page.textContent('#modalBody')) || '';
+  const modalTitle = async () => (await page.textContent('#modalTitle')) || '';
+  const modal = page.locator('#modalBody');
+  const card = () => page.locator('#stocksPortfolioList .stock-card').filter({ hasText: 'K0測試股' });
+  const closeModalNow = async () => {
+    if (await isOpen(page, 'modalBackdrop')) await page.click('#closeModalBtn');
+    await page.waitForTimeout(150);
+  };
+
+  await editSnapshot('add');
+  try {
+    await reload();
+    await page.click(classic ? '#bottomNav [data-tab="stocks"]' : '#simpleNav [data-simple-tab="stocks"]');
+    await card().waitFor({ state: 'visible' });
+
+    // 1. 持股卡片
+    const cardText = (await card().textContent()) || '';
+    check(`${variant}: K0 holding card shows name, shares and market value`,
+      cardText.includes('K0測試股') && cardText.includes('持有 1,000 股') && cardText.includes('120,000'), cardText);
+
+    // 2. 翻牌
+    await page.click('#stockCardModeToggle [data-card-mode="flip"]');
+    const scene = page.locator('#stocksPortfolioList .stock-flip-scene').filter({ hasText: 'K0測試股' });
+    await scene.waitFor({ state: 'visible' });
+    await scene.locator('.stock-flip-front').click();
+    await page.waitForTimeout(150);
+    const flipped = await scene.locator('.stock-flip-inner').evaluate((n) => n.classList.contains('is-flipped'));
+    const backText = (await scene.locator('.stock-flip-back').textContent()) || '';
+    await scene.locator('.stock-flip-back .flip-top-row').click();
+    await page.waitForTimeout(150);
+    const unflipped = await scene.locator('.stock-flip-inner').evaluate((n) => !n.classList.contains('is-flipped'));
+    check(`${variant}: K0 flip card turns over to the metrics and back`,
+      flipped && backText.includes('配息扣成本') && unflipped, backText);
+    await page.click('#stockCardModeToggle [data-card-mode="list"]');
+    await card().waitFor({ state: 'visible' });
+
+    // 3. 買進（單價模式）
+    await card().getByRole('button', { name: '+ 加碼' }).click();
+    await modal.getByRole('button', { name: '輸入每股成交價（如 39）' }).click();
+    await page.fill('#trShares', '100');
+    await page.fill('#trAmount', '110');
+    const buyPreview = (await modal.locator('.stock-live-preview').filter({ hasText: '總投入' }).textContent()) || '';
+    check(`${variant}: K0 buy preview shows shares after buying and the new average`,
+      buyPreview.includes('買後持有 1,100 股') && buyPreview.includes('新均價 100.91/股'), buyPreview);
+    await modal.getByRole('button', { name: '確認加碼並累算成本' }).click();
+    await page.waitForTimeout(300);
+    check(`${variant}: K0 buy updates the card to 1,100 shares`,
+      !(await isOpen(page, 'modalBackdrop')) && ((await card().textContent()) || '').includes('持有 1,100 股'),
+      (await card().textContent()) || '');
+
+    // 4. 賣出（單價模式，超賣警告，不送出）
+    await card().getByRole('button', { name: '賣出' }).click();
+    await modal.getByRole('button', { name: '輸入每股賣出價' }).click();
+    await page.fill('#trAmount', '130');
+    await page.fill('#trShares', '2000');
+    const warn = modal.locator('.stock-warn-box');
+    const oversellWarn = await warn.isVisible() && ((await warn.textContent()) || '').includes('超過目前持有股數');
+    await page.fill('#trShares', '100');
+    const sellPreview = (await modal.locator('.stock-live-preview').filter({ hasText: '實拿' }).textContent()) || '';
+    check(`${variant}: K0 sell warns on overselling, then previews realized P&L`,
+      oversellWarn && !(await warn.isVisible()) && sellPreview.includes('預估本次已實現損益'), sellPreview);
+    await closeModalNow();
+
+    // 5. 配息：現金（有成本 → 回本試算）與股票配股
+    await card().getByRole('button', { name: '配息/配股' }).click();
+    await page.fill('#dvCashVal', '5000');
+    const divPreview = modal.locator('.stock-live-preview').last();
+    const cashText = (await divPreview.textContent()) || '';
+    await modal.getByRole('button', { name: '📈 股票配股（增股數）' }).click();
+    const stockEmpty = (await divPreview.textContent()) || '';
+    await page.fill('#dvStockVal', '50');
+    const stockText = (await divPreview.textContent()) || '';
+    check(`${variant}: K0 cash dividend previews cost recovery`,
+      cashText.includes('實領 NT$ 5,000 → 未回本成本') && cashText.includes('（回本'), cashText);
+    check(`${variant}: K0 stock dividend previews the new share count`,
+      stockEmpty.includes('股票配股會增加持有股數') && stockText.includes('配得 +50 股 → 總股數 1,100 → 1,150 股'),
+      `${stockEmpty} | ${stockText}`);
+    await closeModalNow();
+
+    // 6. 交易歷史
+    await card().getByRole('button', { name: '明細 (1)' }).click();
+    const history = await modalText();
+    check(`${variant}: K0 history lists the buy`, history.includes('買入加碼') && history.includes('+100 股'), history);
+
+    // 7. 編輯持股：成本單位切成每股均價
+    await modal.getByRole('button', { name: '編輯期初/設定' }).click();
+    await modal.getByRole('button', { name: '輸入總投入成本（如 39000）' }).click();
+    await modal.getByRole('button', { name: '輸入每股均價（如 39）' }).click();
+    const costPreview = (await modal.locator('.stock-live-preview').filter({ hasText: '換算' }).textContent()) || '';
+    check(`${variant}: K0 baseline modal converts the per-share cost`,
+      (await modalTitle()).includes('K0測試股') && (await page.inputValue('#stCostVal')) === '100'
+      && costPreview.includes('總成本 NT$ 100,000'), costPreview);
+    await closeModalNow();
+
+    // 8. 觀察清單編輯
+    await page.click('#stocksSubtabBar [data-stocks-sub="watchlist"]');
+    const watchCard = page.locator('#stocksWatchlistList .stock-card').filter({ hasText: 'K0觀察股' });
+    await watchCard.getByRole('button', { name: '編輯' }).click();
+    check(`${variant}: K0 watchlist edit modal`,
+      (await modalTitle()) === '編輯觀察標的 · K0觀察股' && (await page.inputValue('#wlTicker')) === '9997'
+      && (await page.inputValue('#wlName')) === 'K0觀察股', await modalTitle());
+    await closeModalNow();
+    await page.click('#stocksSubtabBar [data-stocks-sub="holdings"]');
+    await card().waitFor({ state: 'visible' });
+
+    // 9. 快速分類 → 分類管理 → 完成
+    await card().locator('.stock-cat-btn').click();
+    const pickerTitle = await modalTitle();
+    await modal.getByRole('button', { name: '管理所有分類與批次設定持股' }).click();
+    const managerTitle = await modalTitle();
+    await modal.getByRole('button', { name: '完成並檢視「持股分類」圖表' }).click();
+    await page.waitForTimeout(200);
+    check(`${variant}: K0 category picker and manager open, 完成 closes and re-renders`,
+      pickerTitle === '設定持股分類 · K0測試股' && managerTitle === '持股分類管理與快速標記'
+      && !(await isOpen(page, 'modalBackdrop')) && await card().isVisible(), `${pickerTitle} | ${managerTitle}`);
+
+    // 10. 手機寬度沒有水平捲軸
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    check(`${variant}: K0 stocks tab has no horizontal scroll`, overflow <= 0, String(overflow));
+  } finally {
+    await closeModalNow();
+    await editSnapshot('remove');
+    await reload();
+  }
+}
+
 // v2.35.0: 現金與活存頁 — from 資產 and from a forecast warning; list → detail → back, no horizontal scroll on phones
 async function checkCashAccounts(page, variant) {
   const classic = variant === 'classic';
@@ -1372,6 +1539,7 @@ try {
     await checkLedgerViews(page, 'classic');
     await checkCashflowForecast(context, page, 'classic');
     await checkDividendForecast(page, 'classic');
+    await checkStocksTab(page, 'classic');
     await checkCashAccounts(page, 'classic');
     await checkFxConvert(page, 'classic');
     await checkAiAccountChoice(page, 'classic');
@@ -1527,6 +1695,7 @@ try {
     await checkLedgerViews(page, 'simple');
     await checkCashflowForecast(context, page, 'simple');
     await checkDividendForecast(page, 'simple');
+    await checkStocksTab(page, 'simple');
     await checkCashAccounts(page, 'simple');
     await checkFxConvert(page, 'simple');
     await checkAiAccountChoice(page, 'simple');
