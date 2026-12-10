@@ -297,6 +297,9 @@ describe('Pkg F insurance_policies_json 同步與備份', () => {
     const id = insurancePremiumRecordId(DEFAULT_LEDGER_ID, POLICY_UUID, '2027-03-15');
     await expect(engineA.addCashFlow(payload, { id: 'random-123' })).rejects.toThrow(/ID 格式無效/);
     await expect(engineA.addCashFlow(payload, { id: `ins-00000000-${'a'.repeat(50)}-20270315` })).rejects.toThrow(/ID 格式無效/);
+    // id 的帳本雜湊與實際寫入的帳本不符 → 拒絕（不可把其他帳本的 id 寫進這個帳本）
+    await expect(engineA.addCashFlow(payload, { id: insurancePremiumRecordId(LEDGER_UUID, POLICY_UUID, '2027-03-15') }))
+      .rejects.toThrow(/帳本不符/);
     const created = await engineA.addCashFlow(payload, { id });
     expect(created.id).toBe(id);
     await expect(engineA.addCashFlow(payload, { id })).rejects.toThrow(/已經記錄過/);

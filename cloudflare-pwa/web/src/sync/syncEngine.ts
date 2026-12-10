@@ -14,7 +14,9 @@ import {
 } from '../../../shared/dividendTax';
 import {
   isInsurancePremiumRecordId,
+  ledgerHash8,
   normalizeInsurancePolicies,
+  parseInsurancePremiumRecordId,
   validateInsurancePoliciesInput,
 } from '../../../shared/insurance';
 import { normalizeCashSplitState, type CashSplitState } from '../../../shared/cashSplit';
@@ -1687,6 +1689,10 @@ export class SyncEngine {
       const requested = String(options.id);
       if (!requested.startsWith('ins-') || requested.length > 64 || !isInsurancePremiumRecordId(requested)) {
         throw new Error('指定的紀錄 ID 格式無效（只接受保費期別 ID），未寫入。');
+      }
+      // §5.3：id 必須綁定實際寫入的帳本，避免把 A 帳本的 id 寫進 B 帳本而觸發 SL-5
+      if (parseInsurancePremiumRecordId(requested)!.ledgerHash !== ledgerHash8(validated.ledgerId || DEFAULT_LEDGER_ID)) {
+        throw new Error('紀錄 ID 與寫入的帳本不符，未寫入。');
       }
       if (this.isLedgerReadOnly(validated.ledgerId)) {
         throw new Error('這個共同帳本是僅檢視權限，無法寫入。');

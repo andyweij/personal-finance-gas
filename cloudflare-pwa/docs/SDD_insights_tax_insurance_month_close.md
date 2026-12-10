@@ -386,6 +386,8 @@ insurancePremiumRecordId(ledgerId, policyId, dueYmd) = `ins-${ledgerHash8(ledger
 - **連結 id 的存在檢查只在客戶端**：`SyncEngine.saveInsurancePolicies` 以本機快照清空不存在的連結；伺服器只驗證格式（+0 D1 查詢）。
 - **幣別檢查**：同一張保單沿用原本的幣別時，即使該幣別之後被停用也接受，避免停用幣別後所有設定都無法儲存。
 - **推播**：已入帳的期別（伺服器推播已讀取的「稅金與大額」流水帳中的 `ins-` 紀錄）不再提醒。
+  - **已知限制**：推播排程只讀主帳本的「稅金與大額」流水帳與刷卡流水帳（沿用既有查詢，+0 D1 查詢）。某期保費記在其他帳本（例如共同帳本）且不是刷卡時，排程看不到這筆紀錄，繳費前仍會提醒。結果只是多一則提醒，不影響現金流或任何金額計算。
+- **引擎層帳本檢查**：`SyncEngine.addCashFlow(payload, { id })` 除了格式，也比對 id 內的帳本雜湊與 `ledgerHash8(payload.ledgerId)`，不符時拒絕，避免其他呼叫端把 A 帳本的 id 寫進 B 帳本。
 
 ---
 
