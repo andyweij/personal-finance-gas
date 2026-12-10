@@ -21,6 +21,7 @@ import { openCardPickerModal } from './cardPickerEntry';
 import { openCategoryRulesModal } from './categoryRulesEntry';
 import { openDividendTaxModal } from './dividendTaxEntry';
 import { openInsuranceModal } from './insuranceEntry';
+import { openMonthCloseWizard } from './monthCloseEntry';
 import { openEinvoiceImportModal } from './einvoiceImportEntry';
 import { buildProjectSummaries } from '../../../shared/projectTags';
 import { buildSubscriptionRadar } from '../../../shared/subscriptionRadar';
@@ -60,6 +61,7 @@ const MORE_ACTIONS: Record<MoreEntryId, (ctx: UiContext) => void> = {
   category_rules: (ctx) => openCategoryRulesModal(ctx),
   dividend_tax: (ctx) => openDividendTaxModal(ctx),
   insurance: (ctx) => openInsuranceModal(ctx),
+  month_close: (ctx) => openMonthCloseWizard(ctx),
   budget_settings: (ctx) => scrollToSection(ctx, 'overview', 'budgetForm'),
   goals: (ctx) => scrollToSection(ctx, 'overview', 'overviewGoalsCard'),
   splits: (ctx) => scrollToSection(ctx, 'assets', 'assetsSplitsCard'),

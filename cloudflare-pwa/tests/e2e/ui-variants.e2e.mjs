@@ -1898,6 +1898,145 @@ try {
   }
   await checkInsuranceModal('classic');
   await checkInsuranceModal('simple');
+
+  // v2.60.0 (Pkg G): 月結對帳精靈——兩個版本走完 6 步；離線時不呼叫快照；明確略過快照後可完成並標記；
+  // 中途關閉可保留進度；隱私遮罩開啟時金額遮蔽
+  async function checkMonthClose(variant) {
+    const { context, page, errors } = await openApp(browser, variant);
+    let snapshotCalls = 0;
+    await page.route('**/api/automation/snapshot', (route) => {
+      snapshotCalls++;
+      return route.fulfill({ status: 500, json: { error: 'should not be called' } });
+    });
+    const masked = variant === 'simple';
+    try {
+      // 台灣時間 2026-12-27 10:00（月結時間窗內，目標月份 = 本月）
+      await page.clock.setFixedTime(new Date('2026-12-27T02:00:00.000Z'));
+      await page.evaluate(async (maskOn) => {
+        const stamp = new Date().toISOString();
+        const request = indexedDB.open('personal-finance-pwa-db');
+        await new Promise((resolve, reject) => {
+          request.onerror = () => reject(request.error);
+          request.onsuccess = () => {
+            const db = request.result;
+            const tx = db.transaction('kv', 'readwrite');
+            const store = tx.objectStore('kv');
+            const snapshot = store.get('snapshot');
+            snapshot.onsuccess = () => {
+              const base = { ledgerId: 'default', ticker: '', note: '', unitPrice: 1, createdAt: '2026-01-01T00:00:00.000Z' };
+              store.put({
+                ...snapshot.result,
+                assetItems: [
+                  { ...base, id: 'mc-bank', itemName: '月結測試活存', majorType: '資產', subCategory: '活存', liquidity: '高流動',
+                    isLinkedSavings: true, isDefaultSavings: true, currency: 'TWD', quantityOrAmount: 10000, updateMode: '手動快照',
+                    balanceAnchorDate: '2026-12-01', balanceAnchorAt: '2026-12-01T00:00:00.000Z', updatedAt: stamp },
+                  { ...base, id: 'mc-card', itemName: '月結測試信用卡', majorType: '負債', subCategory: '信用卡', liquidity: '負債',
+                    isCreditCard: true, creditBillingDay: 15, creditDueDay: 1, currency: 'TWD', quantityOrAmount: 0, updateMode: '手動快照',
+                    balanceAnchorDate: '2026-12-01', balanceAnchorAt: '2026-12-01T00:00:00.000Z', updatedAt: stamp },
+                  { ...base, id: 'mc-fund', itemName: '月結測試基金', majorType: '資產', subCategory: '中信基金', liquidity: '中流動',
+                    currency: 'TWD', quantityOrAmount: 1000, updateMode: '手動快照', updatedAt: '2026-10-01T00:00:00.000Z' },
+                ],
+                cashflowLogs: [{
+                  id: 'mc-other', date: '2026-12-10', yearMonth: '2026-12', type: '日常花費', category: '其他', itemName: '雜支',
+                  amount: 500, currency: 'TWD', fxRate: 1, twdAmount: 500, source: '手動輸入', note: '', linkedAccountId: 'mc-bank',
+                  ledgerId: 'default', createdAt: stamp, updatedAt: stamp,
+                }],
+                savingsAdjustments: [], installmentPlans: [], sinkingItems: [], recurringItems: [],
+              }, 'snapshot');
+            };
+            tx.oncomplete = () => { db.close(); resolve(); };
+            tx.onabort = () => { db.close(); reject(tx.error); };
+          };
+        });
+        localStorage.setItem('finance_masked', maskOn ? '1' : '0');
+      }, masked);
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.addStyleTag({ content: '#authScreen,#lockScreen,.loading-bar{display:none!important}' });
+      await page.waitForTimeout(300);
+
+      const entryId = variant === 'classic' ? 'openMonthCloseBtn' : 'homeMonthCloseBtn';
+      const openEntry = async () => {
+        if (variant === 'classic') await page.click('#bottomNav .nav-btn[data-tab="assets"]');
+        else await page.click('#simpleNav [data-simple-tab="home"]');
+        await page.waitForTimeout(150);
+        await page.click(`#${entryId}`);
+        await page.locator('#monthCloseModalContent').waitFor({ state: 'visible', timeout: 5000 });
+      };
+      if (variant === 'simple') await page.click('#simpleNav [data-simple-tab="home"]');
+      else await page.click('#bottomNav .nav-btn[data-tab="assets"]');
+      await page.waitForTimeout(150);
+      check(`${variant}: Pkg G entry shows 12 月月結`, (await isVisible(page, entryId)) && ((await page.textContent(`#${entryId}`)) || '').includes('12 月月結'));
+      await openEntry();
+
+      // 步驟 1：分類「其他」1 筆
+      check(`${variant}: Pkg G step 1 counts 其他`, ((await page.textContent('#monthCloseStep1')) || '').includes('1 筆'));
+      await page.click('#monthCloseNextBtn');
+
+      // 中途關閉 → 保留進度 → 再打開從第 2 步接續（只在經典版測一次）
+      if (variant === 'classic') {
+        page.once('dialog', (d) => d.accept());
+        await page.click('#closeModalBtn');
+        await page.waitForTimeout(300);
+        await openEntry();
+        check('classic: Pkg G resumes saved progress at step 2', (await isVisible(page, 'monthCloseStep2')) && ((await page.textContent('#monthCloseModalContent')) || '').includes('接續'));
+      }
+
+      // 步驟 2：活存推算 9,500，實際 9,200 → 補記差額
+      const bank = page.locator('#monthCloseStep2 [data-account-id="mc-bank"]');
+      const bankText = (await bank.textContent()) || '';
+      check(`${variant}: Pkg G savings amount ${masked ? 'masked' : 'shown'}`, masked ? bankText.includes('•••') && !bankText.includes('9,500') : bankText.includes('9,500'), bankText);
+      await bank.locator('input[data-role="actual"]').fill('9200');
+      await bank.locator('[data-action="compare"]').click();
+      await bank.locator('[data-action="record-diff"]').click();
+      await page.locator('#monthCloseStep2 [data-account-id="mc-bank"] .mc-done').waitFor({ state: 'visible', timeout: 3000 });
+      check(`${variant}: Pkg G diff recorded`, ((await bank.textContent()) || '').includes('已補記差額'));
+      await page.click('#monthCloseNextBtn');
+
+      // 步驟 3：信用卡未繳 0 → 一致
+      const card = page.locator('#monthCloseStep3 [data-account-id="mc-card"]');
+      await card.locator('input[data-role="actual"]').fill('0');
+      await card.locator('[data-action="compare"]').click();
+      check(`${variant}: Pkg G card matches`, ((await page.textContent('#monthCloseStep3')) || '').includes('與實際一致'));
+      await page.click('#monthCloseNextBtn');
+
+      // 步驟 4：超過 25 天的手動資產
+      const fund = page.locator('#monthCloseStep4 [data-asset-id="mc-fund"]');
+      check(`${variant}: Pkg G stale asset listed`, (await fund.count()) === 1);
+      await fund.locator('input[data-role="value"]').fill('1200');
+      await fund.locator('[data-action="update-asset"]').click();
+      await page.locator('#monthCloseStep4 [data-asset-id="mc-fund"] .mc-done').waitFor({ state: 'visible', timeout: 3000 });
+      await page.click('#monthCloseNextBtn');
+
+      // 步驟 5：本月回顧
+      check(`${variant}: Pkg G review stats`, await isVisible(page, 'monthCloseReviewStats'));
+      const reviewText = (await page.textContent('#monthCloseReviewStats')) || '';
+      if (masked) check('simple: Pkg G review masks amounts', reviewText.includes('•••'), reviewText);
+      await page.click('#monthCloseNextBtn');
+
+      // 步驟 6：離線 → 變更尚未確認，不呼叫快照；完成按鈕停用直到明確略過
+      check(`${variant}: Pkg G finish disabled before snapshot`, await page.isDisabled('#monthCloseFinishBtn'));
+      await page.click('#monthCloseSnapshotBtn');
+      await page.locator('#monthCloseSnapshotStatus').waitFor({ state: 'visible', timeout: 5000 });
+      await page.waitForFunction(() => !document.getElementById('monthCloseSnapshotBtn')?.hasAttribute('disabled'), null, { timeout: 8000 });
+      const status = (await page.textContent('#monthCloseSnapshotStatus')) || '';
+      check(`${variant}: Pkg G snapshot blocked with a reason`, /同步|尚未|離線/.test(status) && status.includes('保留'), status);
+      check(`${variant}: Pkg G snapshot API not called while unsynced`, snapshotCalls === 0, String(snapshotCalls));
+      await page.click('#monthCloseSkipSnapshotBtn');
+      await page.click('#monthCloseFinishBtn');
+      await page.locator('#monthCloseSummary').waitFor({ state: 'visible', timeout: 3000 });
+      const summary = (await page.textContent('#monthCloseSummary')) || '';
+      check(`${variant}: Pkg G summary`, summary.includes('校準帳戶：2 個') && summary.includes('更新資產：1 項') && summary.includes('更新快照'), summary);
+      check(`${variant}: Pkg G summary diff ${masked ? 'masked' : 'shown'}`, masked ? summary.includes('•••') : summary.includes('300'), summary);
+      await page.click('#monthCloseDoneBtn');
+      await page.waitForTimeout(200);
+      check(`${variant}: Pkg G entry marked closed`, ((await page.textContent(`#${entryId}`)) || '').includes('已月結'));
+      check(`${variant}: Pkg G no page errors`, errors.length === 0, errors.join(' | '));
+    } finally {
+      await context.close();
+    }
+  }
+  await checkMonthClose('classic');
+  await checkMonthClose('simple');
 } finally {
   await browser.close();
   server.close();

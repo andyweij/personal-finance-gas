@@ -74,6 +74,7 @@ const FIELD_LABELS: Record<string, string> = {
   categoryRules: '自動分類規則',
   taxProfile: '股利稅務設定',
   insurancePolicies: '保單',
+  monthClose: '月結紀錄',
   cashSplit: '現金分配計算機',
   stockCategory: '持股分類',
   sortOrder: '排序順序',

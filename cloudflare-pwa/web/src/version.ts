@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.59.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.60.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0041';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0041';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.60.0：新增「月結對帳精靈」（Pkg G）：每月 25 日到次月 5 日，簡潔版首頁出現「🧾 X 月月結」（完成後顯示「✅ X 月已月結」），經典版在「資產負債」頁頂部、簡潔版也可從「更多 → 每月自動化」進入。6 個步驟、每步可略過：待確認項目（分類「其他」的流水帳、同步衝突與被拒）、活存與信用卡對帳（有差額時可「補記差額」為「月結對帳差額」流水帳或「直接校準」，都要點選才執行）、更新超過 25 天的手動資產（有連結保單的保價金優先）、本月回顧（異常偵測與收支、儲蓄率比較）、更新本月淨資產快照（確認對帳變更已同步才送出；已跨月底時伺服器拒絕寫入並轉為上月模式）。中途關閉可保留進度 24 小時；月結紀錄保留最近 24 個月並同步；隱私遮罩開啟時金額一律遮蔽。不需要資料庫遷移（沿用 0040 已建立的欄位）。',
+
   'v2.59.0：新增「保單繳費與到期總覽」（Pkg F）：可登記最多 50 張保單（保單號碼只存後 4 碼），自動推算每期繳費日、已繳與總期數及滿期日，提供年繳保費日曆、依被保險人分組的保單卡片與篩選；保單卡片可「記錄這期保費」（預填稅金與大額／保費，同一期只記一次）；尚未記錄的保費列入「未來 30 天預計現金流」並計入活存最低餘額（刷卡保費併入帳單，連結的常態收支或大額攤提不重複列出）；帳單提醒會在繳費日前設定的天數與前 1 天推播（不含金額）。入口：經典版「資產負債 → 其他資產與負債」，簡潔版「更多 → 規劃與工具」。「固定支出」新增「保費」分類。不需要資料庫遷移（沿用 0040 已建立的欄位）。',
 
   'v2.58.4：本機資料庫降版保護與升級提示（Pkg I1）：開啟本機資料時改依資料結構標記判斷，遇到較新版本建立的逐筆儲存格式會在單一交易中安全轉回目前格式（保留尚未同步的變更與鎖定設定，連線後重新下載其餘資料）；遇到無法判定或不認得的格式（例如之後的加密格式）時不讀取、不轉換，畫面說明資料未受影響並提供「重試」；其他分頁以新版程式轉換資料庫時，這個分頁會顯示「請重新整理」的橫幅，不再出現無法操作的錯誤。不需要資料庫遷移。',

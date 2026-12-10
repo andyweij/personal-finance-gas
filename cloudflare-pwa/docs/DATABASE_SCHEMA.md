@@ -1,4 +1,4 @@
-# 資料庫 Schema 設計架構（v2.59.0 / D1 Schema `0041`）
+# 資料庫 Schema 設計架構（v2.60.0 / D1 Schema `0041`）
 
 > **系統架構**：Cloudflare D1（SQLite）雲端主資料庫 ＋ 瀏覽器 IndexedDB 離線優先快取（`LocalFinanceDB`）
 >
@@ -99,7 +99,7 @@ erDiagram
 | `category_rules_json` | `TEXT` | `NOT NULL DEFAULT '[]'` | JSON 陣列，記帳自動分類規則 `[{id,keyword,field,type,category,renameTo?,enabled}]`（最多 100 條、上限 16 KB，純子字串比對，順序即優先序，`0037`，v2.50.0） |
 | `tax_profile_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | JSON 物件，股利稅務試算設定 `{incomeYear?,netIncomeExDividendTwd?,householdNote?,nhiExempt?,includeLedgerIds?}`（`0040`，v2.56.0） |
 | `insurance_policies_json` | `TEXT` | `NOT NULL DEFAULT '[]'` | JSON 陣列，保單繳費與到期總覽資料（`InsurancePolicy[]`，上限 50 張；保單號碼只存後 4 碼。`0040`，v2.56.0 建立欄位，v2.59.0 Pkg F 起同步使用；舊版客戶端未送欄位時保留伺服器上的值） |
-| `month_close_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | JSON 物件，月結對帳紀錄（保留最近 24 個月，預留給 Pkg G，`0040`，v2.56.0 建立欄位） |
+| `month_close_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | JSON 物件 `{ closes: { 'YYYY-MM': { closedAt, reconciledAccounts, diffTwd, updatedAssets, skippedSteps } } }`，月結對帳紀錄（保留最近 24 個月；Pkg G v2.60.0 起使用，`0040`，v2.56.0 建立欄位） |
 
 ---
 

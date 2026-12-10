@@ -19,6 +19,15 @@ import {
   parseInsurancePremiumRecordId,
   validateInsurancePoliciesInput,
 } from '../../../shared/insurance';
+import {
+  mutationRecordKey,
+  normalizeMonthCloseProgress,
+  normalizeMonthCloseState,
+  upsertMonthClose,
+  type MonthCloseProgress,
+  type MonthCloseRecord,
+  type MonthCloseState,
+} from '../../../shared/monthClose';
 import { normalizeCashSplitState, type CashSplitState } from '../../../shared/cashSplit';
 import { compareMemos, memoDisplayTitle, validateMemoInput } from '../../../shared/memo';
 import { mergeTaskToggles } from '../../../shared/memoMarkdown';
@@ -408,6 +417,8 @@ export class SyncEngine {
   private conflicts: SyncConflict[] = [];
   private rejections: SyncRejection[] = [];
   private frozenOutbox: SyncMutation[] = [];
+  /** v2.60.0 (Pkg G): trackMutations() 的收集器 */
+  private mutationTrackers = new Set<{ ids: string[]; keys: string[] }>();
   private status: SyncStatus = {
     state: 'synced',
     pendingCount: 0,
@@ -516,6 +527,7 @@ export class SyncEngine {
       'saveCustomCategories',
       'saveQuickTemplates',
       'saveInsurancePolicies',
+      'saveMonthCloseRecord',
       'saveRecurring',
       'reorderRecurring',
       'deleteRecurring',
@@ -2424,6 +2436,73 @@ export class SyncEngine {
       },
     ]);
     return validated;
+  }
+
+  /**
+   * v2.60.0 (0040, Pkg G §6.4): 寫入（或覆蓋同月）一筆月結紀錄，只保留最近 24 個月（附掛於 app_settings，樂觀鎖同步）。
+   */
+  async saveMonthCloseRecord(ym: string, record: MonthCloseRecord): Promise<MonthCloseState> {
+    const snap = this.snapshot;
+    const next = upsertMonthClose(normalizeMonthCloseState(snap.settings.monthClose), ym, record);
+    const nowIso = new Date().toISOString();
+    const baseVersion = snap.settings.version;
+    const nextSettings: AppSettings = { ...snap.settings, monthClose: next, updatedAt: nowIso };
+    await this.commitAndMaybeSync({ ...snap, settings: nextSettings }, [
+      {
+        mutationId: crypto.randomUUID(),
+        entity: 'settings',
+        op: 'upsert',
+        recordId: '1',
+        clientTimestamp: nowIso,
+        ...(baseVersion !== undefined ? { baseVersion } : {}),
+        payload: { ...nextSettings },
+      },
+    ]);
+    return next;
+  }
+
+  private monthCloseProgressKey(): string {
+    return `monthCloseProgress:${this.expectedUserId || 'local'}`;
+  }
+
+  /** v2.60.0 (Pkg G §6.2): 中途關閉時保留的精靈進度（本機 kv，不同步；24 小時有效由呼叫端判斷） */
+  async getMonthCloseProgress(): Promise<MonthCloseProgress | null> {
+    const raw = await this.db.getKv<unknown>(this.monthCloseProgressKey()).catch(() => null);
+    return normalizeMonthCloseProgress(raw);
+  }
+
+  async saveMonthCloseProgress(progress: MonthCloseProgress): Promise<void> {
+    const normalized = normalizeMonthCloseProgress(progress);
+    if (!normalized) throw new Error('月結進度格式無效。');
+    await this.db.setKv(this.monthCloseProgressKey(), normalized);
+  }
+
+  async clearMonthCloseProgress(): Promise<void> {
+    await this.db.deleteKv(this.monthCloseProgressKey()).catch(() => undefined);
+  }
+
+  /**
+   * v2.60.0 (Pkg G §6.2): 執行 `fn`，並回傳期間成功寫入本機（進入 outbox）的同步變更 mutationId，
+   * 讓月結精靈在請求快照前確認這些變更都已獲伺服器確認。只記錄實際寫入成功的變更（交易失敗、重試前的那次不算）。
+   */
+  async trackMutations<T>(fn: () => Promise<T>): Promise<{ result: T; mutationIds: string[]; recordKeys: string[] }> {
+    const tracker = { ids: [] as string[], keys: [] as string[] };
+    this.mutationTrackers.add(tracker);
+    try {
+      const result = await fn();
+      return { result, mutationIds: tracker.ids.slice(), recordKeys: [...new Set(tracker.keys)] };
+    } finally {
+      this.mutationTrackers.delete(tracker);
+    }
+  }
+
+  /**
+   * v2.60.0 (Pkg G): 目前仍待同步（outbox 與凍結的 outbox）的變更，附上紀錄鍵（`entity:recordId`）。
+   * outbox 會合併同一筆紀錄尚未送出的變更並改用新的 mutationId，所以月結精靈也要以紀錄鍵比對。
+   */
+  async getPendingMutationRefs(): Promise<Array<{ mutationId: string; recordKey: string }>> {
+    const outbox = await this.db.getOutbox();
+    return [...outbox, ...this.frozenOutbox].map((m) => ({ mutationId: m.mutationId, recordKey: mutationRecordKey(m) }));
   }
 
   /** v2.56.0 (0040, Pkg E): 儲存股利稅務試算設定（附掛於 app_settings，樂觀鎖同步） */
@@ -5327,6 +5406,12 @@ export class SyncEngine {
       throw err;
     }
     this.snapshot = nextSnapshot;
+    for (const tracker of this.mutationTrackers) {
+      for (const m of normalizedMutations) {
+        tracker.ids.push(m.mutationId);
+        tracker.keys.push(mutationRecordKey(m));
+      }
+    }
     const outbox = await this.db.getOutbox();
     this.emitSnapshot();
     this.broadcastDbChanged();
@@ -5749,6 +5834,7 @@ export class SyncEngine {
             ...(p.categoryRules !== undefined ? { categoryRules: normalizeCategoryRules(p.categoryRules) } : {}),
             ...(p.taxProfile !== undefined ? { taxProfile: normalizeTaxProfile(p.taxProfile) } : {}),
             ...(p.insurancePolicies !== undefined ? { insurancePolicies: normalizeInsurancePolicies(p.insurancePolicies) } : {}),
+            ...(p.monthClose !== undefined ? { monthClose: normalizeMonthCloseState(p.monthClose) } : {}),
           },
         };
       } else if (pendingMut.op === 'delete') {
@@ -6513,6 +6599,7 @@ export class SyncEngine {
                 ...(p.categoryRules !== undefined ? { categoryRules: normalizeCategoryRules(p.categoryRules) } : {}),
                 ...(p.taxProfile !== undefined ? { taxProfile: normalizeTaxProfile(p.taxProfile) } : {}),
                 ...(p.insurancePolicies !== undefined ? { insurancePolicies: normalizeInsurancePolicies(p.insurancePolicies) } : {}),
+                ...(p.monthClose !== undefined ? { monthClose: normalizeMonthCloseState(p.monthClose) } : {}),
               };
               merged = { ...merged, settings: rebasedSettings };
               if (canRebaseVersion && effectiveServerVersion !== undefined) {
