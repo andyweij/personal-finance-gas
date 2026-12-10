@@ -13,6 +13,7 @@ import {
   MONTH_CLOSE_KEEP,
   monthCloseMode,
   monthCloseTargetMonth,
+  mutationRecordKey,
   normalizeMonthCloseProgress,
   normalizeMonthCloseState,
   upsertMonthClose,
@@ -207,15 +208,25 @@ describe('Pkg G 月結紀錄', () => {
 });
 
 describe('Pkg G 快照前置條件', () => {
-  const base = { mutationIds: ['a', 'b'], syncOk: true, outboxIds: [], conflictIds: [], rejectionIds: [] };
+  const refs = (...ids: string[]) => ids.map((mutationId) => ({ mutationId }));
+  const base = { mutationIds: ['a', 'b'], syncOk: true, outbox: [], conflicts: [], rejections: [] };
   it('全部確認才可快照；失敗、衝突、拒絕、待處理依序回報原因', () => {
     expect(evaluateSnapshotReadiness(base)).toEqual({ ready: true });
     expect(evaluateSnapshotReadiness({ ...base, syncOk: false, syncError: '離線' })).toMatchObject({ ready: false, reason: 'sync_failed', message: '離線' });
-    expect(evaluateSnapshotReadiness({ ...base, conflictIds: ['b'], outboxIds: ['a'] })).toMatchObject({ reason: 'conflict', count: 1 });
-    expect(evaluateSnapshotReadiness({ ...base, rejectionIds: ['a', 'x'] })).toMatchObject({ reason: 'rejected', count: 1 });
-    expect(evaluateSnapshotReadiness({ ...base, outboxIds: ['a', 'b', 'other'] })).toMatchObject({ reason: 'pending', count: 2 });
+    expect(evaluateSnapshotReadiness({ ...base, conflicts: refs('b'), outbox: refs('a') })).toMatchObject({ reason: 'conflict', count: 1 });
+    expect(evaluateSnapshotReadiness({ ...base, rejections: refs('a', 'x') })).toMatchObject({ reason: 'rejected', count: 1 });
+    expect(evaluateSnapshotReadiness({ ...base, outbox: refs('a', 'b', 'other') })).toMatchObject({ reason: 'pending', count: 2 });
     // 與本次精靈無關的待處理變更不影響
-    expect(evaluateSnapshotReadiness({ ...base, outboxIds: ['other'], conflictIds: ['zzz'] })).toEqual({ ready: true });
+    expect(evaluateSnapshotReadiness({ ...base, outbox: refs('other'), conflicts: refs('zzz') })).toEqual({ ready: true });
+  });
+
+  it('outbox 合併後 mutationId 改變：以紀錄鍵比對，仍判定為待處理、衝突或被拒', () => {
+    const tracked = { ...base, mutationIds: ['a'], recordKeys: ['asset:acc-1'] };
+    const merged = [{ mutationId: 'b-merged', recordKey: 'asset:acc-1' }];
+    expect(evaluateSnapshotReadiness({ ...tracked, outbox: merged })).toMatchObject({ reason: 'pending', count: 1 });
+    expect(evaluateSnapshotReadiness({ ...tracked, conflicts: merged })).toMatchObject({ reason: 'conflict' });
+    expect(evaluateSnapshotReadiness({ ...tracked, rejections: merged })).toMatchObject({ reason: 'rejected' });
+    expect(evaluateSnapshotReadiness({ ...tracked, outbox: [{ mutationId: 'c', recordKey: 'asset:other' }] })).toEqual({ ready: true });
   });
 });
 
@@ -241,7 +252,48 @@ async function newEngine(db: D1Database, opts: { online?: () => boolean; fail?: 
   return engine;
 }
 
+async function readiness(engine: SyncEngine, mutationIds: string[], recordKeys: string[] | undefined, result: { ok: boolean; error?: string }) {
+  return evaluateSnapshotReadiness({
+    mutationIds,
+    recordKeys,
+    syncOk: result.ok,
+    syncError: result.error,
+    outbox: await engine.getPendingMutationRefs(),
+    conflicts: engine.getConflicts().map((c) => ({ mutationId: c.mutationId, recordKey: mutationRecordKey(c) })),
+    rejections: engine.getRejections().map((r) => ({ mutationId: r.mutationId, recordKey: mutationRecordKey(r) })),
+  });
+}
+
 describe('Pkg G SyncEngine', () => {
+  it('精靈外對同一筆紀錄再寫一次（outbox 合併、mutationId 改變）且尚未同步：判定為待處理，不是已確認', async () => {
+    const db = createTestD1();
+    let offline = false;
+    const engine = await newEngine(db, { online: () => !offline, fail: () => offline });
+    expect((await engine.syncNow(true)).ok).toBe(true);
+    const account = await engine.saveAsset({
+      itemName: '中信活存', majorType: '資產', updateMode: '手動快照', subCategory: '活存', liquidity: '高流動',
+      quantityOrAmount: 10_000, currency: 'TWD', unitPrice: 1, isLinkedSavings: true,
+    });
+    expect((await engine.syncNow()).ok).toBe(true);
+
+    offline = true;
+    const { mutationIds, recordKeys } = await engine.trackMutations(() => engine.reconcileSavingsAccount(account.id, 9_000, todayInTimeZone()));
+    expect(recordKeys).toEqual([`asset:${account.id}`]);
+    // 精靈外（不追蹤）改同一個帳戶：outbox 合併成一筆，保留新的 mutationId
+    await engine.saveAsset({ ...engine.getSnapshot().assetItems.find((a) => a.id === account.id)!, itemName: '中信活存（改名）' });
+    const pending = await engine.getPendingMutationRefs();
+    expect(pending.map((m) => m.mutationId)).not.toEqual(expect.arrayContaining(mutationIds));
+    expect(pending.map((m) => m.recordKey)).toContain(`asset:${account.id}`);
+
+    // 模擬「syncNow 回 ok，但合併後的變更還沒送出」：只比對 mutationId 會誤判為已確認
+    expect(await readiness(engine, mutationIds, undefined, { ok: true })).toEqual({ ready: true });
+    expect(await readiness(engine, mutationIds, recordKeys, { ok: true })).toMatchObject({ ready: false, reason: 'pending' });
+
+    offline = false;
+    expect((await engine.syncNow()).ok).toBe(true);
+    expect(await readiness(engine, mutationIds, recordKeys, { ok: true })).toEqual({ ready: true });
+  });
+
   it('補記差額後推算餘額等於輸入值；直接校準與既有行為一致；信用卡補記後未繳等於輸入值', async () => {
     const db = createTestD1();
     const engine = await newEngine(db);
@@ -295,34 +347,19 @@ describe('Pkg G SyncEngine', () => {
     const engineA = await newEngine(db, { online: () => !offline, fail: () => offline });
     expect((await engineA.syncNow(true)).ok).toBe(true);
     offline = true;
-    const { mutationIds } = await engineA.trackMutations(async () => {
+    const { mutationIds, recordKeys } = await engineA.trackMutations(async () => {
       await engineA.saveMonthCloseRecord('2026-12', record());
     });
     expect(mutationIds).toHaveLength(1);
+    expect(recordKeys).toEqual(['settings:1']);
     const offlineResult = await engineA.syncNow();
-    const readinessOffline = evaluateSnapshotReadiness({
-      mutationIds,
-      syncOk: offlineResult.ok,
-      syncError: offlineResult.error,
-      outboxIds: await engineA.getPendingMutationIds(),
-      conflictIds: engineA.getConflicts().map((c) => c.mutationId),
-      rejectionIds: engineA.getRejections().map((r) => r.mutationId),
-    });
-    expect(readinessOffline.ready).toBe(false);
-    expect((await engineA.getPendingMutationIds())).toEqual(expect.arrayContaining(mutationIds));
+    expect((await readiness(engineA, mutationIds, recordKeys, offlineResult)).ready).toBe(false);
+    expect((await engineA.getPendingMutationRefs()).map((m) => m.mutationId)).toEqual(expect.arrayContaining(mutationIds));
 
     offline = false;
     const res = await engineA.syncNow();
     expect(res.ok).toBe(true);
-    expect(
-      evaluateSnapshotReadiness({
-        mutationIds,
-        syncOk: res.ok,
-        outboxIds: await engineA.getPendingMutationIds(),
-        conflictIds: engineA.getConflicts().map((c) => c.mutationId),
-        rejectionIds: engineA.getRejections().map((r) => r.mutationId),
-      })
-    ).toEqual({ ready: true });
+    expect(await readiness(engineA, mutationIds, recordKeys, res)).toEqual({ ready: true });
 
     const engineB = await newEngine(db);
     expect((await engineB.syncNow(true)).ok).toBe(true);
@@ -335,7 +372,7 @@ describe('Pkg G SyncEngine', () => {
 
     // 進度：本機 kv，不同步
     expect(await engineA.getMonthCloseProgress()).toBeNull();
-    await engineA.saveMonthCloseProgress({ ym: '2026-12', mode: 'current', step: 3, skippedSteps: [1], reconciledAccountIds: ['a'], diffTwd: 10, updatedAssetIds: [], mutationIds, savedAt: new Date().toISOString() });
+    await engineA.saveMonthCloseProgress({ ym: '2026-12', mode: 'current', step: 3, skippedSteps: [1], reconciledAccountIds: ['a'], diffTwd: 10, updatedAssetIds: [], mutationIds, recordKeys, savedAt: new Date().toISOString() });
     expect((await engineA.getMonthCloseProgress())?.step).toBe(3);
     expect(await engineB.getMonthCloseProgress()).toBeNull();
     await engineA.clearMonthCloseProgress();

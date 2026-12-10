@@ -27,6 +27,7 @@ import {
   monthCloseMode,
   monthCloseMonthLabel,
   monthCloseTargetMonth,
+  mutationRecordKey,
   normalizeMonthCloseState,
   type MonthCloseProgress,
   type MonthCloseRecord,
@@ -73,6 +74,7 @@ interface Wizard {
   diffTwd: number;
   updatedAssets: Set<string>;
   mutationIds: string[];
+  recordKeys: Set<string>;
   rows: Map<string, RowState>;
   /** 第 4 步開始時的清單（更新後就不再「過期」，但仍要留在畫面上） */
   staleIds: string[] | null;
@@ -132,6 +134,7 @@ function newWizard(ym: string, mode: 'current' | 'previous'): Wizard {
     diffTwd: 0,
     updatedAssets: new Set(),
     mutationIds: [],
+    recordKeys: new Set(),
     rows: new Map(),
     staleIds: null,
     snapshot: { state: 'idle', message: '' },
@@ -147,6 +150,7 @@ function fromProgress(p: MonthCloseProgress): Wizard {
   w.diffTwd = p.diffTwd;
   w.updatedAssets = new Set(p.updatedAssetIds);
   w.mutationIds = [...p.mutationIds];
+  w.recordKeys = new Set(p.recordKeys);
   for (const id of p.reconciledAccountIds) w.rows.set(id, { done: 'calibrated' });
   return w;
 }
@@ -161,6 +165,7 @@ function toProgress(w: Wizard): MonthCloseProgress {
     diffTwd: Math.round(w.diffTwd),
     updatedAssetIds: [...w.updatedAssets],
     mutationIds: w.mutationIds.slice(-500),
+    recordKeys: [...w.recordKeys].slice(-500),
     savedAt: new Date().toISOString(),
   };
 }
@@ -269,8 +274,9 @@ function startWizard(ctx: UiContext, root: HTMLElement, w: Wizard, resumed: bool
 
   /** 執行寫入並記下本次精靈產生的同步變更 */
   const tracked = async <T>(fn: () => Promise<T>): Promise<T> => {
-    const { result, mutationIds } = await engine.trackMutations(fn);
+    const { result, mutationIds, recordKeys } = await engine.trackMutations(fn);
     w.mutationIds.push(...mutationIds);
+    for (const k of recordKeys) w.recordKeys.add(k);
     ctx.scheduleSync();
     return result;
   };
@@ -667,11 +673,12 @@ function startWizard(ctx: UiContext, root: HTMLElement, w: Wizard, resumed: bool
     const result = navigator.onLine === false ? { ok: false, error: '目前離線，無法同步與更新快照。' } : await engine.syncNow();
     const readiness = evaluateSnapshotReadiness({
       mutationIds: w.mutationIds,
+      recordKeys: [...w.recordKeys],
       syncOk: result.ok,
       syncError: result.error ? `同步失敗：${result.error}` : undefined,
-      outboxIds: await engine.getPendingMutationIds(),
-      conflictIds: engine.getConflicts().map((c) => c.mutationId),
-      rejectionIds: engine.getRejections().map((r) => r.mutationId),
+      outbox: await engine.getPendingMutationRefs(),
+      conflicts: engine.getConflicts().map((c) => ({ mutationId: c.mutationId, recordKey: mutationRecordKey(c) })),
+      rejections: engine.getRejections().map((r) => ({ mutationId: r.mutationId, recordKey: mutationRecordKey(r) })),
     });
     if (!readiness.ready) {
       w.snapshot = { state: 'blocked', message: `${readiness.message}本次對帳的進度已保留，處理後可以重試，或略過快照。` };

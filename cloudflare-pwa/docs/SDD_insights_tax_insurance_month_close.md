@@ -460,7 +460,7 @@ export interface MonthCloseState {
 - **入口**：首頁的「🧾 X 月月結」只在時間窗內顯示。經典版「資產負債」頁頂部與簡潔版「更多 → 每月自動化」的入口一直都在，非月結期間打開時說明開放時間並顯示最近一次月結紀錄，不進入步驟。
 - **信用卡也可以補記差額**：第 3 步與活存相同，提供「補記差額」與「直接校準」。實際未繳比推算多時補記「日常花費／其他」支出，比推算少時補記「其他收入／其他」。
 - **補記差額的日期一律用今天**，補記後重新推算的餘額會立即等於輸入值（對帳基準是「現在」，月份內較早的日期可能落在基準之前而不被計入）。第 1 步的「其他」計數不含「月結對帳差額」本身。
-- **快照前置條件的追蹤方式**：`SyncEngine.trackMutations()` 記下精靈期間實際寫入本機 outbox 的 mutationId；請求快照前先 `syncNow()`，再以 `evaluateSnapshotReadiness()` 比對 outbox、衝突與被拒清單，只有全部確認才呼叫快照 API。與本次精靈無關的待同步變更不會擋住快照。
+- **快照前置條件的追蹤方式**：`SyncEngine.trackMutations()` 記下精靈期間實際寫入本機 outbox 的 mutationId；請求快照前先 `syncNow()`，再以 `evaluateSnapshotReadiness()` 比對 outbox、衝突與被拒清單，只有全部確認才呼叫快照 API。與本次精靈無關的待同步變更不會擋住快照。本機 outbox 會把同一筆紀錄尚未送出的變更合併成一筆並改用新的 mutationId，所以 `trackMutations()` 也記下紀錄鍵（`entity:recordId`），待同步、衝突或被拒清單中只要有本次改過的紀錄，就不視為已確認（PR 113 審查）。
 - **中途保留的進度**存在本機 kv（`monthCloseProgress:<userId>`），不同步；為了跳到流水帳、同步衝突或 AI 財務健檢而關閉時不詢問，直接保留。
 - **快照 API**：`expectedYearMonth` 格式錯誤回 400；與伺服器台灣時間月份不符回 409 `{ code: 'month_mismatch', yearMonth }`，不寫入任何快照。
 

@@ -20,6 +20,7 @@ import {
   validateInsurancePoliciesInput,
 } from '../../../shared/insurance';
 import {
+  mutationRecordKey,
   normalizeMonthCloseProgress,
   normalizeMonthCloseState,
   upsertMonthClose,
@@ -417,7 +418,7 @@ export class SyncEngine {
   private rejections: SyncRejection[] = [];
   private frozenOutbox: SyncMutation[] = [];
   /** v2.60.0 (Pkg G): trackMutations() 的收集器 */
-  private mutationTrackers = new Set<string[]>();
+  private mutationTrackers = new Set<{ ids: string[]; keys: string[] }>();
   private status: SyncStatus = {
     state: 'synced',
     pendingCount: 0,
@@ -2484,21 +2485,24 @@ export class SyncEngine {
    * v2.60.0 (Pkg G §6.2): 執行 `fn`，並回傳期間成功寫入本機（進入 outbox）的同步變更 mutationId，
    * 讓月結精靈在請求快照前確認這些變更都已獲伺服器確認。只記錄實際寫入成功的變更（交易失敗、重試前的那次不算）。
    */
-  async trackMutations<T>(fn: () => Promise<T>): Promise<{ result: T; mutationIds: string[] }> {
-    const ids: string[] = [];
-    this.mutationTrackers.add(ids);
+  async trackMutations<T>(fn: () => Promise<T>): Promise<{ result: T; mutationIds: string[]; recordKeys: string[] }> {
+    const tracker = { ids: [] as string[], keys: [] as string[] };
+    this.mutationTrackers.add(tracker);
     try {
       const result = await fn();
-      return { result, mutationIds: ids.slice() };
+      return { result, mutationIds: tracker.ids.slice(), recordKeys: [...new Set(tracker.keys)] };
     } finally {
-      this.mutationTrackers.delete(ids);
+      this.mutationTrackers.delete(tracker);
     }
   }
 
-  /** v2.60.0 (Pkg G): 目前仍待同步（outbox 與凍結的 outbox）的 mutationId */
-  async getPendingMutationIds(): Promise<string[]> {
+  /**
+   * v2.60.0 (Pkg G): 目前仍待同步（outbox 與凍結的 outbox）的變更，附上紀錄鍵（`entity:recordId`）。
+   * outbox 會合併同一筆紀錄尚未送出的變更並改用新的 mutationId，所以月結精靈也要以紀錄鍵比對。
+   */
+  async getPendingMutationRefs(): Promise<Array<{ mutationId: string; recordKey: string }>> {
     const outbox = await this.db.getOutbox();
-    return [...outbox.map((m) => m.mutationId), ...this.frozenOutbox.map((m) => m.mutationId)];
+    return [...outbox, ...this.frozenOutbox].map((m) => ({ mutationId: m.mutationId, recordKey: mutationRecordKey(m) }));
   }
 
   /** v2.56.0 (0040, Pkg E): 儲存股利稅務試算設定（附掛於 app_settings，樂觀鎖同步） */
@@ -5402,7 +5406,12 @@ export class SyncEngine {
       throw err;
     }
     this.snapshot = nextSnapshot;
-    for (const tracker of this.mutationTrackers) tracker.push(...normalizedMutations.map((m) => m.mutationId));
+    for (const tracker of this.mutationTrackers) {
+      for (const m of normalizedMutations) {
+        tracker.ids.push(m.mutationId);
+        tracker.keys.push(mutationRecordKey(m));
+      }
+    }
     const outbox = await this.db.getOutbox();
     this.emitSnapshot();
     this.broadcastDbChanged();

@@ -167,6 +167,8 @@ export interface MonthCloseProgress {
   updatedAssetIds: string[];
   /** 本次精靈產生的同步變更（mutationId） */
   mutationIds: string[];
+  /** 本次精靈改過的紀錄（`entity:recordId`），outbox 合併變更後仍可比對 */
+  recordKeys: string[];
   savedAt: string;
 }
 
@@ -188,6 +190,12 @@ export function normalizeMonthCloseProgress(value: unknown): MonthCloseProgress 
     diffTwd: Number.isFinite(diff) ? Math.abs(Math.round(diff)) : 0,
     updatedAssetIds: strs(v.updatedAssetIds),
     mutationIds: strs(v.mutationIds),
+    recordKeys: strs(v.recordKeys),
     savedAt,
   };
+}
+
+/** 同步變更的紀錄鍵 `entity:recordId`（outbox 以此合併同一筆紀錄尚未送出的變更） */
+export function mutationRecordKey(m: { entity: string; recordId: string }): string {
+  return `${m.entity}:${m.recordId}`;
 }

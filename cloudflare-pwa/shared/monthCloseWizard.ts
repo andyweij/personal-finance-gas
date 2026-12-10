@@ -10,12 +10,15 @@ import {
   MONTH_CLOSE_DIFF_ITEM_NAME,
   MONTH_CLOSE_PROGRESS_TTL_MS,
   MONTH_CLOSE_STALE_DAYS,
+  mutationRecordKey,
   normalizeMonthCloseState,
   type MonthCloseProgress,
   type MonthCloseRecord,
   type MonthCloseState,
 } from './monthClose';
 import type { AssetItem, CashFlowLog, InsurancePolicy } from './types';
+
+export { mutationRecordKey };
 
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -191,29 +194,43 @@ export type SnapshotReadiness =
   | { ready: true }
   | { ready: false; reason: 'sync_failed' | 'pending' | 'conflict' | 'rejected'; count: number; message: string };
 
+/** 待同步、衝突或被拒清單中的一筆變更 */
+export interface TrackedMutationRef {
+  mutationId: string;
+  /** `entity:recordId` */
+  recordKey?: string;
+}
+
 /**
  * 本次精靈的同步變更是否都已獲伺服器確認。
  * 檢查順序：同步失敗 → 衝突 → 拒絕 → 尚待處理（仍在 outbox 或凍結的 outbox）。
- * 不在 outbox、衝突、拒絕清單中的 mutation 視為已確認（伺服器 ack 後才會從 outbox 移除）。
+ *
+ * 一筆清單項目只要 mutationId 是本次精靈產生的，**或**它的紀錄（`entity:recordId`）被本次精靈改過，就算命中：
+ * 本機 outbox 會把同一筆紀錄尚未送出的變更合併成一筆並改用新的 mutationId（`LocalFinanceDB`），
+ * 只比對 mutationId 會把被合併掉的對帳變更誤判為已確認（PR 113 審查）。
+ * 都沒有命中的變更才視為已確認（伺服器 ack 後才會從 outbox 移除）。
  */
 export function evaluateSnapshotReadiness(params: {
   mutationIds: readonly string[];
+  recordKeys?: readonly string[];
   syncOk: boolean;
   syncError?: string;
-  outboxIds: readonly string[];
-  conflictIds: readonly string[];
-  rejectionIds: readonly string[];
+  outbox: readonly TrackedMutationRef[];
+  conflicts: readonly TrackedMutationRef[];
+  rejections: readonly TrackedMutationRef[];
 }): SnapshotReadiness {
   if (!params.syncOk) {
     return { ready: false, reason: 'sync_failed', count: 0, message: params.syncError || '同步失敗，可能是離線或伺服器暫時無法連線。' };
   }
-  const tracked = new Set(params.mutationIds);
-  const hit = (ids: readonly string[]) => ids.filter((id) => tracked.has(id)).length;
-  const conflicts = hit(params.conflictIds);
+  const trackedIds = new Set(params.mutationIds);
+  const trackedKeys = new Set(params.recordKeys || []);
+  const hit = (list: readonly TrackedMutationRef[]) =>
+    list.filter((m) => trackedIds.has(m.mutationId) || (m.recordKey !== undefined && trackedKeys.has(m.recordKey))).length;
+  const conflicts = hit(params.conflicts);
   if (conflicts > 0) return { ready: false, reason: 'conflict', count: conflicts, message: `有 ${conflicts} 筆對帳變更發生同步衝突，請先到「同步衝突」處理。` };
-  const rejected = hit(params.rejectionIds);
+  const rejected = hit(params.rejections);
   if (rejected > 0) return { ready: false, reason: 'rejected', count: rejected, message: `有 ${rejected} 筆對帳變更被伺服器拒絕，請先查看同步被拒的原因。` };
-  const pending = hit(params.outboxIds);
+  const pending = hit(params.outbox);
   if (pending > 0) return { ready: false, reason: 'pending', count: pending, message: `還有 ${pending} 筆對帳變更尚未同步到伺服器。` };
   return { ready: true };
 }
