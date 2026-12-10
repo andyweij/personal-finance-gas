@@ -81,18 +81,21 @@
    - 開啟加密期間，`isAnyLockEnabled` 一律為真；關閉全部鎖之前，必須先關閉加密。
 2. **加解密一律在 IndexedDB 交易之外完成**：
    - IndexedDB 交易在等待非 IndexedDB 的 Promise（例如 `crypto.subtle`）時會自動提交。
-   - 寫入流程固定為：先計算差異並加密 → 開啟交易 → 比對修訂號與 `layout` → 寫入。
+   - 寫入流程固定為：先計算差異並加密 → 開啟交易 → 比對修訂號、`layout` 與 `crypto.dekId` → 寫入。
    - 讀取流程固定為：在交易中讀出密文 → 交易結束後解密。
-3. **每筆寫入交易都比對 `layout`**：
+3. **每筆寫入交易都比對 `layout` 與資料金鑰識別碼**：
    - 除了 Pkg I 的 `snapshot_rev` 比對之外，寫入交易也要讀取 `kv` 的 `layout`，並與本分頁認知的值比較。
-   - 不一致就中止並丟出 `LayoutChangedError`，由 engine 重讀。
-   - 這條規則涵蓋**所有**寫入財務資料的交易，包括 `setKv`、`updateKv`、`deleteKv`。它們目前不比對 `snapshot_rev`，若不比對 `layout`，其他分頁開啟加密後，這個分頁仍可能寫入明文。
+   - 加密資料庫的寫入交易另外讀取 `crypto.dekId`，與這次加密使用的 `cipher.dekId` 比較。
+     - 其他分頁可能先關閉、再重新開啟加密：`layout` 回到 `'records-v2-enc'`，但 DEK 已經換了一把。只比對 `layout` 會讓本分頁以舊 DEK 寫入，產生新 DEK 解不開的密文。
+   - 任一不一致就中止並丟出 `LayoutChangedError`，由 engine 重讀；`dekId` 不同時，本分頁捨棄 DEK 並要求重新解鎖（§4.4）。
+   - 讀取交易同樣讀取 `layout` 與 `crypto.dekId`。不一致時不解密，比照上述處理，避免以舊 DEK 解密失敗後把正常資料誤移到 `decrypt_failures`（§4.3）。
+   - 這條規則涵蓋**所有**寫入財務資料的交易，包括 `outbox` 的原地更新（標記 `sentAt`、`attempts`）、`setKv`、`updateKv`、`deleteKv`。它們目前不比對 `snapshot_rev`，若不比對 `layout`，其他分頁開啟加密後，這個分頁仍可能寫入明文。
    - `meta` 的寫入例外：`meta` 在兩種模式下都是明文（§3.3），由既有的 `putMetaKeepingAuth`／`patchAuthMeta` 保護。
 4. **金鑰不落地、不跨分頁**：
    - 資料金鑰（DEK）解開後，以 `extractable: false` 匯入，只存在該分頁的記憶體。
    - 不寫入 `localStorage`、`sessionStorage`、IndexedDB 明文欄位，也不經 `BroadcastChannel` 傳給其他分頁。
    - 每個分頁各自解鎖。
-5. **明文白名單**：`kv` 只有 `meta`、`layout`、`snapshot_rev`、`crypto`（§2.1）四個 key 以明文保存，其餘 key 一律加密，包括日後新增的 key。白名單以常數集中定義，並以測試檢查（§9）。
+5. **明文白名單**：`kv` 只有 `meta`、`layout`、`snapshot_rev`、`crypto`（§2.1）、`frozen_outbox_count`（§3.3）五個 key 以明文保存，其餘 key 一律加密，包括日後新增的 key。白名單以常數集中定義，並以測試檢查（§9）。
 6. **密文綁定位置**：每段密文的附加資料（AES-GCM AAD）包含它所在的位置（store、欄位、鍵）。把密文搬到別的位置時，解密會失敗，避免被調換。
 7. **不讓使用者被鎖在外面**：主密碼包裝一律存在。其他方式全部失效時，至少能用主密碼解鎖；連主密碼包裝也失效時（例如在其他裝置改了密碼、又忘了舊密碼），提供「清除本機資料並重新下載」（§5.5）。
 8. **雙介面**：設定與鎖定畫面是共用元件，經典版與簡潔版行為相同，兩種介面的 e2e 都要涵蓋。
@@ -248,7 +251,19 @@ KEK     = HKDF-SHA256(ikm = deviceSecret ‖ pinPart, salt 空, info = "pf-local
   - 標記存在、但值不在本版本認得的清單中時，判定為 `'unknown'`。
   - 依 Pkg I §2.1 第 6 點處理：不轉換、不提供清除，只提供「重試」並提示更新。
   - 這樣 I1／I2 遇到加密資料庫時，只會停在錯誤畫面，不會把密文當成紀錄讀取，也不會刪除任何資料。
-- `detectLayout` 判定 `'records-v2-enc'` 時，額外要求 `kv` 有 `crypto` 標頭。缺少標頭時判定為 `'ambiguous'`：資料是密文，卻沒有任何包裝可以解開。
+- **`crypto` 標頭優先於結構推斷**：加密與明文使用相同的 store，只看 store 無法區分。`layout` 標記遺失時，Pkg I 的推斷規則會把加密資料庫判定為明文的 `'records-v2'`。所以：
+  - **修訂 Pkg I §2.1**（同上，本 PR 一併修改）：`kv` 有 `crypto` key 時，不認得加密格式的版本（I1、I2）一律判定為 `'unknown'`，**優先於判定表的其他列**，不論標記是否存在、值是什麼。不讀取、不轉換、不提供清除。
+  - L1 起的 `detectLayout`：
+
+    | 標記 | `crypto` | 判定 |
+    | --- | --- | --- |
+    | `'records-v2-enc'` | 存在 | `'records-v2-enc'` |
+    | `'records-v2-enc'` | 不存在 | `'ambiguous'`：資料是密文，卻沒有包裝可以解開 |
+    | 不存在，且 store 結構符合 `records` | 存在 | `'records-v2-enc'`，只補回標記（比照 Pkg I 補標記的做法） |
+    | `'records-v2'` | 存在 | `'unknown'`：標記與標頭互相矛盾，無法確定哪些值是密文 |
+    | `'records-v2'` 或不存在 | 不存在 | 依 Pkg I 原規則 |
+
+  - 判定為 `'unknown'` 或 `'ambiguous'` 且 `crypto` 存在時，**不提供 Pkg I §2.1 第 6 點的「清除快取並重新下載」**：那個清除只刪除 `records`，會留下加密的 `outbox` 與 `kv`。改為只提供「重試」，以及 §5.5 的完整清除流程（登入確認、顯示可能遺失的異動並要求確認、`deleteDatabase()`）。
 
 ### 3.2 加密值的格式
 
@@ -289,6 +304,7 @@ interface EncBlob {
 | `snapshot_rev` | 寫入交易要在交易中比對（§1 第 2 點），無法等待解密 |
 | `crypto` | 解鎖前要讀取包裝 |
 | `meta` | 解鎖前就需要：鎖定畫面欄位（`AUTH_META_FIELDS`）、同步游標，以及 `putMetaKeepingAuth`／`patchAuthMeta` 的交易內合併 |
+| `frozen_outbox_count` | `frozen_outbox` 是單一加密值，未解鎖時無法得知筆數。§5.5 清除前要警告可能遺失的異動，所以另存筆數（數字），與 `frozen_outbox` 在**同一筆交易**中寫入。只洩漏筆數，與 `outbox` 的筆數同等級（§3.2） |
 
 `meta` 中的資料：
 
@@ -301,9 +317,12 @@ interface EncBlob {
 
 ### 3.4 `localStorage`
 
-開啟加密的裝置：
+資料庫為加密模式時（**L1 起**，不只 L2）：
 
-- `finance-ai-health:v1:*`（AI 健康檢查報告）改存到加密的 `kv`（`ai_health_cache`）。開啟加密時，刪除既有的 `localStorage` 項目。
+- `finance-ai-health:v1:*`（AI 健康檢查報告）改存到加密的 `kv`（`ai_health_cache`），不寫入 `localStorage`。
+- 每次解鎖成功後，以及開啟加密的轉換完成後，刪除 `localStorage` 中所有 `finance-ai-health:v1:` 前綴的項目。
+- 這項處理必須放在 L1：已加密的裝置退回 L1 後仍可正常使用，包括產生 AI 健康報告。若放在 L2，退回 L1 時報告會再以明文寫進 `localStorage`。
+- 明文資料庫維持現狀（存在 `localStorage`）。
 - 實作時另外逐一檢查 `localStorage.setItem` 的所有呼叫處。
   - 目前確認只存設定、介面偏好與 id，例如 `finance_active_ledger_id`、圖表偏好、閒置分鐘數、計算機按鈕位置。
   - 若發現其他含財務內容的項目，比照處理。
@@ -332,7 +351,7 @@ interface EncBlob {
    - 計算差異：要 put 的 `[f, k, v]` 與要 delete 的 `[f, k]`；
    - 將 put 的值、要寫入的 outbox 異動、要寫入的 `kv` 值全部加密，得到準備好的寫入清單。
 2. **交易內**：
-   - 讀取 `snapshot_rev` 與 `layout`，比對失敗就中止（§1 第 3 點）；
+   - 讀取 `snapshot_rev`、`layout` 與 `crypto.dekId`，比對失敗就中止（§1 第 3 點）；
    - 依清單寫入。
 
 說明：
@@ -369,6 +388,7 @@ interface EncBlob {
 - 其他分頁把資料庫轉換為加密或明文時（§6），會推進 `snapshot_rev` 並更新 `layout`。本分頁下一次寫入或重讀時會發現 `layout` 改變：
   - **變成加密、本分頁沒有 DEK**：清除記憶體快照，開啟鎖定畫面，顯示「此裝置已開啟本機資料加密，請重新解鎖」。
   - **變成明文、本分頁有 DEK**：捨棄 DEK，整份重讀。
+  - **仍是加密，但 `crypto.dekId` 與本分頁的 DEK 不同**（其他分頁關閉後又重新開啟加密）：捨棄 DEK，清除記憶體快照，開啟鎖定畫面要求重新解鎖。
 - 轉換完成後，主動發出一則 `{ type: 'layout_changed' }` 跨分頁訊息，讓其他分頁立即處理，不必等到下一次寫入。
 
 ---
@@ -423,7 +443,12 @@ interface EncBlob {
 
 1. **重新登入後清除本機資料並重新下載**：
    - 需要連線，並以主密碼登入成功，以確認是本人。
-   - 清除前讀取 `outbox` 與 `frozen_outbox` 的**筆數**（不需解密）。不是 0 時，顯示「這台裝置有 N 筆尚未同步的變更，清除後將永久遺失」，必須勾選確認。
+   - 清除前讀取未同步異動的**筆數**，不需解密：
+     - `outbox` 以 `count()` 取得；
+     - `frozen_outbox` 讀取 `frozen_outbox_count`（§3.3）。
+   - 兩者合計不是 0 時，顯示「這台裝置有 N 筆尚未同步的變更，清除後將永久遺失」，必須勾選確認。
+   - **無法確定筆數時**（`frozen_outbox_count` 不存在或不是非負整數，但 `kv` 有 `frozen_outbox`），不顯示數字，改為顯示「這台裝置可能有尚未同步的變更，清除後將永久遺失」，**同樣必須勾選確認**。
+   - 筆數只用來提示，不作為能否清除的條件。
    - 清除方式與登出相同：`deleteDatabase()`。之後以明文模式重新下載，使用者可以再開啟加密。
 2. **稍後再試**：例如找回舊密碼，或在其他裝置重新綁定。
 
@@ -455,9 +480,11 @@ interface EncBlob {
    - 在記憶體中全部加密。
 6. **轉換（單一讀寫交易，涵蓋 `kv`、`outbox`、`records`）**：
    1. 比對 `snapshot_rev` 與 `layout`。不一致代表其他分頁寫入過，中止後從第 5 步重來，最多 3 次。
-   2. 比對 `outbox` 的鍵集合與第 5 步相同，雜項 `kv` key 也相同（以 key 清單與值的 JSON 比對）。這兩類寫入不一定推進 `snapshot_rev`。不同就中止重來。
+   2. 比對 `outbox` 與雜項 `kv` key 的**完整內容**與第 5 步讀到的相同。這兩類寫入不一定推進 `snapshot_rev`，不同就中止重來。
+      - `outbox`：鍵集合相同，而且每筆的完整內容都相同（JSON 比對）。只比鍵不夠：同步會原地更新同一筆異動的 `sentAt`、`attempts`，鍵與 `snapshot_rev` 都不變。若只比鍵，轉換會以第 5 步的舊內容覆寫，遺失「已送出」的狀態，導致重送或錯誤的重試次數。
+      - 雜項 `kv`：key 清單相同，而且每個值都相同（JSON 比對）。
    3. 以密文覆寫所有 `records`、`outbox` 與 `kv` 值。
-   4. 寫入 `crypto` 標頭、`layout = 'records-v2-enc'`，`snapshot_rev + 1`。
+   4. 寫入 `crypto` 標頭、`layout = 'records-v2-enc'`、`frozen_outbox_count`，`snapshot_rev + 1`。
 7. 交易成功後：
    - 設定 `cipher`；
    - 發出 `layout_changed`；
@@ -479,7 +506,7 @@ interface EncBlob {
 1. 以任一包裝重新驗證（§2.6）。
 2. 流程與開啟相反：
    - 交易外解密全部內容；
-   - 單一交易中比對後，以明文覆寫；
+   - 單一交易中比對後，以明文覆寫。比對方式同 §6.1 第 6 步，但比較的是密文：每筆 `outbox` 與雜項 `kv` 的 `iv` 都與讀取時相同（每次加密都產生新的 `iv`，所以內容有任何更新時 `iv` 必定不同）；
    - 刪除 `crypto`，寫入 `layout = 'records-v2'`，`snapshot_rev + 1`。
 3. 若有 `pin` 包裝，呼叫撤銷端點（§2.4）。
 4. 發出 `layout_changed`。
@@ -566,23 +593,23 @@ CREATE TABLE IF NOT EXISTS device_unlock_keys (
    - 以主密碼、Face ID（PRF）解密的鎖定畫面；
    - 「無法解鎖？」流程（§5.5）；
    - **關閉加密**的入口：讓退回到 L1 的使用者可以關閉。只在資料庫已加密時顯示。
-5. 同時修改 `docs/SDD_indexeddb_record_store.md` 的實作（若 I1／I2 已發布）：
-   - `detectLayout` 遇到不認得的標記值時判定為 `'unknown'`；
+5. `aiHealthCard.ts`：加密模式改存加密 `kv`，解鎖後清除 `localStorage` 舊項目（§3.4）；`localStorage` 允許前綴清單的測試（§9.2）。
+6. 同時修改 `docs/SDD_indexeddb_record_store.md` 的實作（若 I1／I2 已發布）：
+   - `detectLayout` 遇到不認得的標記值，或 `kv` 有 `crypto` key 時，判定為 `'unknown'`（§3.1）；
    - 若本 SDD 審核時 I1 仍未實作，直接在 I1 實作。
-6. 測試：§9.1、§9.2。
-7. 版本：下一個可用版本，不需要資料庫遷移。
+7. 測試：§9.1、§9.2。
+8. 版本：下一個可用版本，不需要資料庫遷移。
 
 **PR 2（L2，L1 已在正式環境後）**
 
 1. 安全設定：「加密本機資料」開啟流程（§6.1）。
 2. `authClient.ts`：註冊 Passkey 時加上 `prf` 擴充（§2.3）。
 3. 新增、移除 Face ID 包裝；主密碼變更時重新包裝（§2.2、§2.6）。
-4. `aiHealthCard.ts`：開啟加密時改存加密 `kv`（§3.4）。
-5. 設定畫面的說明文字更新：
+4. 設定畫面的說明文字更新：
    - 原本寫「PIN 鎖不加密本機資料」，改為依是否開啟加密分別說明；
    - 使用說明（`helpGuideUi.ts`）新增一節。
-6. 測試：§9.2、§9.3、e2e。
-7. 版本：下一個可用版本，不需要資料庫遷移。
+5. 測試：§9.2、§9.3、e2e。
+6. 版本：下一個可用版本，不需要資料庫遷移。
 
 **PR 3（L3）**
 
@@ -628,7 +655,12 @@ CREATE TABLE IF NOT EXISTS device_unlock_keys (
 - **轉換期間其他連線寫入**：
   - 在第 5 步之後、第 6 步之前，另一個連線新增一筆 outbox 或修改一個雜項 key；
   - 轉換中止並重來，最後的資料包含這筆變更，而且是密文。
+- **轉換期間同一筆異動被標為已送出**：
+  - 在第 5 步之後、第 6 步之前，另一個連線原地更新同一筆 outbox 的 `sentAt` 與 `attempts`（鍵與 `snapshot_rev` 都不變）；
+  - 轉換中止並重來；最後解密出的這筆異動，`sentAt` 與 `attempts` 是更新後的值。
+  - 關閉加密時做同樣的測試。
 - **轉換交易中模擬錯誤**：資料庫維持明文原狀，`layout`、`snapshot_rev`、所有內容都不變。
+- **`frozen_outbox_count`**：開啟加密後，以及每次凍結、重送、捨棄凍結異動後，數值都等於 `frozen_outbox` 解密後的長度。
 
 **關閉加密**
 
@@ -651,6 +683,19 @@ CREATE TABLE IF NOT EXISTS device_unlock_keys (
 - **上鎖**：
   - 上鎖後 engine 的快照為空，同步排程已停止，`cipher === null`；
   - 上鎖前進行中的同步完成後才停止。
+
+**資料金鑰更換**
+
+- A 已解鎖；B 關閉加密後再重新開啟（新的 `dekId`）。
+- A 接著呼叫 `commitLocalMutation`、`setKv`、outbox 標記已送出：三者都中止，資料庫中沒有以舊 DEK 加密的新值。
+- A 的下一次讀取不解密、不寫入 `decrypt_failures`，而是捨棄 DEK 並顯示鎖定畫面；以新 DEK 解鎖後資料完整。
+
+**標記遺失**（§3.1）
+
+- 加密資料庫刪除 `layout` 標記後：
+  - 以 I1／I2 開啟：判定為 `'unknown'`，`open()` 回傳 `UpgradeFailedError`；不讀取 `records`、不轉換、不提供清除；所有 store 與 key 都不變。
+  - 以 L1 開啟：判定為 `'records-v2-enc'`，只補回標記，解鎖後資料完整。
+- 標記為 `'records-v2'` 但有 `crypto`：I 與 L 版本都判定為 `'unknown'`，不提供 Pkg I 的「清除快取」，所有內容不變。
 
 **解密失敗**
 
@@ -680,10 +725,15 @@ CREATE TABLE IF NOT EXISTS device_unlock_keys (
 
 **清除流程**（§5.5）
 
-- outbox 有 3 筆時，畫面顯示 3 筆並要求勾選；
+- outbox 有 3 筆、`frozen_outbox_count` 為 2 時，畫面顯示 5 筆並要求勾選；
+- 刪除 `frozen_outbox_count` 但保留 `frozen_outbox`：畫面顯示「可能有尚未同步的變更」，仍要求勾選；
 - 確認後資料庫已刪除，重新下載後為明文。
 
-**`localStorage`**：開啟加密後，`localStorage` 中沒有 `finance-ai-health:v1:` 前綴的項目；所有 key 都在允許的前綴清單中。
+**`localStorage`**（L1）
+
+- 以測試方法建立加密資料庫並解鎖：`localStorage` 原有的 `finance-ai-health:v1:` 項目已刪除。
+- 模擬「已加密的裝置退回 L1」：產生一次 AI 健康報告後，`localStorage` 中沒有該前綴的項目，報告存在加密的 `kv`；重新整理並解鎖後可以讀到快取的報告，重新產生也正常。
+- 所有 `localStorage` key 都在允許的前綴清單中。
 
 **`kv` 白名單**：列舉 `kv` 的所有 key，白名單以外的值都是 `EncBlob`。
 
@@ -723,6 +773,10 @@ PRF 無法在無頭瀏覽器中測試，以單元測試模擬 `navigator.credent
 | 金鑰全部遺失（忘記密碼、Passkey 被刪除） | 主密碼包裝必備；提供清除後重新下載，事先顯示未同步筆數並要求確認（§5.5） |
 | 加密在交易中執行，導致交易自動提交、只寫入一半 | 加解密一律在交易外（§1 第 2 點）；轉換為單一交易（§6.1） |
 | 其他分頁在開啟加密後寫入明文 | 所有寫入交易比對 `layout`（§1 第 3 點）；轉換後廣播 `layout_changed`（§4.4） |
+| 其他分頁重新開啟加密後，本分頁以舊 DEK 寫入 | 寫入與讀取交易一併比對 `crypto.dekId`（§1 第 3 點） |
+| `layout` 標記遺失，加密資料庫被當成明文 | `crypto` 標頭優先於結構推斷；不認得加密的版本判定為 `'unknown'`（§3.1） |
+| 轉換覆寫同步剛更新的 outbox 狀態 | 轉換交易比對 outbox 每筆的完整內容（§6.1 第 6 步） |
+| 未解鎖時無法得知凍結異動筆數 | 另存明文的 `frozen_outbox_count`；無法確定時仍警告並要求確認（§5.5） |
 | 退版到不認得加密格式的版本 | 先發布 L1（§8.1）；修訂 Pkg I，不認得的標記值判定為 `'unknown'`，不讀取也不清除（§3.1） |
 | 舊分頁覆寫包裝清單 | `crypto` 只能透過專用交易方法修改，比對 `headerRev`（§2.6） |
 | PIN 被離線窮舉 | PIN 包裝需要伺服器釋出的裝置秘密，取得秘密受伺服器限速（§2.4）；開啟加密後隱藏離線 PIN 解鎖 |
@@ -732,7 +786,7 @@ PRF 無法在無頭瀏覽器中測試，以單元測試模擬 `navigator.credent
 | 覆寫後舊明文殘留在磁碟 | 瀏覽器行為，無法控制；在設定說明中寫明（§6.1） |
 | 中繼資料外洩：筆數、時間、密文長度、共同帳本名稱 | 已知限制，寫進設定說明（§3.2、§3.3） |
 | 表單編輯中被自動上鎖，內容遺失 | 與現在上鎖會關閉表單的行為相同（§5.3） |
-| `localStorage` 新增含財務內容的 key | 允許前綴清單＋測試（§3.4、§9.2） |
+| `localStorage` 新增含財務內容的 key | 允許前綴清單＋測試（§3.4、§9.2）；AI 報告快取在 L1 就改存加密 `kv`，退回 L1 也不會寫回明文 |
 
 ---
 
