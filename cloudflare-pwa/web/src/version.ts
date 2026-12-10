@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.58.2';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.58.3';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0041';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0041';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.58.3：持股頁程式拆分（Pkg K2）：持股卡片、觀察清單與各個視窗依功能拆成獨立模組，方便之後維護與審查。內部重構，功能與畫面不變。不需要資料庫遷移。',
+
   'v2.58.2：持股頁試算整理（Pkg K1）：買進、賣出、建倉與配息配股視窗的試算改由共用的計算函式提供，並補上單元測試；持股頁的格式化函式移到獨立模組。內部重構，功能與畫面不變。不需要資料庫遷移。',
 
   'v2.58.1：持股頁補上端對端測試（Pkg K0）：涵蓋買進、賣出、配息配股、交易明細、編輯持股、觀察清單與分類管理，作為之後拆分持股頁程式的安全網。內部重構，功能與畫面不變。不需要資料庫遷移。',

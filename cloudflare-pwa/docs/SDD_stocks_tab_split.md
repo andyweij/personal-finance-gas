@@ -8,7 +8,7 @@
 > - **K2**：依功能搬移到子模組。
 >
 > **版本**：屬內部重構，使用者看不到變化。每個 PR 取實作時的下一個 patch 版本（例如 v2.58.1），`VERSION_HIGHLIGHTS` 註明「內部重構，功能與畫面不變。不需要資料庫遷移」。
-> **狀態**：草案，待審核。本文件只描述規格與拆分方式，不含程式碼變更。
+> **狀態**：已實作（K0 v2.58.1、K1 v2.58.2、K2 v2.58.3）。
 
 ---
 
@@ -245,6 +245,8 @@ watchlistCard.ts → watchlistModal.ts、categoryModals.ts
 8. `watchlistCard.ts`
 9. `holdingCard.ts`
 10. 整理 `stocksTab.ts` 的 import 與對外匯出
+
+> 實作備註：`historyModal.ts` 的「編輯期初/設定」會開啟 `openStockBaselineModal`，若照上列順序先搬 `historyModal.ts`，就得從 `stocksTab.ts` import，違反 §1 第 3 點。實作時改成先搬 `dividendModal.ts`、`tradeModal.ts`、`baselineModal.ts`，再搬 `historyModal.ts`。`todayYmdLocal`（交易、股利視窗共用）放在 `format.ts`。`holdingCard.ts` 實際約 630 行。
 
 全部完成後，跑 `npm run build:web`、`npm run test:e2e:ui`、`npm run test:e2e:pwa`，並在 PR 說明附上分包大小比較（§1 第 4 點）。
 
