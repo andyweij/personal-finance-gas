@@ -90,6 +90,7 @@ import { bindYearlyWrappedEntries } from './ui/yearlyWrappedEntry';
 import { openCardPickerModal } from './ui/cardPickerEntry';
 import { openDividendTaxModal } from './ui/dividendTaxEntry';
 import { openInsuranceModal } from './ui/insuranceEntry';
+import { bindMonthCloseEntries, syncMonthCloseEntries } from './ui/monthCloseEntry';
 import { bindSwipeToDismiss } from './ui/sheetSwipe';
 import {
   BACKGROUND_LOCK_GRACE_MS,
@@ -580,6 +581,8 @@ async function bootstrap(): Promise<void> {
       // when they are opened (each tab reads the engine snapshot, not another tab's DOM)
       for (const tab of ALL_TABS) dirtyTabs.add(tab);
       renderTabIfDirty(ctx.state.activeTab);
+      // v2.60.0 (Pkg G §6.1): 月結入口（首頁時間窗、資產負債頁頂部、更多列提示）
+      syncMonthCloseEntries(ctx);
     },
     scheduleSync: () => {
       window.clearTimeout(syncDebounce);
@@ -1927,6 +1930,7 @@ function bindEvents(ctx: UiContext): void {
   document.getElementById('openCardPickerBtn')?.addEventListener('click', () => openCardPickerModal(ctx));
   document.getElementById('openDividendTaxBtn')?.addEventListener('click', () => openDividendTaxModal(ctx));
   document.getElementById('openInsuranceBtn')?.addEventListener('click', () => openInsuranceModal(ctx));
+  bindMonthCloseEntries(ctx);
   for (const fieldId of ['amountInput', 'itemNameInput', 'noteInput', 'dateInput']) {
     document.getElementById(fieldId)?.addEventListener('input', () => renderCardRecommendBar(ctx));
   }

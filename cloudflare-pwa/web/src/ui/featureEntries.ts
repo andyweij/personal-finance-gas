@@ -274,6 +274,25 @@ export const FEATURE_ENTRIES = [
     },
   },
   {
+    id: 'month_close',
+    label: '月結對帳精靈',
+    classic: { tab: 'assets', elementId: 'openMonthCloseBtn' },
+    simple: {
+      kind: 'more',
+      group: 'automation',
+      color: '#0E9F6E',
+      icon: '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/>',
+      hintId: 'moreMonthCloseHint',
+      outcome: { kind: 'modal' },
+    },
+  },
+  {
+    id: 'month_close_home',
+    label: '首頁月結入口（月底到月初）',
+    classic: { tab: 'assets', elementId: 'openMonthCloseBtn' },
+    simple: { kind: 'element', tab: 'home', elementId: 'homeMonthCloseBtn' },
+  },
+  {
     id: 'budget_settings',
     label: '預算與緊急預備金',
     classic: { tab: 'overview', elementId: 'budgetForm' },
