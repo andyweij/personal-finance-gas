@@ -71,7 +71,8 @@ describe('v1.8.11 security', () => {
     // Regression guard: a template literal that builds HTML must not interpolate user-provided text fields raw
     const uiDir = resolve(root, 'web/src/ui');
     const offenders: string[] = [];
-    for (const f of readdirSync(uiDir).filter((n) => n.endsWith('.ts'))) {
+    // Pkg K：含子資料夾（web/src/ui/stocks/）
+    for (const f of readdirSync(uiDir, { recursive: true, encoding: 'utf8' }).filter((n) => n.endsWith('.ts'))) {
       const lines = readFileSync(resolve(uiDir, f), 'utf8').split('\n');
       lines.forEach((line, i) => {
         if (!line.includes('<') || !line.includes('${')) return;

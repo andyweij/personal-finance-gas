@@ -300,7 +300,10 @@ describe('v1.8.15 UI / performance details', () => {
     const dir = new URL('../web/src/ui/', import.meta.url);
     // every form handler goes through bindSubmit (helpers.ts itself holds the one raw listener)
     const sources = [
-      ...readdirSync(dir).filter((f) => f !== 'helpers.ts').map((f) => readFileSync(new URL(f, dir), 'utf8')),
+      // Pkg K：含子資料夾（web/src/ui/stocks/）
+      ...readdirSync(dir, { recursive: true, encoding: 'utf8' })
+        .filter((f) => f.endsWith('.ts') && f !== 'helpers.ts')
+        .map((f) => readFileSync(new URL(f, dir), 'utf8')),
       readFileSync(new URL('../web/src/main.ts', import.meta.url), 'utf8'),
     ];
     for (const src of sources) expect(src).not.toMatch(/\.addEventListener\('submit', /);
