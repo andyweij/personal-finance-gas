@@ -1,7 +1,5 @@
-import { todayInTimeZone } from '../../../shared/dates';
 import { CASHFLOW_TYPES, DEFAULT_STOCK_CATEGORIES, STOCK_TX_TYPES } from '../../../shared/constants';
 import {
-  computeAllSavingsSummary,
   computeStockPortfolioSummary,
   computeStockPositionSummary,
   computeWatchlistSummary,
@@ -21,15 +19,18 @@ import {
 } from '../../../shared/stockForms';
 import { normalizeStockCategory, resolveStockModalPriceFields } from '../../../shared/validation';
 import {
+  bindSubmit,
   closeModal,
   el,
   fmtMoney,
   fmtNum,
+  fmtPct,
   makeInputField,
   makeSelectField,
   openModal,
   showToast,
-  TRASH_SVG, fmtPct, bindSubmit } from './helpers';
+  TRASH_SVG,
+} from './helpers';
 import { renderDividendCalendarCard } from './dividendCalendarUi';
 import { attachFxConverterById } from './fxConvert';
 import { renderRebalanceCard } from './rebalanceUi';
@@ -43,79 +44,14 @@ import {
   fmtShares,
   fmtSignedCurrency,
   fmtSignedPct,
+  todayYmdLocal,
 } from './stocks/format';
+import { getAllStockCategories } from './stocks/ordering';
+import { needsImmediateQuote, refreshQuoteForAsset } from './stocks/quotes';
+import { buildSavingsLinkSection } from './stocks/savingsLink';
 
-export { fmtQuoteTimestamp };
-
-/**
- * Q8 / F5: Right after a ticker replacement (or creating an auto-updated holding / watchlist item without a price),
- * push the edit to the server and fetch a quote for THAT asset only, so the holding never sits at price 0 until the
- * next scheduled run (or gets recorded as 0 by a month-end snapshot). Best-effort: offline / failures simply leave
- * the "報價待更新" state for the next scheduled or manual refresh.
- */
-async function refreshQuoteForAsset(ctx: UiContext, assetId: string): Promise<void> {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-  try {
-    await ctx.engine.syncNow();
-    const headers: Record<string, string> = { 'content-type': 'application/json' };
-    if (ctx.state.currentUser?.id) headers['x-expected-user'] = ctx.state.currentUser.id;
-    const res = await fetch('/api/market/refresh', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers,
-      body: JSON.stringify({ assetIds: [assetId] }),
-    });
-    if (!res.ok) return;
-    const json = (await res.json().catch(() => ({}))) as { updatedTickers?: unknown[] };
-    await ctx.engine.syncNow();
-    if ((json.updatedTickers?.length || 0) > 0) {
-      showToast('已取得最新報價', 'success');
-    }
-  } catch {
-    // Leave "報價待更新" for the next scheduled / manual refresh
-  }
-}
-
-function needsImmediateQuote(asset: AssetItem): boolean {
-  return asset.updateMode === '自動更新' && Boolean((asset.ticker || '').trim()) && !asset.priceUpdatedAt;
-}
-
-export function getAllStockCategories(ctx: UiContext): string[] {
-  const snap = ctx.engine.getSnapshot();
-  const seen = new Set<string>();
-  const out: string[] = [];
-  const push = (raw: string | undefined) => {
-    const cleaned = normalizeStockCategory(raw);
-    if (!cleaned || seen.has(cleaned)) return;
-    seen.add(cleaned);
-    out.push(cleaned);
-  };
-  for (const d of DEFAULT_STOCK_CATEGORIES) push(d);
-  for (const c of snap.settings.customStockCategories || []) push(c);
-  for (const a of snap.assetItems) {
-    if (!a.deletedAt && a.stockCategory) push(a.stockCategory);
-  }
-  return out;
-}
-
-export function getOrderedStockIds(ctx: UiContext): string[] {
-  const snap = ctx.engine.getSnapshot();
-  const portfolio = computeStockPortfolioSummary(
-    snap.assetItems,
-    snap.stockTransactions || [],
-    snap.settings
-  );
-  return portfolio.positions.map((p) => p.asset.id);
-}
-
-export function getOrderedWatchlistIds(ctx: UiContext): string[] {
-  const snap = ctx.engine.getSnapshot();
-  return computeWatchlistSummary(snap.assetItems).items.map((w) => w.asset.id);
-}
-
-function todayYmdLocal(): string {
-  return todayInTimeZone(); // v1.8.15: "today" is the APP_TIMEZONE date, like the server
-}
+export { fmtQuoteTimestamp } from './stocks/format';
+export { getAllStockCategories, getOrderedStockIds, getOrderedWatchlistIds } from './stocks/ordering';
 
 function createDailyChangeBadge(
   dailyChange: number | null,
@@ -155,76 +91,6 @@ function toggleStockFlip(ctx: UiContext, assetId: string, innerEl: HTMLElement):
     ctx.state.flippedStockIds.push(assetId);
     innerEl.classList.add('is-flipped');
   }
-}
-
-function buildSavingsLinkSection(
-  ctx: UiContext,
-  checkboxId: string,
-  selectId: string,
-  labelText: string,
-  subText: string,
-  defaultChecked: boolean
-): HTMLDivElement {
-  const snap = ctx.engine.getSnapshot();
-  const savings = computeAllSavingsSummary(
-    snap.assetItems,
-    snap.cashflowLogs,
-    snap.savingsAdjustments || [],
-    snap.settings
-  );
-
-  const wrap = document.createElement('div');
-  wrap.className = 'stock-link-box';
-
-  const label = document.createElement('label');
-  label.className = 'stock-link-check';
-  const cb = document.createElement('input');
-  cb.id = checkboxId;
-  cb.type = 'checkbox';
-  cb.checked = defaultChecked;
-  const textSpan = document.createElement('span');
-  const strong = document.createElement('strong');
-  strong.textContent = labelText;
-  const small = document.createElement('small');
-  small.textContent = subText;
-  textSpan.appendChild(strong);
-  textSpan.appendChild(small);
-  label.appendChild(cb);
-  label.appendChild(textSpan);
-  wrap.appendChild(label);
-
-  const accWrap = document.createElement('div');
-  accWrap.style.marginTop = '8px';
-  accWrap.style.display = defaultChecked ? 'block' : 'none';
-
-  const accLabel = document.createElement('label');
-  accLabel.className = 'section-label';
-  accLabel.htmlFor = selectId;
-  accLabel.style.marginBottom = '4px';
-  accLabel.textContent = '連動活存帳戶（選填）';
-
-  const sel = document.createElement('select');
-  sel.id = selectId;
-  const noneOpt = document.createElement('option');
-  noneOpt.value = '';
-  noneOpt.textContent = '不連動活存帳戶（僅寫入流水帳）';
-  sel.appendChild(noneOpt);
-  for (const s of savings.accounts) {
-    const opt = document.createElement('option');
-    opt.value = s.account.id;
-    opt.textContent = `${s.account.isDefaultSavings ? '★ ' : ''}${s.account.itemName} (${fmtMoney(s.currentBalanceTwd, ctx.state.masked)})`;
-    if (s.account.id === savings.defaultAccountId) opt.selected = true;
-    sel.appendChild(opt);
-  }
-  accWrap.appendChild(accLabel);
-  accWrap.appendChild(sel);
-  wrap.appendChild(accWrap);
-
-  cb.addEventListener('change', () => {
-    accWrap.style.display = cb.checked ? 'block' : 'none';
-  });
-
-  return wrap;
 }
 
 export function renderStocksTab(ctx: UiContext): void {

@@ -1,3 +1,4 @@
+import { todayInTimeZone } from '../../../../shared/dates';
 import { roundTo } from '../../../../shared/format';
 import { fmtPct } from '../helpers';
 
@@ -55,4 +56,8 @@ export function fmtSignedPct(pct: number, masked: boolean, decimals = 1): string
 
 export function fmtShares(shares: number): string {
   return Number(shares || 0).toLocaleString('zh-TW', { maximumFractionDigits: 4 });
+}
+
+export function todayYmdLocal(): string {
+  return todayInTimeZone(); // v1.8.15: "today" is the APP_TIMEZONE date, like the server
 }
