@@ -136,10 +136,12 @@ import {
   StaleSnapshotError,
   type LocalFinanceDB,
   type LocalMeta,
+  type OpenOutcome,
   type PinMetaGuard,
   type PinMetaMutationDecision,
   type PinMetaMutationResult,
 } from '../db/localDb';
+import { DB_CLOSED_BY_UPGRADE_MESSAGE } from '../db/dbLayout';
 import { createCrossTabChannel, type CrossTabChannel } from './crossTab';
 
 export type SyncStateKind = 'synced' | 'syncing' | 'pending' | 'offline' | 'auth_required' | 'conflict';
@@ -176,6 +178,8 @@ export interface SyncEngineOptions {
   onAuthRequired?: () => void;
   onAccountMismatch?: (info: { error: string; expectedUserId?: string; actualUserId?: string }) => void;
   onError?: (message: string) => void;
+  /** Pkg I1 §2.2：其他分頁的程式版本轉換了本機資料庫，這個分頁已停用，需要重新整理 */
+  onDbClosedByUpgrade?: () => void;
 }
 
 export interface SplitParticipantInput {
@@ -427,6 +431,9 @@ export class SyncEngine {
   /** P2-C10: request of the sync pass in flight, aborted by destroy() */
   private activeSyncController: AbortController | null = null;
   private destroyed = false;
+  /** Pkg I1 §2.2：其他分頁轉換了資料庫，連線已關閉；之後的操作都要求重新整理 */
+  private dbClosedByUpgrade = false;
+  private unsubscribeDbClosedByUpgrade: (() => void) | null = null;
 
   private readonly fetchImpl: typeof fetch;
   private readonly isOnline: () => boolean;
@@ -471,7 +478,7 @@ export class SyncEngine {
     if (this.dbChannel) {
       this.dbChannel.onmessage = (data: unknown) => {
         const msg = data as { type?: string; senderId?: string } | null;
-        if (!msg || msg.senderId === this.instanceId || this.destroyed) return;
+        if (!msg || msg.senderId === this.instanceId || this.destroyed || this.dbClosedByUpgrade) return;
         if (msg.type === 'snapshot_changed') {
           // v1.8.15: a burst of writes in another tab (e.g. a sync applying many batches) reloads once
           if (this.crossTabReloadTimer !== null) clearTimeout(this.crossTabReloadTimer);
@@ -546,11 +553,14 @@ export class SyncEngine {
       'saveUtilityRents',
     ] as const;
 
+    this.unsubscribeDbClosedByUpgrade = this.db.onClosedByUpgrade(() => this.enterDbClosedByUpgrade());
+
     const self = this as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
     for (const methodName of serializedMethods) {
       const orig = self[methodName].bind(this);
       self[methodName] = (...args: unknown[]) =>
         this.runSerialized(async () => {
+          if (this.dbClosedByUpgrade) throw new Error(DB_CLOSED_BY_UPGRADE_MESSAGE);
           // P2-C6: another tab wrote the snapshot after this tab last read it. Reload and recompute the edit
           // on top of the latest data instead of overwriting it (nothing was written: the commit aborted).
           // v1.8.15: retry a few times (busy tabs), then fail with a message the user can act on.
@@ -594,8 +604,37 @@ export class SyncEngine {
     }
   }
 
+  /**
+   * Pkg I1 §2.2：其他分頁以版本變更交易轉換了資料庫（versionchange 的 newVersion 為數字），連線已關閉。
+   * 停止同步排程與跨分頁重讀；序列化方法改丟「請重新整理」的錯誤。記憶體中的資料不變：
+   * 本機編輯都是先寫入 IndexedDB 才更新記憶體，寫入失敗的編輯本來就不會生效。
+   */
+  private enterDbClosedByUpgrade(): void {
+    if (this.dbClosedByUpgrade || this.destroyed) return;
+    this.dbClosedByUpgrade = true;
+    if (this.crossTabReloadTimer !== null) {
+      clearTimeout(this.crossTabReloadTimer);
+      this.crossTabReloadTimer = null;
+    }
+    this.clearScheduledRetry();
+    try {
+      this.activeSyncController?.abort();
+    } catch {
+      // ignore
+    }
+    try {
+      this.opts.onDbClosedByUpgrade?.();
+    } catch {
+      // UI callback errors must not break the engine
+    }
+  }
+
+  isDbClosedByUpgrade(): boolean {
+    return this.dbClosedByUpgrade;
+  }
+
   async reloadFromIndexedDb(): Promise<void> {
-    if (this.destroyed) return;
+    if (this.destroyed || this.dbClosedByUpgrade) return;
     await this.runSerialized(() => this.reloadStateUnlocked());
   }
 
@@ -711,7 +750,7 @@ export class SyncEngine {
 
   /** Reloads in-memory state from IndexedDB. Caller must already hold the runSerialized lock. */
   private async reloadStateUnlocked(): Promise<void> {
-    if (this.destroyed) return;
+    if (this.destroyed || this.dbClosedByUpgrade) return;
     this.snapshot = await this.db.getSnapshot();
     this.meta = await this.db.getMeta();
     this.conflicts = await this.db.getConflicts();
@@ -740,6 +779,8 @@ export class SyncEngine {
    */
   destroy(): Promise<void> {
     this.destroyed = true;
+    this.unsubscribeDbClosedByUpgrade?.();
+    this.unsubscribeDbClosedByUpgrade = null;
     if (this.crossTabReloadTimer !== null) {
       clearTimeout(this.crossTabReloadTimer);
       this.crossTabReloadTimer = null;
@@ -775,8 +816,24 @@ export class SyncEngine {
     return this.db.deleteDatabase();
   }
 
-  async init(): Promise<void> {
-    await this.db.open();
+  /**
+   * Opens the local database (Pkg I1: may convert a newer layout inside a version-change transaction, or throw
+   * UpgradeFailedError leaving the database untouched) and loads it into memory.
+   */
+  async init(): Promise<OpenOutcome> {
+    const outcome = await this.db.open();
+    await this.loadAfterOpen();
+    return outcome;
+  }
+
+  /** Pkg I1 §2.1 第 6 點：使用者確認後清除無法判定的快取，並重新載入 */
+  async clearAmbiguousCacheAndInit(): Promise<OpenOutcome> {
+    const outcome = await this.db.clearAmbiguousCache();
+    await this.loadAfterOpen();
+    return outcome;
+  }
+
+  private async loadAfterOpen(): Promise<void> {
     await this.runSerialized(async () => {
       this.snapshot = await this.db.getSnapshot();
       this.meta = await this.db.getMeta();
@@ -5575,7 +5632,7 @@ export class SyncEngine {
   }
 
   private scheduleRetry(overrideDelayMs?: number): void {
-    if (this.accountMismatchHalted || this.destroyed) return;
+    if (this.accountMismatchHalted || this.destroyed || this.dbClosedByUpgrade) return;
     this.clearScheduledRetry();
     let delayMs: number;
     if (overrideDelayMs !== undefined) {
@@ -5587,7 +5644,7 @@ export class SyncEngine {
     }
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
-      if (this.isOnline() && !this.accountMismatchHalted && !this.destroyed) {
+      if (this.isOnline() && !this.accountMismatchHalted && !this.destroyed && !this.dbClosedByUpgrade) {
         void this.syncNow();
       }
     }, delayMs);
@@ -5596,6 +5653,9 @@ export class SyncEngine {
   private syncingIsFullPull = false;
 
   async syncNow(forceFullPull = false): Promise<SyncResult> {
+    if (this.dbClosedByUpgrade) {
+      return { ok: false, error: DB_CLOSED_BY_UPGRADE_MESSAGE };
+    }
     if (this.accountMismatchHalted) {
       return {
         ok: false,

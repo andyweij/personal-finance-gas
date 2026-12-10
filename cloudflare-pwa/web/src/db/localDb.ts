@@ -21,10 +21,29 @@ import type {
   SyncRejection,
 } from '../../../shared/types';
 import type { LocalPinVerifier } from '../auth/pinLocal';
+import {
+  CLEARED_SNAPSHOT_BACKUPS_KEY,
+  DB_CLOSED_BY_UPGRADE_MESSAGE,
+  LAYOUT_KEY,
+  MAX_OPEN_ATTEMPTS,
+  OPEN_BLOCKED_NOTICE_MS,
+  SNAPSHOT_KEY,
+  STORE_KV,
+  STORE_OUTBOX,
+  STORE_RECORDS,
+  SUPPORTED_LAYOUT,
+  UpgradeFailedError,
+  classifyLayout,
+  probeLayoutInTx,
+  probePendingInTx,
+  probeShowsEncryption,
+  storeNamesOf,
+  whenAllSucceed,
+  type DetectedLayout,
+  type LayoutProbe,
+} from './dbLayout';
 
-const DB_VERSION = 1;
-const STORE_KV = 'kv';
-const STORE_OUTBOX = 'outbox';
+export { UpgradeFailedError } from './dbLayout';
 
 export function createDefaultLedger(): Ledger {
   return {
@@ -208,8 +227,116 @@ export class StaleSnapshotError extends Error {
   }
 }
 
+/** Pkg I1 §2.1：`open()` 的結果。`converted` 不為 null 時，畫面顯示一次轉換提示。 */
+export interface OpenOutcome {
+  converted: null | 'records-v2-to-snapshot-v1' | 'cleared-ambiguous';
+}
+
+export interface LocalFinanceDBOptions {
+  /**
+   * §2.1 第 5 點：以「目前版本 + 1」開啟被其他分頁擋住超過 3 秒時以 true 呼叫；之後轉換繼續（或請求結束）時以 false 呼叫。
+   */
+  onOpenBlocked?: (blocked: boolean) => void;
+  /** 預設 3000 ms（`OPEN_BLOCKED_NOTICE_MS`），測試可以調短 */
+  openBlockedNoticeMs?: number;
+  /**
+   * 測試用：探查之後、以「目前版本 + 1」重開之前呼叫，用來模擬其他分頁在這段期間完成轉換（§2.3 VersionError）。
+   * 這時沒有任何開啟中的連線與交易，可以 await。
+   */
+  beforeUpgradeOpen?: (info: { currentVersion: number; attempt: number }) => Promise<void> | void;
+}
+
+/** close() 在開啟請求進行中被呼叫（分頁關閉）：版本變更交易中止，資料庫不變。 */
+export class OpenCancelledError extends Error {
+  constructor() {
+    super('LocalFinanceDB open was cancelled');
+    this.name = 'OpenCancelledError';
+  }
+}
+
+/** 清除流程在版本變更交易中重新判定，結果已不是 'ambiguous'：取消清除、不改資料，改走一般開啟。 */
+class NotAmbiguousSignal extends Error {}
+
+interface ProbeResult {
+  db: IDBDatabase;
+  probe: LayoutProbe;
+  layout: DetectedLayout;
+  /** `kv` 或 `outbox` 不存在，需要在版本變更交易中補建 */
+  missingCoreStores: boolean;
+}
+
+type UpgradeOpenResult =
+  | { kind: 'version_error' }
+  | { kind: 'no_upgrade'; db: IDBDatabase }
+  | { kind: 'opened'; db: IDBDatabase; converted: OpenOutcome['converted'] };
+
+function createCoreStoresIfMissing(db: IDBDatabase): void {
+  if (!db.objectStoreNames.contains(STORE_KV)) {
+    db.createObjectStore(STORE_KV);
+  }
+  if (!db.objectStoreNames.contains(STORE_OUTBOX)) {
+    const outbox = db.createObjectStore(STORE_OUTBOX, { keyPath: 'mutationId' });
+    outbox.createIndex('clientTimestamp', 'clientTimestamp', { unique: false });
+  }
+}
+
+/**
+ * §2.1 降版轉換第 2 點：清除同步游標並要求整份下載；鎖定畫面欄位（AUTH_META_FIELDS）與其他欄位原樣保留。
+ * 共用帳本的游標也是同步游標，一併清除，否則快照清空後共用帳本的資料不會重新下載。
+ */
+export function resetMetaForFullResync(raw: unknown): LocalMeta {
+  const base: LocalMeta =
+    raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...(raw as LocalMeta) } : createDefaultLocalMeta();
+  base.syncCursor = null;
+  base.lastSyncedAt = null;
+  base.pendingFullResync = true;
+  delete base.sharedCursors;
+  return base;
+}
+
+/**
+ * 在版本變更交易中把資料庫轉成「空的整份快照」（I1 的降版轉換與 'ambiguous' 的清除共用）：
+ * - `kv.snapshot` 存在時原樣附加到 `cleared_snapshot_backups` 再刪除（不拆解，保證可完整恢復）；
+ * - `records` store 存在時刪除（只存伺服器資料的本機副本，可以重新下載）；
+ * - `outbox`、`frozen_outbox`、`rejections`、`conflicts` 與所有雜項 key 都保留；
+ * - `meta` 清除同步游標、設定 pendingFullResync；寫入 `layout`；遞增 `snapshot_rev`。
+ * 全部以 IndexedDB 回呼完成；任何錯誤都會中止整筆交易，資料庫維持原狀。
+ */
+function resetToEmptySnapshotInTx(db: IDBDatabase, tx: IDBTransaction, hasSnapshot: boolean, now: string): void {
+  if (db.objectStoreNames.contains(STORE_RECORDS)) {
+    db.deleteObjectStore(STORE_RECORDS);
+  }
+  createCoreStoresIfMissing(db);
+  const kv = tx.objectStore(STORE_KV);
+  const reqs: Record<string, IDBRequest> = {
+    meta: kv.get('meta'),
+    rev: kv.get('snapshot_rev'),
+  };
+  if (hasSnapshot) {
+    reqs.snapshot = kv.get(SNAPSHOT_KEY);
+    reqs.backups = kv.get(CLEARED_SNAPSHOT_BACKUPS_KEY);
+  }
+  whenAllSucceed(reqs, (r) => {
+    if (hasSnapshot) {
+      const backups = Array.isArray(r.backups) ? (r.backups as unknown[]).slice() : [];
+      backups.push({ clearedAt: now, snapshot: r.snapshot });
+      kv.put(backups, CLEARED_SNAPSHOT_BACKUPS_KEY);
+      kv.delete(SNAPSHOT_KEY);
+    }
+    kv.put(resetMetaForFullResync(r.meta), 'meta');
+    kv.put(SUPPORTED_LAYOUT, LAYOUT_KEY);
+    kv.put((Number(r.rev) || 0) + 1, 'snapshot_rev');
+  });
+}
+
 export class LocalFinanceDB {
   private db: IDBDatabase | null = null;
+  /** §2.2：其他分頁轉換了資料庫（versionchange 的 newVersion 為數字），這個連線已關閉 */
+  private closedByUpgrade = false;
+  private readonly closedByUpgradeListeners = new Set<() => void>();
+  /** close() 時遞增，讓進行中的開啟請求取消（§2.1 第 5 點：分頁先關閉時資料庫不變） */
+  private openGeneration = 0;
+  private lastOpenOutcome: OpenOutcome = { converted: null };
 
   static dbNameForUser(userId?: string | null): string {
     const cleaned = String(userId || '').trim();
@@ -219,36 +346,364 @@ export class LocalFinanceDB {
     return `personal-finance-pwa-db:${cleaned}`;
   }
 
-  constructor(private readonly dbName = 'personal-finance-pwa-db') {}
+  constructor(
+    private readonly dbName = 'personal-finance-pwa-db',
+    private readonly options: LocalFinanceDBOptions = {}
+  ) {}
 
   getDbName(): string {
     return this.dbName;
   }
 
-  async open(): Promise<void> {
-    if (this.db) return;
-    this.db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const req = indexedDB.open(this.dbName, DB_VERSION);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(STORE_KV)) {
-          db.createObjectStore(STORE_KV);
+  /** 最近一次成功開啟的結果（是否做過降版轉換或清除） */
+  getLastOpenOutcome(): OpenOutcome {
+    return this.lastOpenOutcome;
+  }
+
+  isClosedByUpgrade(): boolean {
+    return this.closedByUpgrade;
+  }
+
+  /** §2.2：其他分頁轉換資料庫、這個連線被關閉時呼叫。回傳取消訂閱的函式。 */
+  onClosedByUpgrade(listener: () => void): () => void {
+    this.closedByUpgradeListeners.add(listener);
+    return () => {
+      this.closedByUpgradeListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Pkg I1 §2.1：不再以固定版本開啟。
+   * 1. 不指定版本開啟並判定實際結構；等於 SUPPORTED_LAYOUT 就完成（標記遺失時在一般交易中補寫）。
+   * 2. 'ambiguous'／'unknown'：不轉換、不清除，丟出 UpgradeFailedError。
+   * 3. 可轉換的結構（'records-v2'）：以「目前版本 + 1」重開，在版本變更交易中重新判定並轉換。
+   *    收到 VersionError（其他分頁已轉換過）就回到第 1 步，最多 MAX_OPEN_ATTEMPTS 次。
+   */
+  async open(): Promise<OpenOutcome> {
+    if (this.db) return { converted: null };
+    const gen = this.openGeneration;
+    for (let attempt = 1; attempt <= MAX_OPEN_ATTEMPTS; attempt++) {
+      const probed = await this.probeOpen(gen);
+      if (!probed) continue;
+      const { db, probe, layout, missingCoreStores } = probed;
+      if (layout === SUPPORTED_LAYOUT && !missingCoreStores) {
+        if (!probe.hasLayoutKey) {
+          try {
+            await this.writeLayoutMarkerIfMissing(db);
+          } catch (err) {
+            db.close();
+            if (this.isConnectionClosedError(err)) continue;
+            throw err;
+          }
         }
-        if (!db.objectStoreNames.contains(STORE_OUTBOX)) {
-          const outbox = db.createObjectStore(STORE_OUTBOX, { keyPath: 'mutationId' });
-          outbox.createIndex('clientTimestamp', 'clientTimestamp', { unique: false });
+        return this.attach(db, gen, { converted: null });
+      }
+      if (layout === 'ambiguous' || layout === 'unknown') {
+        const canClearCache = layout === 'ambiguous' && !probeShowsEncryption(probe) && (await this.pendingIsEmpty(db));
+        db.close();
+        throw new UpgradeFailedError(layout, { layout, canClearCache });
+      }
+      const currentVersion = db.version;
+      db.close();
+      await this.options.beforeUpgradeOpen?.({ currentVersion, attempt });
+      this.assertNotCancelled(gen);
+      const result = await this.upgradeOpen(currentVersion + 1, 'convert', gen);
+      if (result.kind === 'version_error') continue;
+      if (result.kind === 'no_upgrade') {
+        // 另一個分頁剛以同一個版本號完成轉換：這次沒有版本變更交易，回到第 1 步重新判定
+        result.db.close();
+        continue;
+      }
+      return this.attach(result.db, gen, { converted: result.converted });
+    }
+    throw new UpgradeFailedError('version_retries_exhausted');
+  }
+
+  /**
+   * §2.1 第 6 點：'ambiguous' 時由使用者確認後「清除快取並重新下載」。
+   * 以「目前版本 + 1」開啟，在排他的版本變更交易中重新判定結構、重新檢查兩個待送佇列，都通過才清除。
+   * 重新判定的結果已不是 'ambiguous' 時取消清除、不改任何資料，改走一般開啟。
+   */
+  async clearAmbiguousCache(): Promise<OpenOutcome> {
+    if (this.db) return { converted: null };
+    const gen = this.openGeneration;
+    for (let attempt = 1; attempt <= MAX_OPEN_ATTEMPTS; attempt++) {
+      const probed = await this.probeOpen(gen);
+      if (!probed) continue;
+      const { db, layout } = probed;
+      const currentVersion = db.version;
+      db.close();
+      if (layout !== 'ambiguous') return this.open();
+      await this.options.beforeUpgradeOpen?.({ currentVersion, attempt });
+      this.assertNotCancelled(gen);
+      let result: UpgradeOpenResult;
+      try {
+        result = await this.upgradeOpen(currentVersion + 1, 'clear', gen);
+      } catch (err) {
+        if (err instanceof NotAmbiguousSignal) return this.open();
+        throw err;
+      }
+      if (result.kind === 'version_error') continue;
+      if (result.kind === 'no_upgrade') {
+        result.db.close();
+        continue;
+      }
+      return this.attach(result.db, gen, { converted: result.converted });
+    }
+    throw new UpgradeFailedError('version_retries_exhausted');
+  }
+
+  private assertNotCancelled(gen: number): void {
+    if (this.openGeneration !== gen) throw new OpenCancelledError();
+  }
+
+  private isConnectionClosedError(err: unknown): boolean {
+    const name = (err as { name?: string } | null)?.name;
+    return name === 'InvalidStateError' || name === 'AbortError';
+  }
+
+  private attach(db: IDBDatabase, gen: number, outcome: OpenOutcome): OpenOutcome {
+    if (this.openGeneration !== gen) {
+      db.close();
+      throw new OpenCancelledError();
+    }
+    // §2.2: another tab deleting (logout, newVersion === null) or converting (a number) this database
+    db.onversionchange = (event: IDBVersionChangeEvent) => {
+      db.close();
+      if (this.db === db) this.db = null;
+      if (event.newVersion !== null && event.newVersion !== undefined) {
+        this.closedByUpgrade = true;
+        for (const listener of Array.from(this.closedByUpgradeListeners)) {
+          try {
+            listener();
+          } catch {
+            // a listener error must not keep the other listeners from running
+          }
+        }
+      }
+    };
+    this.db = db;
+    this.closedByUpgrade = false;
+    this.lastOpenOutcome = outcome;
+    return outcome;
+  }
+
+  /**
+   * §2.1 第 1、2 步：不指定版本開啟並判定實際結構。資料庫不存在時直接建立本版本的結構並寫入標記。
+   * 回傳 null 代表探查用的連線在判定前被其他分頁的版本變更關閉，呼叫端重新探查。
+   */
+  private probeOpen(gen: number): Promise<ProbeResult | null> {
+    this.assertNotCancelled(gen);
+    return new Promise<ProbeResult | null>((resolve, reject) => {
+      const req = indexedDB.open(this.dbName);
+      req.onupgradeneeded = () => {
+        // oldVersion === 0: a brand-new database
+        const tx = req.transaction;
+        try {
+          createCoreStoresIfMissing(req.result);
+          tx?.objectStore(STORE_KV).put(SUPPORTED_LAYOUT, LAYOUT_KEY);
+        } catch {
+          try {
+            tx?.abort();
+          } catch {
+            // already aborted
+          }
         }
       };
       req.onsuccess = () => {
-        const opened = req.result;
-        // H3: let another tab delete this database on logout instead of being blocked by our open handle
-        opened.onversionchange = () => {
-          opened.close();
-          if (this.db === opened) this.db = null;
+        const db = req.result;
+        // While probing, never block another tab's conversion: just let go of this connection
+        db.onversionchange = () => db.close();
+        const storeNames = storeNamesOf(db);
+        const missingCoreStores = !storeNames.includes(STORE_KV) || !storeNames.includes(STORE_OUTBOX);
+        const finish = (probe: LayoutProbe) =>
+          resolve({ db, probe, layout: classifyLayout(probe), missingCoreStores });
+        if (!storeNames.includes(STORE_KV)) {
+          finish({ storeNames, hasLayoutKey: false, layoutValue: undefined, hasCrypto: false, hasSnapshot: false });
+          return;
+        }
+        let tx: IDBTransaction;
+        try {
+          tx = db.transaction(STORE_KV, 'readonly');
+        } catch (err) {
+          db.close();
+          if (this.isConnectionClosedError(err)) resolve(null);
+          else reject(err);
+          return;
+        }
+        let probe: LayoutProbe | null = null;
+        probeLayoutInTx(db, tx, (p) => {
+          probe = p;
+        });
+        tx.oncomplete = () => {
+          if (probe) finish(probe);
+          else {
+            db.close();
+            resolve(null);
+          }
         };
-        resolve(opened);
+        tx.onabort = () => {
+          db.close();
+          resolve(null);
+        };
       };
       req.onerror = () => reject(req.error);
+    });
+  }
+
+  /** §2.1 第 2 步：結構正確、只是標記遺失時，在一般的讀寫交易中補寫標記，不動任何資料。 */
+  private writeLayoutMarkerIfMissing(db: IDBDatabase): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_KV, 'readwrite');
+      probeLayoutInTx(db, tx, (probe) => {
+        if (!probe.hasLayoutKey && classifyLayout(probe) === SUPPORTED_LAYOUT) {
+          tx.objectStore(STORE_KV).put(SUPPORTED_LAYOUT, LAYOUT_KEY);
+        }
+      });
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error || new DOMException('aborted', 'AbortError'));
+    });
+  }
+
+  /** 'ambiguous' 時決定要不要顯示清除選項：`outbox` 與 `frozen_outbox` 都是空的。只用來決定顯示，清除時會再檢查。 */
+  private pendingIsEmpty(db: IDBDatabase): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      const names = storeNamesOf(db).filter((n) => n === STORE_KV || n === STORE_OUTBOX);
+      if (names.length === 0) {
+        resolve(true);
+        return;
+      }
+      let empty = false;
+      try {
+        const tx = db.transaction(names, 'readonly');
+        probePendingInTx(db, tx, (p) => {
+          empty = p.outboxCount === 0 && p.frozenCount === 0;
+        });
+        tx.oncomplete = () => resolve(empty);
+        tx.onabort = () => resolve(false);
+      } catch {
+        resolve(false);
+      }
+    });
+  }
+
+  /**
+   * §2.1 第 3 步與第 6 點：以指定版本開啟，所有轉換都在 `onupgradeneeded` 的版本變更交易中完成。
+   * 交易中只用 IndexedDB 回呼，不 await 其他 Promise，所以交易不會在轉換中途自動提交。
+   */
+  private upgradeOpen(targetVersion: number, mode: 'convert' | 'clear', gen: number): Promise<UpgradeOpenResult> {
+    return new Promise<UpgradeOpenResult>((resolve, reject) => {
+      let upgraded = false;
+      let failure: Error | null = null;
+      let converted: OpenOutcome['converted'] = null;
+      let blockedTimer: ReturnType<typeof setTimeout> | null = null;
+      let blockedNotified = false;
+      const settleBlocked = () => {
+        if (blockedTimer !== null) {
+          clearTimeout(blockedTimer);
+          blockedTimer = null;
+        }
+        if (blockedNotified) {
+          blockedNotified = false;
+          this.options.onOpenBlocked?.(false);
+        }
+      };
+
+      const req = indexedDB.open(this.dbName, targetVersion);
+      req.onblocked = () => {
+        if (blockedTimer !== null || blockedNotified) return;
+        blockedTimer = setTimeout(() => {
+          blockedTimer = null;
+          blockedNotified = true;
+          this.options.onOpenBlocked?.(true);
+        }, this.options.openBlockedNoticeMs ?? OPEN_BLOCKED_NOTICE_MS);
+      };
+      req.onupgradeneeded = () => {
+        settleBlocked();
+        upgraded = true;
+        const db = req.result;
+        const tx = req.transaction as IDBTransaction;
+        const fail = (err: Error) => {
+          if (!failure) failure = err;
+          try {
+            tx.abort();
+          } catch {
+            // already aborted
+          }
+        };
+        if (this.openGeneration !== gen) {
+          fail(new OpenCancelledError());
+          return;
+        }
+        const now = new Date().toISOString();
+        try {
+          createCoreStoresIfMissing(db);
+          probeLayoutInTx(db, tx, (probe) => {
+            try {
+              // Re-detect inside the exclusive transaction: another tab may have just converted the database
+              const layout = classifyLayout(probe);
+              if (mode === 'convert') {
+                if (layout === SUPPORTED_LAYOUT) {
+                  if (!probe.hasLayoutKey) tx.objectStore(STORE_KV).put(SUPPORTED_LAYOUT, LAYOUT_KEY);
+                } else if (layout === 'records-v2') {
+                  resetToEmptySnapshotInTx(db, tx, probe.hasSnapshot, now);
+                  converted = 'records-v2-to-snapshot-v1';
+                } else if (layout === 'ambiguous' && !probeShowsEncryption(probe)) {
+                  probePendingInTx(db, tx, (p) => {
+                    fail(
+                      new UpgradeFailedError('ambiguous', {
+                        layout,
+                        canClearCache: p.outboxCount === 0 && p.frozenCount === 0,
+                      })
+                    );
+                  });
+                } else {
+                  fail(new UpgradeFailedError(layout === 'ambiguous' ? 'ambiguous' : 'unknown', { layout }));
+                }
+                return;
+              }
+              // mode === 'clear'
+              if (layout !== 'ambiguous' || probeShowsEncryption(probe)) {
+                fail(new NotAmbiguousSignal());
+                return;
+              }
+              probePendingInTx(db, tx, (p) => {
+                try {
+                  if (p.outboxCount > 0 || p.frozenCount > 0) {
+                    fail(new UpgradeFailedError('clear_cancelled_pending', { layout }));
+                    return;
+                  }
+                  resetToEmptySnapshotInTx(db, tx, probe.hasSnapshot, now);
+                  converted = 'cleared-ambiguous';
+                } catch (err) {
+                  fail(new UpgradeFailedError('conversion_failed', { cause: err }));
+                }
+              });
+            } catch (err) {
+              fail(new UpgradeFailedError('conversion_failed', { cause: err }));
+            }
+          });
+        } catch (err) {
+          fail(new UpgradeFailedError('conversion_failed', { cause: err }));
+        }
+      };
+      req.onsuccess = () => {
+        settleBlocked();
+        const db = req.result;
+        if (!upgraded) {
+          resolve({ kind: 'no_upgrade', db });
+          return;
+        }
+        resolve({ kind: 'opened', db, converted });
+      };
+      req.onerror = (event) => {
+        settleBlocked();
+        event.preventDefault?.();
+        const err = req.error;
+        if (failure) reject(failure);
+        else if (err?.name === 'VersionError') resolve({ kind: 'version_error' });
+        else reject(new UpgradeFailedError('conversion_failed', { cause: err }));
+      };
     });
   }
 
@@ -282,6 +737,8 @@ export class LocalFinanceDB {
   }
 
   close(): void {
+    // Cancels an open request still in progress (§2.1 第 5 點：分頁先關閉時，版本變更交易中止、資料庫不變)
+    this.openGeneration += 1;
     if (this.db) {
       this.db.close();
       this.db = null;
@@ -289,7 +746,9 @@ export class LocalFinanceDB {
   }
 
   private getDb(): IDBDatabase {
-    if (!this.db) throw new Error('LocalFinanceDB is not open');
+    if (!this.db) {
+      throw new Error(this.closedByUpgrade ? DB_CLOSED_BY_UPGRADE_MESSAGE : 'LocalFinanceDB is not open');
+    }
     return this.db;
   }
 

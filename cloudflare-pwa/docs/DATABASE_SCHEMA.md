@@ -289,6 +289,7 @@ flowchart LR
 ```
 
 - **單一 Transaction 原子寫入與先存後改**：`commitLocalMutation()` 先於同一筆 IndexedDB 交易內原子持久化 `kv['snapshot']` 與 `outbox` 後才更新記憶體狀態；自動整併同一筆紀錄的離線編輯時會排除已送出等待回應的 in-flight 異動，並於 ack 後針對所有實體自動 rebase 最新 `version`。
+- **資料結構標記與降版保護（Pkg I1，v2.58.4 起）**：`kv['layout']` 記錄本機資料結構（`'snapshot-v1'` 為整份快照；`'records-v2'` 保留給 Pkg I2 的逐筆儲存）。開啟時不再指定固定版本號，先判定實際結構；需要轉換時以「目前版本 + 1」重開，轉換一律在 `onupgradeneeded` 的版本變更交易中完成（IndexedDB 版本號只當計數器，永遠往上加）。`kv` 有 `crypto` 標頭或標記值不認得時判定為無法辨識，不讀取、不轉換、不清除。其他分頁轉換資料庫時，舊分頁顯示「請重新整理」橫幅。詳見 [`SDD_indexeddb_record_store.md`](./SDD_indexeddb_record_store.md) §2。
 - **衝突、拒絕、游標與 Epoch 保護**：伺服器以條件式 `UPDATE ... WHERE user_id = ? AND id = ? AND version = ?`（新建採 `INSERT ... ON CONFLICT DO NOTHING`）、`sync_idempotency` 與單調遞增 `user_sync_state.change_seq` 合併於同一 `db.batch()` 原子執行；`updated_at` 一律寫入伺服器時間（舊版無 `baseVersion` 客戶端改以 `sync_lww_timestamps` 維持 LWW 相容）；`replace` 覆蓋匯入會遞增 `data_epoch` 通知其他裝置完整重載；並支援 `X-Expected-User`（409 防跨帳號寫入）、`BroadcastChannel` 跨分頁帳號切換、Web Locks、分批同步（單批上限 50／伺服器上限 200）與逾時退避重試。
 
 ---
