@@ -10,16 +10,22 @@
 > - 帳本預算計入範圍（PR 95，`v2.54.0`），佔用 migration `0039`（`0039_ledger_budget_scope.sql`）；
 > - Pkg H2（PR 93，`v2.55.0`），不需要 migration。
 >
-> 目前 `main` 為 `v2.55.0`、`DB_SCHEMA_VERSION = '0039'`，因此 Pkg E～G 再順延為 **`v2.56.0`～`v2.58.0`**，遷移改為 **`0040`**。實作 Pkg E 時以當時 `web/src/version.ts` 的 `APP_VERSION` 與 `DB_SCHEMA_VERSION` 為準，若已不是 `2.55.0`／`0039`，再依序順延。
+> 當時 `main` 為 `v2.55.0`、`DB_SCHEMA_VERSION = '0039'`，因此 Pkg E～G 再順延為 `v2.56.0`～`v2.58.0`，遷移改為 `0040`。
 >
 > **第三次順延**：
 > - Pkg E 已於 `v2.56.0` 完成（PR 97），並建立 migration `0040`。Pkg F、G 需要的 `insurance_policies_json`、`month_close_json` 欄位已在 `0040` 一起建立。
 > - 之後又完成了 Pkg J（[SDD_dividend_forecast.md](./SDD_dividend_forecast.md)）：J1（PR 101，`v2.57.0`，不需要 migration）與 J2（PR 102、104，`v2.58.0`，migration `0041_dividend_schedule.sql`）。
 > - Pkg K（[SDD_stocks_tab_split.md](./SDD_stocks_tab_split.md)，PR 109）屬內部重構，使用 PATCH 版本 `v2.58.1`～`v2.58.3`。
 >
-> 目前 `main` 為 `v2.58.3`、`DB_SCHEMA_VERSION = '0041'`，因此 **Pkg F 預留 `v2.59.0`、Pkg G 預留 `v2.60.0`**。兩者都沿用 `0040` 已建立的欄位，**不需要新的 migration**，`DB_SCHEMA_VERSION` 維持 `'0041'`。
+> 當時 `main` 為 `v2.58.3`、`DB_SCHEMA_VERSION = '0041'`，因此 Pkg F、G 改為預留 `v2.59.0`、`v2.60.0`，並沿用 `0040` 已建立的欄位。
 >
-> **順延條件**：PATCH 版本（例如 `v2.58.4`）不影響 F、G 的預留版本。只有在 `v2.59.0` 或 `v2.60.0` 已被其他功能使用時，才依 F、G 的順序改用下一個可用的 MINOR 版本。實作時以當時 `web/src/version.ts` 與 `VERSION_HIGHLIGHTS` 判斷。
+> **最終版本**（全部完成）：
+> - Pkg D：`v2.52.0`（PR 88）
+> - Pkg E：`v2.56.0`（PR 97，migration `0040`）
+> - Pkg F：`v2.59.0`（PR 112，不需要 migration）
+> - Pkg G：`v2.60.0`（PR 113，不需要 migration）
+>
+> 期間另有 Pkg I1（PR 111，`v2.58.4`，[SDD_indexeddb_record_store.md](./SDD_indexeddb_record_store.md)）以 PATCH 版本發布。完成時 `DB_SCHEMA_VERSION` 為 `'0041'`。
 >
 > **涵蓋主題**（「第二級：台灣情境的財務深度」與「第三級：智慧提醒」）：
 > 1. 異常與漲價偵測（重複記帳、固定費用變動、分類暴增、大額單筆）
@@ -29,7 +35,7 @@
 >
 > **不在範圍**：除權息行事曆已經存在（`web/src/ui/dividendCalendarUi.ts`、`shared/analytics.ts` 的 `computeDividendCalendar`），本階段不重做。
 >
-> **狀態**：Pkg D（`v2.52.0`）、Pkg E（`v2.56.0`）已實作；**Pkg F 已實作（v2.59.0）**；**Pkg G 已實作（v2.60.0）**。本文件只描述規格與拆分方式，不含程式碼變更。
+> **狀態**：全部已實作：Pkg D（`v2.52.0`）、Pkg E（`v2.56.0`）、Pkg F（`v2.59.0`）、Pkg G（`v2.60.0`）。本文件只描述規格與拆分方式，不含程式碼變更。
 
 ---
 
