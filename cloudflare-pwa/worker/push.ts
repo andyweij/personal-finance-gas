@@ -3,6 +3,7 @@
  * 規則（偏好設定、門檻、文字）在 shared/pushNotifications.ts；加密與傳送在 worker/webPush.ts。
  */
 import { buildUpcomingObligations } from '../shared/cashflowForecast';
+import { buildRecordedPremiumIndex } from '../shared/insurance';
 import { computeBudgetUsage } from '../shared/budget';
 import {
   aggregatePeriodMetrics, computeAssetEffectiveShares, computeSinkingReserveForMonth, getEffectiveLedgerId, isStockAsset,
@@ -14,6 +15,7 @@ import {
   budgetAlertPayload,
   collectBillAlerts,
   collectExDividendAlerts,
+  collectInsurancePremiumAlerts,
   collectSubscriptionTrialAlerts,
   collectTimeDepositAlerts,
   dailyReminderPayload,
@@ -272,6 +274,8 @@ async function readReminderData(
         ...collectTimeDepositAlerts(assetItems, billDate),
         ...collectSubscriptionTrialAlerts(recurringItems, billDate),
         ...collectExDividendAlerts(exDividendHoldings(stockRows.results, stockTxRows.results, exDates), billDate),
+        // Pkg F: 保單已在 app_settings 讀取結果裡（+0 D1 查詢）
+        ...collectInsurancePremiumAlerts(settings.insurancePolicies || [], billDate, new Set(buildRecordedPremiumIndex(cashflowLogs).keys())),
       ]
     : [];
   return { logged: dailyRows.results.length > 0, level, alerts };

@@ -10,6 +10,7 @@ import {
 import { getCurrencyDecimals, resolveFxRate, type FxRateSource } from './currency';
 import { addDaysYmd } from './dates';
 import { projectDividends } from './dividendForecast';
+import { buildRecordedPremiumIndex, listPremiumDueDates, premiumPeriodKey } from './insurance';
 import { roundTo } from './format';
 import {
   buildMonthlyDedupKey, buildRecurringItemMonthKey, normalizeRecurringPostDay,
@@ -18,12 +19,12 @@ import {
 import { getSinkingProgress } from './sinkingProgress';
 import { isTrialConversionCharge, shouldSkipRecurringForTrial } from './subscriptionRadar';
 import type {
-  AssetItem, CashFlowLog, InstallmentPlan, RecurringItem, SavingsAccountSummary, SavingsAdjustment, SinkingFundItem, StockTransaction,
+  AssetItem, CashFlowLog, InstallmentPlan, InsurancePolicy, RecurringItem, SavingsAccountSummary, SavingsAdjustment, SinkingFundItem, StockTransaction,
 } from './types';
 
 export interface UpcomingObligation {
   date: string;
-  sourceKind: 'recurring' | 'credit_card_due' | 'loan_payment' | 'sinking_due' | 'dividend_estimate';
+  sourceKind: 'recurring' | 'credit_card_due' | 'loan_payment' | 'sinking_due' | 'dividend_estimate' | 'insurance_premium';
   sourceId: string;
   direction: 'out' | 'in';
   title: string;
@@ -66,6 +67,8 @@ export interface ForecastInput {
   stockTransactions?: StockTransaction[];
   /** Pkg J1: 把預估股利列入未來現金流（預設 false，只有現金流卡片開啟；不計入最低餘額）。 */
   includeDividendEstimates?: boolean;
+  /** Pkg F §5.3: 保單；繳費中的保費列為支出（isEstimate: true），計入最低餘額。 */
+  insurancePolicies?: InsurancePolicy[];
 }
 
 interface RecurringOccurrence {
@@ -241,6 +244,43 @@ export function buildUpcomingObligations(input: ForecastInput, todayYmd: string,
     }
   }
 
+  // Pkg F §5.3: 保費。已入帳、連結的常態收支或大額攤提已涵蓋同一期時不重複列出。
+  const suppressedSinkingCycles = new Set<string>();
+  if (!billAlerts && input.insurancePolicies?.length) {
+    const recorded = buildRecordedPremiumIndex(input.cashflowLogs);
+    const sinkingById = new Map((input.sinkingItems || []).filter((item) => !item.deletedAt).map((item) => [item.id, item]));
+    for (const policy of input.insurancePolicies) {
+      if (policy.status !== 'active' || getEffectiveLedgerId(policy) !== ledgerId) continue;
+      for (const due of listPremiumDueDates(policy, todayYmd, through)) {
+        if (recorded.has(premiumPeriodKey(policy.id, due))) continue;
+        const dueYm = due.slice(0, 7);
+        const recurringCovers = Boolean(policy.linkedRecurringId) && occurrences.some(
+          ({ item, date }) => item.id === policy.linkedRecurringId && date.slice(0, 7) === dueYm
+        );
+        const sinkingItem = policy.linkedSinkingId ? sinkingById.get(policy.linkedSinkingId) : undefined;
+        // 先存後付的攤提只在個人主帳本產生到期支出（見下方 sinking_due）
+        const sinkingProgress = sinkingItem && sinkingItem.fundKind === 'save_first' && ledgerId === DEFAULT_LEDGER_ID
+          ? getSinkingProgress(sinkingItem, dueYm, liveLogs) : null;
+        const sinkingCovers = Boolean(sinkingProgress && sinkingProgress.cycleEndYm === dueYm);
+        if (recurringCovers && sinkingCovers && sinkingItem) {
+          // 兩種連結同時涵蓋：保留常態收支（實際扣款），攤提這一期不再另列
+          suppressedSinkingCycles.add(`${sinkingItem.id}|${dueYm}`);
+        }
+        if (recurringCovers || sinkingCovers) continue;
+        const linkedId = policy.linkedAccountId || '';
+        if (cards.has(linkedId)) {
+          addCardCharge(linkedId, due, policy.premium, policy.currency);
+        } else {
+          add({
+            date: due, direction: 'out', sourceKind: 'insurance_premium', sourceId: policy.id,
+            title: policy.name, amountNative: policy.premium, currency: policy.currency,
+            accountId: accountIds.has(linkedId) ? linkedId : null, isEstimate: true,
+          });
+        }
+      }
+    }
+  }
+
   for (const card of cards.values()) {
     const billingDay = card.creditBillingDay ?? 15;
     const dueDay = card.creditDueDay ?? 1;
@@ -297,6 +337,7 @@ export function buildUpcomingObligations(input: ForecastInput, todayYmd: string,
         if (!progress?.paymentDue || seenCycles.has(progress.cycleEndYm)) continue;
         if (billAlerts && progress.cycleEndYm !== todayYmd.slice(0, 7)) continue;
         seenCycles.add(progress.cycleEndYm);
+        if (suppressedSinkingCycles.has(`${item.id}|${progress.cycleEndYm}`)) continue;
         const due = progress.cycleEndYm + '-01';
         add({
           date: due < todayYmd ? todayYmd : due, direction: 'out', sourceKind: 'sinking_due', sourceId: item.id,
@@ -328,7 +369,7 @@ export function projectAccountLiquidity(
 ): AccountLiquidityStatus[] {
   const byAccount = new Map<string, UpcomingObligation[]>();
   for (const item of obligations) {
-    // 預估股利不確定，不計入最低餘額（SDD §2.4）
+    // 預估股利不確定，不計入最低餘額（SDD §2.4）；保費（insurance_premium）是確定的支出，照常計入
     if (!item.accountId || item.sourceKind === 'dividend_estimate') continue;
     const items = byAccount.get(item.accountId) || [];
     items.push(item);
