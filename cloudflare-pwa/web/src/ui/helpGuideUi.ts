@@ -20,6 +20,7 @@ export type HelpSectionId =
   | 'stocks'
   | 'savings_link'
   | 'loans'
+  | 'insurance'
   | 'sync'
   | 'privacy';
 
