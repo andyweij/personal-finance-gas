@@ -263,7 +263,10 @@ KEK     = HKDF-SHA256(ikm = deviceSecret ‖ pinPart, salt 空, info = "pf-local
     | `'records-v2'` | 存在 | `'unknown'`：標記與標頭互相矛盾，無法確定哪些值是密文 |
     | `'records-v2'` 或不存在 | 不存在 | 依 Pkg I 原規則 |
 
-  - 判定為 `'unknown'` 或 `'ambiguous'` 且 `crypto` 存在時，**不提供 Pkg I §2.1 第 6 點的「清除快取並重新下載」**：那個清除只刪除 `records`，會留下加密的 `outbox` 與 `kv`。改為只提供「重試」，以及 §5.5 的完整清除流程（登入確認、顯示可能遺失的異動並要求確認、`deleteDatabase()`）。
+  - **只要 `layout` 或 `crypto` 任一顯示資料庫使用加密格式，就停用 Pkg I §2.1 第 6 點的「清除快取並重新下載」**，也就是 `layout === 'records-v2-enc'` 或 `kv` 有 `crypto` 時，不論判定結果是 `'unknown'` 還是 `'ambiguous'`。
+    - 理由：那個清除只刪除 `records`，會留下加密的 `outbox` 與 `kv`。例如 `layout` 為 `'records-v2-enc'` 但 `crypto` 遺失時判定為 `'ambiguous'`，若沿用部分清除，會留下再也無法解密的待送異動與雜項資料，也讓資料庫停在半加密的狀態。
+    - 畫面只提供「重試」，以及 §5.5 的完整清除流程：登入確認、顯示未同步異動的警告並要求確認、`deleteDatabase()`。
+    - `crypto` 遺失時無法解密任何內容，§5.5 的筆數仍可取得：`outbox` 用 `count()`，凍結異動讀明文的 `frozen_outbox_count`；兩者都無法確定時，依 §5.5 顯示「可能有尚未同步的變更」。
 
 ### 3.2 加密值的格式
 
@@ -696,6 +699,12 @@ CREATE TABLE IF NOT EXISTS device_unlock_keys (
   - 以 I1／I2 開啟：判定為 `'unknown'`，`open()` 回傳 `UpgradeFailedError`；不讀取 `records`、不轉換、不提供清除；所有 store 與 key 都不變。
   - 以 L1 開啟：判定為 `'records-v2-enc'`，只補回標記，解鎖後資料完整。
 - 標記為 `'records-v2'` 但有 `crypto`：I 與 L 版本都判定為 `'unknown'`，不提供 Pkg I 的「清除快取」，所有內容不變。
+- 保留 `layout = 'records-v2-enc'`、只刪除 `crypto`（「兩個佇列都有資料」與「兩個佇列都是空的」兩種情況各測一次）：
+  - 以 L1 開啟：判定為 `'ambiguous'`，`open()` 回傳 `UpgradeFailedError`；
+  - 畫面**不出現**只清快照的「清除快取並重新下載」，只有「重試」與 §5.5 的完整清除；
+  - 所有 store 與 key 都不變；
+  - 執行 §5.5 的完整清除時，先顯示未同步異動的警告並要求確認，確認後整個資料庫刪除。
+- 以 I1／I2 開啟同一個資料庫：判定為 `'unknown'`（不認得的標記值），同樣不出現清除選項。
 
 **解密失敗**
 
@@ -775,6 +784,7 @@ PRF 無法在無頭瀏覽器中測試，以單元測試模擬 `navigator.credent
 | 其他分頁在開啟加密後寫入明文 | 所有寫入交易比對 `layout`（§1 第 3 點）；轉換後廣播 `layout_changed`（§4.4） |
 | 其他分頁重新開啟加密後，本分頁以舊 DEK 寫入 | 寫入與讀取交易一併比對 `crypto.dekId`（§1 第 3 點） |
 | `layout` 標記遺失，加密資料庫被當成明文 | `crypto` 標頭優先於結構推斷；不認得加密的版本判定為 `'unknown'`（§3.1） |
+| 加密標頭遺失或標記矛盾時，只清快照留下無法解密的資料 | `layout` 或 `crypto` 任一顯示加密時，停用 Pkg I 的部分清除，只提供重試與 §5.5 的完整清除（§3.1） |
 | 轉換覆寫同步剛更新的 outbox 狀態 | 轉換交易比對 outbox 每筆的完整內容（§6.1 第 6 步） |
 | 未解鎖時無法得知凍結異動筆數 | 另存明文的 `frozen_outbox_count`；無法確定時仍警告並要求確認（§5.5） |
 | 退版到不認得加密格式的版本 | 先發布 L1（§8.1）；修訂 Pkg I，不認得的標記值判定為 `'unknown'`，不讀取也不清除（§3.1） |
