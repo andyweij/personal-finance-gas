@@ -6,7 +6,7 @@
 > **不需要 D1 migration**：只改瀏覽器端的 IndexedDB 結構，`DB_SCHEMA_VERSION` 不變，同步協定與伺服器程式都不變。
 > **工作包代號**：Pkg I，分兩階段：I1（降版保護與升級提示，小改動）與 I2（逐筆儲存）。版本號都取實作時的下一個可用版本；**I1 必須先發布到正式環境，I2 才能發布**（理由見 §2）。
 >
-> **狀態**：已審核，待實作（I1 → I2）。§2.1 判定表已依 [SDD_local_encryption.md](./SDD_local_encryption.md) §3.1 補上 `crypto` 與不認得標記值的規則（PR 105）。本文件只描述規格與拆分方式，不含程式碼變更。
+> **狀態**：已審核。I1 已實作（v2.58.4，PR 111）；I2 待 I1 發布到正式環境後實作。§2.1 判定表已依 [SDD_local_encryption.md](./SDD_local_encryption.md) §3.1 補上 `crypto` 與不認得標記值的規則（PR 105）。
 
 ---
 
@@ -169,6 +169,7 @@ I1 之前的程式以固定的版本 1 開啟。資料庫版本被 I1 或 I2 往
    - 本機尚未同步的編輯都在 `outbox` 或 `kv` 的 `frozen_outbox`；被拒絕的異動及其內容在 `rejections`。這些都完整保留。
 2. `kv` 的其他 key 都保留，包括 `meta`、`conflicts`、`rejections`、`frozen_outbox`、`snapshot_rev`，以及電子發票、洞察略過等雜項 key。`meta` 依下列規則調整：
    - 把 `syncCursor` 與 `lastSyncedAt` 設為 `null`。游標為 `null` 時，下一次同步的 `sinceSeq` 為 `null`，伺服器回傳完整資料。
+   - 共用帳本的游標（`sharedCursors`）也是同步游標，一併移除，否則快照清空後共用帳本的資料不會重新下載。`dataEpoch` 保留，用來檢查待送異動是否過期。（I1 實作時補充）
    - 另設 `pendingFullResync = true` 作為保險。現有規則只在 outbox 清空後才依這個旗標整份下載。
    - 鎖定畫面相關欄位（`AUTH_META_FIELDS`）原樣保留。
 3. 寫入 `layout = 'snapshot-v1'`。
