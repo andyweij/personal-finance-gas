@@ -15,8 +15,11 @@
 > **第三次順延**：
 > - Pkg E 已於 `v2.56.0` 完成（PR 97），並建立 migration `0040`。Pkg F、G 需要的 `insurance_policies_json`、`month_close_json` 欄位已在 `0040` 一起建立。
 > - 之後又完成了 Pkg J（[SDD_dividend_forecast.md](./SDD_dividend_forecast.md)）：J1（PR 101，`v2.57.0`，不需要 migration）與 J2（PR 102、104，`v2.58.0`，migration `0041_dividend_schedule.sql`）。
+> - Pkg K（[SDD_stocks_tab_split.md](./SDD_stocks_tab_split.md)，PR 109）屬內部重構，使用 PATCH 版本 `v2.58.1`～`v2.58.3`。
 >
-> 目前 `main` 為 `v2.58.0`、`DB_SCHEMA_VERSION = '0041'`，因此 **Pkg F 順延為 `v2.59.0`、Pkg G 順延為 `v2.60.0`**。兩者都沿用 `0040` 已建立的欄位，**不需要新的 migration**，`DB_SCHEMA_VERSION` 維持 `'0041'`。實作時以當時 `web/src/version.ts` 為準，若已不是 `2.58.0`，再依序順延。
+> 目前 `main` 為 `v2.58.3`、`DB_SCHEMA_VERSION = '0041'`，因此 **Pkg F 預留 `v2.59.0`、Pkg G 預留 `v2.60.0`**。兩者都沿用 `0040` 已建立的欄位，**不需要新的 migration**，`DB_SCHEMA_VERSION` 維持 `'0041'`。
+>
+> **順延條件**：PATCH 版本（例如 `v2.58.4`）不影響 F、G 的預留版本。只有在 `v2.59.0` 或 `v2.60.0` 已被其他功能使用時，才依 F、G 的順序改用下一個可用的 MINOR 版本。實作時以當時 `web/src/version.ts` 與 `VERSION_HIGHLIGHTS` 判斷。
 >
 > **涵蓋主題**（「第二級：台灣情境的財務深度」與「第三級：智慧提醒」）：
 > 1. 異常與漲價偵測（重複記帳、固定費用變動、分類暴增、大額單筆）
