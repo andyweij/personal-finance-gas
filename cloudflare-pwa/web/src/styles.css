@@ -816,7 +816,7 @@ body {
 .auth-screen.open, .lock-screen.open { display: flex; }
 /* H3 / M11: the overlay is only a blur — hide everything behind it so amounts cannot be read through it;
    app-backgrounded hides the app while it is in the background (OS app-switcher snapshot) */
-body.app-concealed > :not(#authScreen):not(#lockScreen):not(#toast):not(#loadingBar):not(#swUpdateBanner),
+body.app-concealed > :not(#authScreen):not(#lockScreen):not(#toast):not(#loadingBar):not(#swUpdateBanner):not(#dbUpgradeBanner):not(#dbOpenBlockedNotice):not(#dbOpenError),
 body.app-backgrounded > :not(#authScreen):not(#lockScreen):not(#loadingBar) { visibility: hidden; }
 /* Toasts stay visible above the sign-in screen, but never above the lock screen */
 body.lock-open > #toast, body.lock-open > #swUpdateBanner { visibility: hidden; }
@@ -2629,6 +2629,23 @@ body.is-reordering-drag {
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
   font-size: 13.5px;
 }
+
+/* Pkg I1 (v2.58.4): local database conversion prompts. The reload banner cannot be dismissed and stays above
+   every overlay (including the lock screen): this tab can no longer read or write local data. */
+.db-upgrade-banner { z-index: 10001; }
+.db-open-error {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--bg, #f2f2f7);
+}
+.db-open-error-card h2 { margin: 0 0 8px; font-size: 18px; }
+.db-open-error-card p { margin: 0 0 12px; line-height: 1.5; }
+.db-open-error-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* v2.3.0: no double-tap zoom (a quick second tap on a button no longer zooms the page); pinch-zoom still works.
    Elements that set their own touch-action (bottom-nav scrub, calculator FAB) keep it. */

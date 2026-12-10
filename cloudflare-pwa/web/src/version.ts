@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.58.3';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.58.4';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0041';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0041';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.58.4：本機資料庫降版保護與升級提示（Pkg I1）：開啟本機資料時改依資料結構標記判斷，遇到較新版本建立的逐筆儲存格式會在單一交易中安全轉回目前格式（保留尚未同步的變更與鎖定設定，連線後重新下載其餘資料）；遇到無法判定或不認得的格式（例如之後的加密格式）時不讀取、不轉換，畫面說明資料未受影響並提供「重試」；其他分頁以新版程式轉換資料庫時，這個分頁會顯示「請重新整理」的橫幅，不再出現無法操作的錯誤。不需要資料庫遷移。',
+
   'v2.58.3：持股頁程式拆分（Pkg K2）：持股卡片、觀察清單與各個視窗依功能拆成獨立模組，方便之後維護與審查。內部重構，功能與畫面不變。不需要資料庫遷移。',
 
   'v2.58.2：持股頁試算整理（Pkg K1）：買進、賣出、建倉與配息配股視窗的試算改由共用的計算函式提供，並補上單元測試；持股頁的格式化函式移到獨立模組。內部重構，功能與畫面不變。不需要資料庫遷移。',
