@@ -4,6 +4,7 @@ import { getDatePartsInTimeZone, previousYearMonth } from '../shared/dates';
 import { countD1Queries } from './d1Budget';
 import { createBudgetedFetch, refreshMarketData, type FetchLike, type TwseMisProxyConfig } from './market';
 import { cleanupExpiredAuthData } from './auth';
+import { syncDividendSchedule } from './dividendSchedule';
 import {
   computeAssetEffectiveTwdValue,
   computeAssetTwdValue,
@@ -981,6 +982,18 @@ export async function runScheduledAutomation(
     });
     return `updated ${res.updatedTickers.length}, failed ${res.failedTickers.length}, deferred ${res.deferredCount ?? 0}`;
   });
+
+  // Pkg J2: 全市場共用的除權息預告，每天台北 06:00（0 22 * * *）更新一次。TWSE 的檔案約 05:29 產出。
+  if (cron === '0 22 * * *') {
+    await step('dividend-schedule', async () => {
+      if (shouldStop(3 + snapshotReserve)) return 'skipped: budget';
+      const res = await syncDividendSchedule(db, fetchBudget.fetch, today.ymd, now.toISOString(), {
+        proxy: options.twseMisProxy,
+        shouldStop: (need) => shouldStop(need + snapshotReserve),
+      });
+      return `twse ${res.twse}, tpex ${res.tpex}, rows ${res.rows}`;
+    });
+  }
 
   if (monthEndRun) {
     await step('month-end-snapshot', async () => {

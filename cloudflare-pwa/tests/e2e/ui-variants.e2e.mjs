@@ -710,6 +710,14 @@ async function checkDividendForecast(page, variant) {
   };
   const classic = variant === 'classic';
   const year = await editSnapshot('add');
+  // Pkg J2: 近期除息來自唯讀端點（e2e 伺服器的 /api 一律 503，這裡攔截這一支）
+  await page.route('**/api/dividend-schedule', (route) => route.fulfill({
+    contentType: 'application/json',
+    body: JSON.stringify({
+      items: [{ code: '9999', exDate: '2099-01-01', source: 'twse', cashPerShare: 2 }, { code: '1101', exDate: '2099-01-02', source: 'twse', cashPerShare: 1 }],
+      tpexDataPresent: false, holdsTaiwanStocks: true,
+    }),
+  }));
   try {
     await reload();
     await page.click(classic ? '#bottomNav [data-tab="assets"]' : '#simpleNav [data-simple-tab="assets"]');
@@ -726,8 +734,12 @@ async function checkDividendForecast(page, variant) {
     const card = await page.textContent('#stocksDividendCard');
     check(`${variant}: 配息月曆 shows the estimate`,
       card.includes('含預估') && card.includes('預估') && card.includes('1,234') && card.includes('僅供參考'), card);
+    check(`${variant}: 近期除息 lists the held stock only, with an estimate and the 上櫃 note`,
+      card.includes('近期除息') && card.includes('股利測試股') && card.includes('每股 2 元（稅前）') && card.includes('2,000')
+      && !card.includes('1101') && card.includes('上櫃股票的除息資料需要設定證交所轉接服務'), card);
     check(`${variant}: 配息月曆 draws a projected bar`, (await page.locator('#stocksDividendCard .div-bar-fill-projected').count()) > 0);
   } finally {
+    await page.unroute('**/api/dividend-schedule');
     await editSnapshot('remove');
     await reload();
   }

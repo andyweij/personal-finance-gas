@@ -635,7 +635,7 @@ export function mapSavingsAdjustmentRow(r: Record<string, unknown>): SavingsAdju
   };
 }
 
-function mapStockTransactionRow(r: Record<string, unknown>): StockTransaction {
+export function mapStockTransactionRow(r: Record<string, unknown>): StockTransaction {
   return {
     id: String(r.id),
     assetId: String(r.asset_id),

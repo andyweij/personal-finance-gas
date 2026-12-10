@@ -1,10 +1,10 @@
-# 資料庫 Schema 設計架構（v2.57.0 / D1 Schema `0040`）
+# 資料庫 Schema 設計架構（v2.58.0 / D1 Schema `0041`）
 
 > **系統架構**：Cloudflare D1（SQLite）雲端主資料庫 ＋ 瀏覽器 IndexedDB 離線優先快取（`LocalFinanceDB`）
 >
-> **最新 Migration**：[`0040_tax_insurance_month_close.sql`](../migrations/0040_tax_insurance_month_close.sql)
+> **最新 Migration**：[`0041_dividend_schedule.sql`](../migrations/0041_dividend_schedule.sql)
 >
-> **對應版本**：`APP_VERSION = 2.56.1` / `DB_SCHEMA_VERSION = 0040` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
+> **對應版本**：`APP_VERSION = 2.58.0` / `DB_SCHEMA_VERSION = 0041` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
 
 ---
 
@@ -270,6 +270,7 @@ erDiagram
 | `rent_utility_records` | `(user_id, period)` | `is_baseline`, `cur_total`, `cur_6f`, `total_elec`, `total_water`, `f6_people`, `f5_people`, `cur_a`, `cur_b`, `cur_c`, `created_at`, `updated_at`, `deleted_at`, `version`（`idx_rent_utility_user_updated`） | 各期電表／水電費分攤紀錄（`0002`） |
 | `rent_utility_settings` | `user_id` | `rent_6f`, `rent_a`, `rent_b`, `rent_c`, `updated_at`, `version` | 各房固定房租金額設定（`0002`） |
 | `automation_runs` | `(user_id, kind, period)` | `kind`（`recurring` / `snapshot`）、`period`（`YYYY-MM`）、`status`（`done` / `partial` / `failed`）、`detail`、`updated_at` | 排程執行紀錄（`0016`，v1.8.13 H6）：每次排程先補跑沒有 `done` 的本月常態入帳（帳號在當月之前建立）與上月月底快照；migration 以「本月已有自動入帳」「上月已有快照」為證據標記為已完成，部署不會回補過去的期間 |
+| `dividend_schedule` | `(code, ex_date)` | `source`（`twse` / `tpex`）、`cash_per_share`（稅前；`NULL` = 尚未公告）、`fetched_at`（`idx_dividend_schedule_ex_date`） | **全市場共用**的除權息預告（`0041`，Pkg J2）：不屬於任何使用者、沒有 `user_id`、不經過同步。每天台北 06:00 由排程以「完整清單取代未來公告／部分錯誤只 upsert」寫入，30 天前的資料清除 |
 
 ---
 
@@ -332,6 +333,7 @@ flowchart LR
 | `0035` | `0035_account_bank_info.sql` | `asset_items` 新增 `bank_code`、`bank_account_no`、`td_start_date`、`td_term_months`（現金類帳戶的銀行代碼、帳號與定存期限；推播去重鍵 `td:<assetId>:<到期日>:-7`／`:0`）。未遷移時同步帶入這些值會被拒絕並提示遷移，備份匯入則略過這些欄位（v2.34.0） |
 | `0036` | `0036_budgets_projects_subs_perks.sql` | `app_settings` 新增 `category_budgets_json`、`project_budgets_json`；`recurring_items` 新增 `trial_end_date`（免費試用到期日，推播去重鍵 `trial:<recurringId>:<到期日>:-3`／`:-1`）；`asset_items` 新增 `card_perks_json`（信用卡回饋規則）。+0 額外 D1 查詢（v2.39.0–v2.42.0） |
 | `0040` | `0040_tax_insurance_month_close.sql` | `app_settings` 新增 `tax_profile_json`（股利稅務試算設定，Pkg E）、`insurance_policies_json`（保單總覽，Pkg F）與 `month_close_json`（月結對帳紀錄，Pkg G）。向後相容、+0 額外 D1 查詢（v2.56.0–v2.58.0） |
+| `0041` | `0041_dividend_schedule.sql` | 新增 `dividend_schedule`（全市場共用的除權息預告；除息提醒與股票頁「近期除息」使用，Pkg J2）。向後相容的新表（v2.58.0） |
 
 ---
 
