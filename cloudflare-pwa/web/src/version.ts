@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.58.1';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.58.2';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0041';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0041';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.58.2：持股頁試算整理（Pkg K1）：買進、賣出、建倉與配息配股視窗的試算改由共用的計算函式提供，並補上單元測試；持股頁的格式化函式移到獨立模組。內部重構，功能與畫面不變。不需要資料庫遷移。',
+
   'v2.58.1：持股頁補上端對端測試（Pkg K0）：涵蓋買進、賣出、配息配股、交易明細、編輯持股、觀察清單與分類管理，作為之後拆分持股頁程式的安全網。內部重構，功能與畫面不變。不需要資料庫遷移。',
 
   'v2.58.0：新增「除息提醒」（Pkg J2）：伺服器每天台北 06:00 抓取證交所（上市）與櫃買中心（上櫃）公告的除權息預告；持股頁配息月曆上方新增「近期除息」，列出你持有的台股在未來 30 天的除息日、每股現金股利（稅前，未公告時顯示「尚未公告」）與以目前持股估算的稅前金額（離線時不顯示）；帳單提醒時段（9–12 點）會在除息前一天推播一次，內容含代號、名稱與持股，有公告金額時另附稅前金額。上櫃資料需要重新部署 Apps Script 轉接服務（見 docs/TWSE_MIS_PROXY.md），未設定時只提供上市資料；預估股利仍只依你的歷史入帳推算，不受官方資料影響。需執行資料庫遷移 0041。',

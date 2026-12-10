@@ -1,5 +1,4 @@
 import { todayInTimeZone } from '../../../shared/dates';
-import { roundTo } from '../../../shared/format';
 import { CASHFLOW_TYPES, DEFAULT_STOCK_CATEGORIES, STOCK_TX_TYPES } from '../../../shared/constants';
 import {
   computeAllSavingsSummary,
@@ -13,6 +12,13 @@ import type {
   StockTransaction,
   WatchlistItemSummary,
 } from '../../../shared/types';
+import {
+  computeBaselineCost,
+  computeDividendInput,
+  computeTradeAmounts,
+  isUnitPriceSuspicious,
+  simulateTrade,
+} from '../../../shared/stockForms';
 import { normalizeStockCategory, resolveStockModalPriceFields } from '../../../shared/validation';
 import {
   closeModal,
@@ -30,6 +36,16 @@ import { renderRebalanceCard } from './rebalanceUi';
 import { renderReorderList } from './reorderHelper';
 import { renderStockChartCard } from './stockCharts';
 import type { UiContext } from './state';
+import {
+  fmtCurrencyAmount,
+  fmtPrice,
+  fmtQuoteTimestamp,
+  fmtShares,
+  fmtSignedCurrency,
+  fmtSignedPct,
+} from './stocks/format';
+
+export { fmtQuoteTimestamp };
 
 /**
  * Q8 / F5: Right after a ticker replacement (or creating an auto-updated holding / watchlist item without a price),
@@ -101,60 +117,6 @@ function todayYmdLocal(): string {
   return todayInTimeZone(); // v1.8.15: "today" is the APP_TIMEZONE date, like the server
 }
 
-export function fmtQuoteTimestamp(iso?: string | null): string {
-  if (!iso) return '尚未更新';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '尚未更新';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const now = new Date();
-  const isToday =
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate();
-  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  const diffMin = Math.floor((now.getTime() - d.getTime()) / 60000);
-  if (diffMin >= 0 && diffMin < 1) return `剛剛 (${hm})`;
-  if (diffMin >= 1 && diffMin < 60) return `${diffMin} 分鐘前 (${hm})`;
-  if (isToday) return `今日 ${hm}`;
-  return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${hm}`;
-}
-
-function fmtPrice(n: number, masked: boolean, currency = 'TWD'): string {
-  if (masked) return '•••';
-  const num = Number(n || 0);
-  const prefix = currency === 'USD' ? 'US$' : '';
-  return prefix + num.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-
-function fmtCurrencyAmount(n: number, currency: string, masked: boolean): string {
-  if (masked) return (currency === 'USD' ? 'US$' : 'NT$ ') + '•••••';
-  // v1.8.15: sign of the value as displayed (cents for USD, whole dollars for TWD)
-  const num = roundTo(Number(n || 0), currency === 'USD' ? 2 : 0);
-  const sign = num < 0 ? '-' : '';
-  const abs = Math.abs(num);
-  if (currency === 'USD') {
-    return `${sign}US$${abs.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  }
-  return `${sign}NT$ ${Math.round(abs).toLocaleString('zh-TW')}`;
-}
-
-function fmtSignedCurrency(n: number, currency: string, masked: boolean): string {
-  if (masked) return '•••••';
-  const num = roundTo(Number(n || 0), currency === 'USD' ? 2 : 0);
-  if (num > 0) return '+' + fmtCurrencyAmount(num, currency, false);
-  if (num < 0) return fmtCurrencyAmount(num, currency, false);
-  return fmtCurrencyAmount(0, currency, false);
-}
-
-function fmtSignedPct(pct: number, masked: boolean, decimals = 1): string {
-  if (masked) return '••%';
-  return fmtPct(Number(pct || 0), decimals, true); // v1.8.15: never "-0.0%"
-}
-
-function fmtShares(shares: number): string {
-  return Number(shares || 0).toLocaleString('zh-TW', { maximumFractionDigits: 4 });
-}
-
 function createDailyChangeBadge(
   dailyChange: number | null,
   dailyChangePct: number | null,
@@ -193,12 +155,6 @@ function toggleStockFlip(ctx: UiContext, assetId: string, innerEl: HTMLElement):
     ctx.state.flippedStockIds.push(assetId);
     innerEl.classList.add('is-flipped');
   }
-}
-
-function isUnitPriceSuspicious(impliedUnitPrice: number, marketPrice: number): boolean {
-  if (!(impliedUnitPrice > 0) || !(marketPrice > 0)) return false;
-  const ratio = impliedUnitPrice / marketPrice;
-  return ratio >= 5 || ratio <= 0.2;
 }
 
 function buildSavingsLinkSection(
@@ -1827,20 +1783,7 @@ export function openStockBaselineModal(
   const computeImplied = () => {
     const shares = parseFloat(sharesInp.value) || 0;
     const marketPrice = parseFloat(priceInp.value) || 0;
-    const rawStr = costInp.value.trim();
-    if (!rawStr) {
-      return { hasCost: false, totalCost: null as number | null, unitCost: 0, shares, marketPrice };
-    }
-    const raw = parseFloat(rawStr);
-    if (Number.isNaN(raw) || raw < 0) {
-      return { hasCost: false, totalCost: null as number | null, unitCost: 0, shares, marketPrice };
-    }
-    if (costMode === 'unit') {
-      const totalCost = Math.round(raw * shares * 100) / 100;
-      return { hasCost: true, totalCost, unitCost: raw, shares, marketPrice };
-    }
-    const unitCost = shares > 0 ? raw / shares : 0;
-    return { hasCost: true, totalCost: Math.round(raw * 100) / 100, unitCost, shares, marketPrice };
+    return { ...computeBaselineCost({ shares, marketPrice, rawCost: costInp.value, costMode }), shares, marketPrice };
   };
 
   const refreshPreview = () => {
@@ -2230,21 +2173,8 @@ export function openStockTradeModal(
     const shares = parseFloat(sharesInp.value) || 0;
     const rawAmt = parseFloat(amtInp.value) || 0;
     const fee = Math.max(0, parseFloat(feeInp.value) || 0);
-    let totalAmount = 0;
-    let impliedUnitPrice = 0;
-    if (inputMode === 'unit') {
-      impliedUnitPrice = rawAmt;
-      totalAmount = isBuy ? shares * rawAmt + fee : Math.max(0, shares * rawAmt - fee);
-    } else {
-      totalAmount = rawAmt;
-      impliedUnitPrice = shares > 0 ? rawAmt / shares : 0;
-    }
-    return {
-      shares,
-      fee,
-      totalAmount: Math.round(totalAmount * 100) / 100,
-      impliedUnitPrice,
-    };
+    const { totalAmount, impliedUnitPrice } = computeTradeAmounts({ isBuy, shares, rawAmount: rawAmt, fee, inputMode });
+    return { shares, fee, totalAmount, impliedUnitPrice };
   };
 
   const refreshSim = () => {
@@ -2256,29 +2186,23 @@ export function openStockTradeModal(
     }
 
     simBox.style.display = 'block';
+    const sim = simulateTrade(pos, { isBuy, shares, totalAmount });
     if (isBuy) {
-      const nextShares = pos.currentShares + shares;
-      const nextCost = (pos.hasCostBasis ? pos.costBasis : 0) + totalAmount;
-      const nextAvg = nextShares > 0 ? nextCost / nextShares : 0;
       simBox.textContent =
         `總投入 ${fmtCurrencyAmount(totalAmount, curr, false)}（≈ ${fmtPrice(impliedUnitPrice, false, curr)}/股）` +
-        (pos.hasCostBasis || pos.currentShares === 0
-          ? ` → 買後持有 ${fmtShares(nextShares)} 股 · 新均價 ${fmtPrice(nextAvg, false, curr)}/股`
-          : ` → 買後持有 ${fmtShares(nextShares)} 股`);
+        (sim.nextAvgCost !== null
+          ? ` → 買後持有 ${fmtShares(sim.nextShares)} 股 · 新均價 ${fmtPrice(sim.nextAvgCost, false, curr)}/股`
+          : ` → 買後持有 ${fmtShares(sim.nextShares)} 股`);
     } else {
-      const sold = Math.min(shares, pos.currentShares);
-      const removedCost = pos.hasCostBasis ? pos.avgCostPerShare * sold : 0;
-      const realized = pos.hasCostBasis ? totalAmount - removedCost : 0;
-      const nextShares = Math.max(0, pos.currentShares - sold);
       simBox.textContent =
-        `實拿 ${fmtCurrencyAmount(totalAmount, curr, false)} → 剩餘 ${fmtShares(nextShares)} 股` +
-        (pos.hasCostBasis
-          ? ` ｜ 預估本次已實現損益 ${fmtSignedCurrency(realized, curr, false)}（剩餘均價維持 ${fmtPrice(pos.avgCostPerShare, false, curr)}）`
+        `實拿 ${fmtCurrencyAmount(totalAmount, curr, false)} → 剩餘 ${fmtShares(sim.nextShares)} 股` +
+        (sim.realizedPnl !== null
+          ? ` ｜ 預估本次已實現損益 ${fmtSignedCurrency(sim.realizedPnl, curr, false)}（剩餘均價維持 ${fmtPrice(pos.avgCostPerShare, false, curr)}）`
           : '');
     }
 
     const warnings: string[] = [];
-    if (!isBuy && shares > pos.currentShares) {
+    if (sim.oversell) {
       warnings.push(`賣出股數 (${fmtShares(shares)}) 超過目前持有股數 (${fmtShares(pos.currentShares)})！`);
     }
     if (isUnitPriceSuspicious(impliedUnitPrice, pos.marketPrice)) {
@@ -2484,16 +2408,20 @@ export function openStockDividendModal(ctx: UiContext, asset: AssetItem): void {
 
   const computeDividend = () => {
     if (divKind === 'cash') {
-      const raw = parseFloat(cashValInp.value) || 0;
-      const fee = Math.max(0, parseFloat(cashFeeInp.value) || 0);
-      const gross = cashInputMode === 'per_share' ? raw * pos.currentShares : raw;
-      const net = Math.max(0, Math.round((cashInputMode === 'per_share' ? gross - fee : raw - fee) * 100) / 100);
-      return { netCash: net, fee, stockShares: 0 };
+      return computeDividendInput({
+        kind: 'cash',
+        mode: cashInputMode,
+        raw: parseFloat(cashValInp.value) || 0,
+        fee: Math.max(0, parseFloat(cashFeeInp.value) || 0),
+        currentShares: pos.currentShares,
+      });
     }
-    const raw = parseFloat(stockValInp.value) || 0;
-    const stockShares =
-      stockInputMode === 'yuan' ? Math.floor((pos.currentShares * raw) / 10) : raw;
-    return { netCash: 0, fee: 0, stockShares: Math.max(0, Math.round(stockShares * 10000) / 10000) };
+    return computeDividendInput({
+      kind: 'stock',
+      mode: stockInputMode,
+      raw: parseFloat(stockValInp.value) || 0,
+      currentShares: pos.currentShares,
+    });
   };
 
   const refreshPreview = () => {
