@@ -8,7 +8,7 @@ import { computeAllSavingsSummary, computeStockPortfolioSummary } from '../../sh
 import { computeAllCreditCardsSummary } from '../../shared/creditCard';
 import type { PnlColorScheme } from '../../shared/types';
 import { normalizeEnabledCurrencies, normalizePnlColorScheme } from '../../shared/validation';
-import { LocalFinanceDB } from './db/localDb';
+import { LocalFinanceDB, OpenCancelledError } from './db/localDb';
 import { UpgradeFailedError } from './db/dbLayout';
 import {
   DB_OPEN_BLOCKED_ID,
@@ -463,17 +463,43 @@ async function bootstrap(): Promise<void> {
    * Pkg I1 §2.1 第 4、6 點：開啟或轉換失敗時資料庫維持原狀；顯示原因並等使用者選擇「重試」，
    * 或（只限可判定為只清快取的情況）確認後「清除快取並重新下載」。
    */
-  const initEngineWithRecovery = async (engine: SyncEngine): Promise<void> => {
+  const runEngineInit = async (engine: SyncEngine): Promise<boolean> => {
     let action: 'retry' | 'clear' = 'retry';
     for (;;) {
       try {
         const outcome = action === 'clear' ? await engine.clearAmbiguousCacheAndInit() : await engine.init();
         notifyDbOpenOutcome(outcome);
-        return;
+        return true;
       } catch (err) {
+        // PR 111 審核 P3: an account switch closed this database while it was still opening (e.g. blocked by
+        // another tab). The engine has been replaced; whoever replaced it opens the new one.
+        if (err instanceof OpenCancelledError) return false;
         if (!(err instanceof UpgradeFailedError)) throw err;
         action = await promptDbOpenFailure(err);
       }
+    }
+  };
+  const engineReady = new WeakMap<SyncEngine, Promise<boolean>>();
+  /** Resolves true once the engine is open, false when its open was cancelled by an account switch. */
+  const initEngineWithRecovery = (engine: SyncEngine): Promise<boolean> => {
+    let ready = engineReady.get(engine);
+    if (!ready) {
+      ready = runEngineInit(engine);
+      engineReady.set(engine, ready);
+    }
+    return ready;
+  };
+  /**
+   * Bootstrap: waits until the current engine is open. An account switch may replace ctx.engine meanwhile; then
+   * wait for the replacement too, so the lock screen and the rest of startup always use loaded data.
+   */
+  const initCurrentEngine = async (): Promise<void> => {
+    for (;;) {
+      const engine = ctx.engine;
+      const opened = await initEngineWithRecovery(engine);
+      if (ctx.engine !== engine) continue;
+      if (opened) return;
+      throw new OpenCancelledError();
     }
   };
   const accountChannel = createCrossTabChannel('personal-finance-account-sync');
@@ -605,7 +631,8 @@ async function bootstrap(): Promise<void> {
         const nextEngine = createSyncEngineForDb(activeDb, user.id);
         clearManualWarranty();
         ctx.engine = nextEngine;
-        await initEngineWithRecovery(nextEngine);
+        // Cancelled: a later account switch already replaced this engine and finishes the switch itself
+        if (!(await initEngineWithRecovery(nextEngine))) return;
         applyAuthMetaToState(state, nextEngine.getMeta());
         state.activeLedgerId = DEFAULT_LEDGER_ID;
         localStorage.setItem('finance_active_ledger_id', DEFAULT_LEDGER_ID);
@@ -698,7 +725,7 @@ async function bootstrap(): Promise<void> {
   }
 
   // 1. 0ms 立即從該帳號專屬的本機 IndexedDB 載入畫面（離線也能秒開）
-  await initEngineWithRecovery(ctx.engine);
+  await initCurrentEngine();
   applyAuthMetaToState(state, ctx.engine.getMeta());
 
   el<HTMLInputElement>('dateInput').value = getTodayYmd();
