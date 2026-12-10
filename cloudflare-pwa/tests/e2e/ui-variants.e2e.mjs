@@ -1852,6 +1852,52 @@ try {
   }
   await checkDividendTaxModal('classic');
   await checkDividendTaxModal('simple');
+
+  // v2.59.0 (Pkg F): 保單總覽在雙介面皆可開啟、新增一張保單並記錄一期保費
+  async function checkInsuranceModal(variant) {
+    const { context, page, errors } = await openApp(browser, variant);
+    try {
+      if (variant === 'classic') {
+        await page.click('#bottomNav .nav-btn[data-tab="assets"]');
+        await page.waitForTimeout(200);
+        await page.evaluate(() => { document.getElementById('assetManualSection').open = true; });
+        await page.click('#openInsuranceBtn');
+      } else {
+        await page.click('#simpleMoreBtn');
+        await page.waitForTimeout(150);
+        await page.click('#moreEntries [data-more-action="insurance"]');
+      }
+      await page.locator('#insuranceModalContent').waitFor({ state: 'visible', timeout: 5000 });
+      check(`${variant}: Pkg F insurance overview shows calendar`, await isVisible(page, 'insuranceCalendar'));
+      await page.click('#insuranceAddBtn');
+      await page.locator('#insurancePolicyForm').waitFor({ state: 'visible', timeout: 3000 });
+      await page.fill('#insName', '測試終身醫療');
+      await page.fill('#insInsurer', '測試人壽');
+      await page.fill('#insPremium', '12000');
+      await page.click('#insuranceSaveBtn');
+      const card = page.locator('#insuranceModalContent .ins-card', { hasText: '測試終身醫療' });
+      await card.waitFor({ state: 'visible', timeout: 3000 });
+      check(`${variant}: Pkg F insurance policy added`, (await card.count()) === 1);
+      await card.locator('[data-action="record"]').click();
+      await page.locator('#insuranceRecordForm').waitFor({ state: 'visible', timeout: 3000 });
+      const recordText = (await page.textContent('#insuranceRecordForm')) || '';
+      check(`${variant}: Pkg F record form prefilled with 稅金與大額／保費`, recordText.includes('稅金與大額') && recordText.includes('保費'), recordText.slice(0, 120));
+      await page.click('#insuranceRecordSaveBtn');
+      await card.waitFor({ state: 'visible', timeout: 3000 });
+      const cardText = (await card.textContent()) || '';
+      check(`${variant}: Pkg F premium recorded for this period`, cardText.includes('已記錄'), cardText.slice(0, 200));
+      // 同一期再記一次：表單顯示既有紀錄並停用送出
+      await card.locator('[data-action="record"]').click();
+      await page.locator('#insuranceRecordForm').waitFor({ state: 'visible', timeout: 3000 });
+      check(`${variant}: Pkg F same period cannot be recorded twice`, await page.isDisabled('#insuranceRecordSaveBtn'));
+      await closeOverlays(page);
+      check(`${variant}: Pkg F insurance no page errors`, errors.length === 0, errors.join(' | '));
+    } finally {
+      await context.close();
+    }
+  }
+  await checkInsuranceModal('classic');
+  await checkInsuranceModal('simple');
 } finally {
   await browser.close();
   server.close();

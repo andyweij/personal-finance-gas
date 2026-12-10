@@ -79,6 +79,7 @@ import { bindMonthlyWrappedEntries } from './ui/monthlyWrappedEntry';
 import { bindYearlyWrappedEntries } from './ui/yearlyWrappedEntry';
 import { openCardPickerModal } from './ui/cardPickerEntry';
 import { openDividendTaxModal } from './ui/dividendTaxEntry';
+import { openInsuranceModal } from './ui/insuranceEntry';
 import { bindSwipeToDismiss } from './ui/sheetSwipe';
 import {
   BACKGROUND_LOCK_GRACE_MS,
@@ -1856,6 +1857,7 @@ function bindEvents(ctx: UiContext): void {
   bindYearlyWrappedEntries(ctx);
   document.getElementById('openCardPickerBtn')?.addEventListener('click', () => openCardPickerModal(ctx));
   document.getElementById('openDividendTaxBtn')?.addEventListener('click', () => openDividendTaxModal(ctx));
+  document.getElementById('openInsuranceBtn')?.addEventListener('click', () => openInsuranceModal(ctx));
   for (const fieldId of ['amountInput', 'itemNameInput', 'noteInput', 'dateInput']) {
     document.getElementById(fieldId)?.addEventListener('input', () => renderCardRecommendBar(ctx));
   }
