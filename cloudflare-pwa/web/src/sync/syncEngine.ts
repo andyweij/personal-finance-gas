@@ -12,6 +12,11 @@ import {
   validateTaxProfileInput,
   type ArchivedStockAssetMeta,
 } from '../../../shared/dividendTax';
+import {
+  isInsurancePremiumRecordId,
+  normalizeInsurancePolicies,
+  validateInsurancePoliciesInput,
+} from '../../../shared/insurance';
 import { normalizeCashSplitState, type CashSplitState } from '../../../shared/cashSplit';
 import { compareMemos, memoDisplayTitle, validateMemoInput } from '../../../shared/memo';
 import { mergeTaskToggles } from '../../../shared/memoMarkdown';
@@ -501,6 +506,7 @@ export class SyncEngine {
       'saveRebalanceTargets',
       'saveCustomCategories',
       'saveQuickTemplates',
+      'saveInsurancePolicies',
       'saveRecurring',
       'reorderRecurring',
       'deleteRecurring',
@@ -1668,10 +1674,30 @@ export class SyncEngine {
     return { migratedCount: totalLinked };
   }
 
-  async addCashFlow(payload: CashFlowInputPayload): Promise<CashFlowLog> {
+  /**
+   * @param options.id v2.59.0 (Pkg F §5.3): 選填的確定性 id，只允許 `ins-` 前綴（保費期別）。
+   *   套用與 addCashFlowBatch 相同的檢查（驗證、僅檢視帳本、長度）；不合格時直接拒絕，**不截斷**。
+   *   一般記帳不帶此參數，仍產生隨機 UUID。
+   */
+  async addCashFlow(payload: CashFlowInputPayload, options?: { id?: string }): Promise<CashFlowLog> {
     const validated = validateCashFlowInput(payload, this.snapshot.settings);
     const nowIso = new Date().toISOString();
-    const id = crypto.randomUUID();
+    let id: string;
+    if (options?.id !== undefined) {
+      const requested = String(options.id);
+      if (!requested.startsWith('ins-') || requested.length > 64 || !isInsurancePremiumRecordId(requested)) {
+        throw new Error('指定的紀錄 ID 格式無效（只接受保費期別 ID），未寫入。');
+      }
+      if (this.isLedgerReadOnly(validated.ledgerId)) {
+        throw new Error('這個共同帳本是僅檢視權限，無法寫入。');
+      }
+      if (this.snapshot.cashflowLogs.some((l) => l.id === requested && !l.deletedAt)) {
+        throw new Error('這一期保費已經記錄過了。');
+      }
+      id = requested;
+    } else {
+      id = crypto.randomUUID();
+    }
     const record: CashFlowLog = {
       id,
       ...validated,
@@ -1731,7 +1757,7 @@ export class SyncEngine {
 
     const nextSnapshot: FinanceSnapshot = {
       ...this.snapshot,
-      cashflowLogs: this.sortCashFlows([record, ...this.snapshot.cashflowLogs]),
+      cashflowLogs: this.sortCashFlows([record, ...this.snapshot.cashflowLogs.filter((l) => l.id !== id)]),
       recurringItems: nextRecurring,
     };
 
@@ -2276,6 +2302,51 @@ export class SyncEngine {
     };
     const nextSnapshot: FinanceSnapshot = {
       ...this.snapshot,
+      settings: nextSettings,
+    };
+    await this.commitAndMaybeSync(nextSnapshot, [
+      {
+        mutationId: crypto.randomUUID(),
+        entity: 'settings',
+        op: 'upsert',
+        recordId: '1',
+        clientTimestamp: nowIso,
+        ...(baseVersion !== undefined ? { baseVersion } : {}),
+        payload: { ...nextSettings },
+      },
+    ]);
+    return validated;
+  }
+
+  /**
+   * v2.59.0 (0040, Pkg F §5.1): 儲存保單清單（附掛於 app_settings，樂觀鎖同步）。
+   * 幣別須在啟用清單內（同一張保單沿用原幣別時例外）；連結的項目已不存在時清空連結，不拒絕。
+   */
+  async saveInsurancePolicies(
+    policies: import('../../../shared/types').InsurancePolicy[]
+  ): Promise<import('../../../shared/types').InsurancePolicy[]> {
+    const snap = this.snapshot;
+    const live = <T extends { id: string; deletedAt?: string | null }>(items: T[] | undefined) =>
+      (items || []).filter((i) => !i.deletedAt).map((i) => i.id);
+    const validated = validateInsurancePoliciesInput(policies, {
+      enabledCurrencies: normalizeEnabledCurrencies(snap.settings.enabledCurrencies),
+      existing: normalizeInsurancePolicies(snap.settings.insurancePolicies),
+      knownIds: {
+        assets: live(snap.assetItems),
+        accounts: live(snap.assetItems),
+        sinking: live(snap.sinkingItems),
+        recurring: live(snap.recurringItems),
+      },
+    });
+    const nowIso = new Date().toISOString();
+    const baseVersion = snap.settings.version;
+    const nextSettings: AppSettings = {
+      ...snap.settings,
+      insurancePolicies: validated,
+      updatedAt: nowIso,
+    };
+    const nextSnapshot: FinanceSnapshot = {
+      ...snap,
       settings: nextSettings,
     };
     await this.commitAndMaybeSync(nextSnapshot, [
@@ -5611,6 +5682,7 @@ export class SyncEngine {
             ...(p.quickTemplates !== undefined ? { quickTemplates: normalizeQuickTemplates(p.quickTemplates) } : {}),
             ...(p.categoryRules !== undefined ? { categoryRules: normalizeCategoryRules(p.categoryRules) } : {}),
             ...(p.taxProfile !== undefined ? { taxProfile: normalizeTaxProfile(p.taxProfile) } : {}),
+            ...(p.insurancePolicies !== undefined ? { insurancePolicies: normalizeInsurancePolicies(p.insurancePolicies) } : {}),
           },
         };
       } else if (pendingMut.op === 'delete') {
@@ -6374,6 +6446,7 @@ export class SyncEngine {
                 ...(p.quickTemplates !== undefined ? { quickTemplates: normalizeQuickTemplates(p.quickTemplates) } : {}),
                 ...(p.categoryRules !== undefined ? { categoryRules: normalizeCategoryRules(p.categoryRules) } : {}),
                 ...(p.taxProfile !== undefined ? { taxProfile: normalizeTaxProfile(p.taxProfile) } : {}),
+                ...(p.insurancePolicies !== undefined ? { insurancePolicies: normalizeInsurancePolicies(p.insurancePolicies) } : {}),
               };
               merged = { ...merged, settings: rebasedSettings };
               if (canRebaseVersion && effectiveServerVersion !== undefined) {
