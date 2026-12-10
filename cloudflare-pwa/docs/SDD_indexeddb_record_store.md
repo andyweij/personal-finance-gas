@@ -99,7 +99,9 @@ I1 不改資料結構（仍是整份快照），只改開啟資料庫的方式�
 | 不存在 | 只有 `kv` 與 `outbox` | `'snapshot-v1'`（I1 之前的正常情況） |
 | 不存在 | 有 `records`，且 `kv` 沒有 `snapshot` | `'records-v2'`（標記遺失的 I2 資料庫，資料在 `records`） |
 | 不存在 | 有 `records`，`kv` 也有 `snapshot` | `'ambiguous'` |
+| 任何 | `kv` 有 `crypto` key（Pkg L 的加密標頭，見 [SDD_local_encryption.md](./SDD_local_encryption.md) §3.1）。**這一列優先於其他列** | `'unknown'`：值可能是密文，不讀取、不轉換、不提供清除 |
 | 任何 | 有不認得的其他 store | `'unknown'` |
+| 存在 | 值不在本版本認得的清單中（例如 Pkg L 的 `'records-v2-enc'`，見 [SDD_local_encryption.md](./SDD_local_encryption.md) §3.1） | `'unknown'`：不讀取、不轉換、不提供清除，避免把較新版本的資料（例如密文）當成紀錄讀取 |
 
 每個程式版本都宣告自己支援的結構（`SUPPORTED_LAYOUT`）：I1 為 `'snapshot-v1'`，I2 為 `'records-v2'`。不再用固定的 `DB_VERSION` 開啟，IndexedDB 的版本號只當作「觸發版本變更交易」的計數器，永遠只往上加。
 
