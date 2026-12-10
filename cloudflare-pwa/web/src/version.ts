@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.58.3';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.59.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0041';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0041';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.59.0：新增「保單繳費與到期總覽」（Pkg F）：可登記最多 50 張保單（保單號碼只存後 4 碼），自動推算每期繳費日、已繳與總期數及滿期日，提供年繳保費日曆、依被保險人分組的保單卡片與篩選；保單卡片可「記錄這期保費」（預填稅金與大額／保費，同一期只記一次）；尚未記錄的保費列入「未來 30 天預計現金流」並計入活存最低餘額（刷卡保費併入帳單，連結的常態收支或大額攤提不重複列出）；帳單提醒會在繳費日前設定的天數與前 1 天推播（不含金額）。入口：經典版「資產負債 → 其他資產與負債」，簡潔版「更多 → 規劃與工具」。「固定支出」新增「保費」分類。不需要資料庫遷移（沿用 0040 已建立的欄位）。',
+
   'v2.58.3：持股頁程式拆分（Pkg K2）：持股卡片、觀察清單與各個視窗依功能拆成獨立模組，方便之後維護與審查。內部重構，功能與畫面不變。不需要資料庫遷移。',
 
   'v2.58.2：持股頁試算整理（Pkg K1）：買進、賣出、建倉與配息配股視窗的試算改由共用的計算函式提供，並補上單元測試；持股頁的格式化函式移到獨立模組。內部重構，功能與畫面不變。不需要資料庫遷移。',
