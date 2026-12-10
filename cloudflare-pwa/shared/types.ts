@@ -78,8 +78,60 @@ export interface AppSettings {
   categoryRules?: CategoryRule[];
   /** v2.56.0 (0040): 股利稅務試算設定（所得淨額、補充保費免扣身分、帳本範圍等） */
   taxProfile?: TaxProfile;
+  /** v2.59.0 (0040, Pkg F §5.1): 保單（最多 50 張）；未設定 = 空陣列 */
+  insurancePolicies?: InsurancePolicy[];
   updatedAt: string;
   version?: number;
+}
+
+/** v2.59.0 (Pkg F §5.1): 保單類型 */
+export type PolicyType =
+  | 'life'
+  | 'medical'
+  | 'accident'
+  | 'cancer'
+  | 'long_term_care'
+  | 'savings'
+  | 'investment'
+  | 'property'
+  | 'vehicle'
+  | 'other';
+
+/** v2.59.0 (Pkg F §5.1): 繳費週期 */
+export type PremiumCycle = 'annual' | 'semiannual' | 'quarterly' | 'monthly' | 'single';
+
+export type PolicyStatus = 'active' | 'paid_up' | 'lapsed' | 'terminated';
+
+/** v2.59.0 (0040, Pkg F §5.1): 保單（個人設定，附掛於 app_settings.insurance_policies_json） */
+export interface InsurancePolicy {
+  /** 1～36 字元英數字與連字號（保費確定性 id 長度上限的前提，不可放寬） */
+  id: string;
+  name: string;
+  insurer: string;
+  policyType: PolicyType;
+  /** 被保險人（自由文字，例如「自己」「媽媽」） */
+  insured: string;
+  /** 保單號碼只存後 4 碼，格式「****1234」（IT-2） */
+  policyNoMasked?: string;
+  /** 每期保費（原幣） */
+  premium: number;
+  currency: string;
+  cycle: PremiumCycle;
+  /** 推算基準的繳費日 YYYY-MM-DD */
+  firstDueDate: string;
+  /** 繳費年期；null = 繳到保單結束 */
+  payYears?: number | null;
+  /** 滿期日或保障終止日；終身型留空 */
+  maturityDate?: string | null;
+  status: PolicyStatus;
+  linkedAssetId?: string | null;
+  linkedSinkingId?: string | null;
+  linkedRecurringId?: string | null;
+  linkedAccountId?: string | null;
+  ledgerId?: string;
+  note: string;
+  /** 繳費提醒提前天數，預設 14；0 = 不提醒 */
+  remindDaysBefore?: number;
 }
 
 /** v2.56.0 (0040, Pkg E §4.3): 股利稅務試算設定 */

@@ -29,7 +29,7 @@
 >
 > **不在範圍**：除權息行事曆已經存在（`web/src/ui/dividendCalendarUi.ts`、`shared/analytics.ts` 的 `computeDividendCalendar`），本階段不重做。
 >
-> **狀態**：Pkg D（`v2.52.0`）、Pkg E（`v2.56.0`）已實作；Pkg F、G 尚未實作。本文件只描述規格與拆分方式，不含程式碼變更。
+> **狀態**：Pkg D（`v2.52.0`）、Pkg E（`v2.56.0`）已實作；**Pkg F 已實作（v2.59.0）**；Pkg G 尚未實作。本文件只描述規格與拆分方式，不含程式碼變更。
 
 ---
 
@@ -379,6 +379,15 @@ insurancePremiumRecordId(ledgerId, policyId, dueYmd) = `ins-${ledgerHash8(ledger
 | `insurancePremiumRecordId` | 長度一律 ≤ 64（UUID 帳本、`default` 帳本）；`ledgerHash8` 對相同輸入結果穩定；解析往返；保單 id 不符合 1～36 字元格式時拒絕，而不是截斷 |
 | `tests/push-notifications.test.ts` 擴充（既有檔案） | 提醒天數、前 1 天提醒、去重、文字不含金額、`bill_alert` 關閉時不送 |
 | 驗證 | 上限 50、保單號碼只接受 4 碼、幣別必須在啟用清單內、連結的 id 不存在時清空而非拒絕 |
+
+### 5.6 實作備註（v2.59.0）
+
+- **記錄這期保費的表單**：在保單總覽內開啟預填好的記帳表單（類型、分類、品名、金額、日期、扣款帳戶、帳本，有連結大額攤提時帶入 `sinkingItemId`），不共用主記帳表單，避免確定性 id 殘留在一般記帳流程。
+- **連結 id 的存在檢查只在客戶端**：`SyncEngine.saveInsurancePolicies` 以本機快照清空不存在的連結；伺服器只驗證格式（+0 D1 查詢）。
+- **幣別檢查**：同一張保單沿用原本的幣別時，即使該幣別之後被停用也接受，避免停用幣別後所有設定都無法儲存。
+- **推播**：已入帳的期別（伺服器推播已讀取的「稅金與大額」流水帳中的 `ins-` 紀錄）不再提醒。
+  - **已知限制**：推播排程只讀主帳本的「稅金與大額」流水帳與刷卡流水帳（沿用既有查詢，+0 D1 查詢）。某期保費記在其他帳本（例如共同帳本）且不是刷卡時，排程看不到這筆紀錄，繳費前仍會提醒。結果只是多一則提醒，不影響現金流或任何金額計算。
+- **引擎層帳本檢查**：`SyncEngine.addCashFlow(payload, { id })` 除了格式，也比對 id 內的帳本雜湊與 `ledgerHash8(payload.ledgerId)`，不符時拒絕，避免其他呼叫端把 A 帳本的 id 寫進 B 帳本。
 
 ---
 

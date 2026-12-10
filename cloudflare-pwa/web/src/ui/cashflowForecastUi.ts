@@ -11,6 +11,7 @@ const SOURCE_LABELS: Record<UpcomingObligation['sourceKind'], string> = {
   loan_payment: '貸款月付',
   sinking_due: '攤提到期',
   dividend_estimate: '預估股利',
+  insurance_premium: '保費',
 };
 
 export function renderCashflowForecast(
@@ -19,7 +20,9 @@ export function renderCashflowForecast(
 ): void {
   const snap = ctx.engine.getSnapshot();
   const today = todayInTimeZone();
-  const obligations = buildUpcomingObligations({ ...snap, ledgerId: ledger.id, includeDividendEstimates: true }, today);
+  const obligations = buildUpcomingObligations({
+    ...snap, ledgerId: ledger.id, includeDividendEstimates: true, insurancePolicies: snap.settings.insurancePolicies,
+  }, today);
   const savings = computeAllSavingsSummary(
     snap.assetItems, snap.cashflowLogs, snap.savingsAdjustments, snap.settings, ledger.id
   );

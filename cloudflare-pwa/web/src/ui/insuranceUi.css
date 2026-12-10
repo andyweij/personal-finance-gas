@@ -1,0 +1,40 @@
+/* v2.59.0 (Pkg F): 保單總覽，隨按需載入的模組一起載入，不進首屏 CSS */
+.ins-modal { display: flex; flex-direction: column; gap: 12px; }
+.ins-summary { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ins-summary-tile { background: var(--fill); border-radius: 12px; padding: 10px 12px; min-width: 0; }
+.ins-summary-wide { grid-column: 1 / -1; }
+.ins-summary-val { font-size: 18px; font-weight: 700; margin-top: 2px; }
+.ins-summary-next { font-size: 14px; font-weight: 600; margin-top: 2px; overflow-wrap: anywhere; }
+.ins-section { padding: 12px; }
+.ins-section-title { font-size: 14px; font-weight: 700; margin-bottom: 8px; }
+.ins-calendar { display: grid; grid-template-columns: repeat(12, 1fr); gap: 4px; align-items: end; height: 120px; }
+.ins-cal-col { display: flex; flex-direction: column; align-items: center; height: 100%; min-width: 0; }
+.ins-cal-count { font-size: 10px; min-height: 14px; }
+.ins-cal-track { flex: 1; width: 100%; display: flex; align-items: flex-end; background: var(--fill); border-radius: 6px; overflow: hidden; }
+.ins-cal-bar { width: 100%; background: var(--primary); border-radius: 6px 6px 0 0; }
+.ins-cal-label { font-size: 11px; margin-top: 4px; }
+.ins-hint { font-size: 12px; line-height: 1.5; margin-top: 6px; }
+.ins-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.ins-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.ins-filters select { font-size: 12px; padding: 6px 8px; border-radius: 9px; border: 1px solid var(--separator, transparent); background: var(--fill); color: var(--text); max-width: 140px; }
+.ins-empty { padding: 16px; text-align: center; }
+.ins-group { display: flex; flex-direction: column; gap: 8px; }
+.ins-group-title { font-size: 13px; font-weight: 700; color: var(--text-secondary); }
+.ins-card { padding: 12px; }
+.ins-card-head { display: flex; align-items: center; gap: 10px; }
+.ins-card-icon { font-size: 22px; }
+.ins-card-title { flex: 1; min-width: 0; }
+.ins-card-name { font-weight: 700; overflow-wrap: anywhere; }
+.ins-badge { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: var(--primary-soft); color: var(--primary); white-space: nowrap; }
+.ins-status-paid_up .ins-badge { background: var(--fill); color: var(--text-secondary); }
+.ins-status-lapsed .ins-badge, .ins-status-terminated .ins-badge { background: var(--danger-soft); color: var(--danger); }
+.ins-card-rows { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 10px 0 0; font-size: 13px; }
+.ins-card-rows dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.ins-paidup-hint { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-top: 10px; font-size: 12px; background: var(--fill); border-radius: 10px; padding: 8px 10px; }
+.ins-card-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-top: 10px; }
+.ins-form textarea { width: 100%; box-sizing: border-box; border-radius: 10px; padding: 8px 10px; background: var(--fill); color: var(--text); border: none; font: inherit; }
+.ins-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+@media (max-width: 360px) { .ins-form-row { grid-template-columns: 1fr; } }
+.ins-form-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+.ins-existing:not(:empty) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; background: var(--fill); border-radius: 10px; padding: 8px 10px; margin-bottom: 12px; }
+.ins-form > .ins-hint:first-child { margin: 0 0 10px; }

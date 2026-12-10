@@ -3,6 +3,7 @@ import { DEFAULT_BUDGET_SCOPE, isDefaultBudgetScope, normalizeBudgetScope, norma
 import { isEmptyCategoryBudgets, normalizeCategoryBudgets, validateCategoryBudgetsInput } from '../shared/categoryBudget';
 import { normalizeProjectBudgets, validateProjectBudgetsInput } from '../shared/projectTags';
 import { isEmptyTaxProfile, normalizeTaxProfile, validateTaxProfileInput } from '../shared/dividendTax';
+import { normalizeInsurancePolicies, validateInsurancePoliciesInput } from '../shared/insurance';
 import { normalizeCardPerks } from '../shared/cardPerks';
 import { MEMO_MAX_PER_USER, normalizeMemoColor, normalizeMemoLinks, normalizeMemoTags, validateMemoInput } from '../shared/memo';
 import { createEmptyCashSplitState, isEmptyCashSplitState, normalizeCashSplitState } from '../shared/cashSplit';
@@ -152,6 +153,7 @@ export function mapAppSettingsRow(row: Record<string, unknown>): AppSettings {
     projectBudgets: normalizeProjectBudgets(row.project_budgets_json),
     categoryRules: normalizeCategoryRules(row.category_rules_json),
     taxProfile: normalizeTaxProfile(row.tax_profile_json),
+    insurancePolicies: normalizeInsurancePolicies(row.insurance_policies_json),
     updatedAt: String(row.updated_at),
     version: Number(row.version ?? 1),
   };
@@ -323,6 +325,7 @@ async function ensureAppSettingsWithRow(
       cashSplit: createEmptyCashSplitState(),
       categoryRules: [],
       taxProfile: {},
+      insurancePolicies: [],
       updatedAt: nowIso,
       version: 1,
     },
@@ -1502,6 +1505,15 @@ async function applySingleMutation(
       p.taxProfile !== undefined
         ? runValidation(() => validateTaxProfileInput(p.taxProfile))
         : normalizeTaxProfile(existing.taxProfile);
+    // v2.59.0 (0040, Pkg F §5.1): 保單；舊版客戶端未送欄位時保留伺服器上的值。
+    // 幣別須在啟用清單內（同一張保單沿用原幣別時例外）；連結 id 的存在檢查只在客戶端做（+0 D1 查詢）。
+    const existingInsurance = normalizeInsurancePolicies(existing.insurancePolicies);
+    const insurancePolicies =
+      p.insurancePolicies !== undefined
+        ? runValidation(() =>
+            validateInsurancePoliciesInput(p.insurancePolicies, { enabledCurrencies, existing: existingInsurance })
+          )
+        : existingInsurance;
     const optionalSettingCols: Array<{
       col: string;
       hasNonDefaultPayload: boolean;
@@ -1576,6 +1588,12 @@ async function applySingleMutation(
         hasNonDefaultPayload: p.taxProfile !== undefined && !isEmptyTaxProfile(taxProfile),
         value: JSON.stringify(taxProfile),
         label: '股利稅務設定',
+      },
+      {
+        col: 'insurance_policies_json',
+        hasNonDefaultPayload: p.insurancePolicies !== undefined && insurancePolicies.length > 0,
+        value: JSON.stringify(insurancePolicies),
+        label: '保單',
       },
     ];
     const extraCols: string[] = [];
@@ -4719,6 +4737,9 @@ export async function importFullSnapshot(
     const enabledCurrencies = normalizeEnabledCurrencies(
       data.settings.enabledCurrencies ?? (mode === 'replace' ? ['TWD', 'USD'] : currentSettings.enabledCurrencies)
     );
+    const insurancePolicies = normalizeInsurancePolicies(
+      data.settings.insurancePolicies ?? (mode === 'replace' ? [] : currentSettings.insurancePolicies)
+    );
     const fxRates = normalizeFxRates(
       data.settings.fxRates ?? (mode === 'replace' ? { USD: fxForImport } : currentSettings.fxRates),
       fxForImport
@@ -4805,6 +4826,12 @@ export async function importFullSnapshot(
         hasNonDefaultPayload: data.settings.taxProfile !== undefined && !isEmptyTaxProfile(taxProfile),
         value: JSON.stringify(taxProfile),
         label: '股利稅務設定',
+      },
+      {
+        col: 'insurance_policies_json',
+        hasNonDefaultPayload: data.settings.insurancePolicies !== undefined && insurancePolicies.length > 0,
+        value: JSON.stringify(insurancePolicies),
+        label: '保單',
       },
     ];
     const importExtraCols: string[] = [];

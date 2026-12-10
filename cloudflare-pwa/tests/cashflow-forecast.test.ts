@@ -3,7 +3,8 @@ import { buildUpcomingObligations, projectAccountLiquidity, type ForecastInput }
 import { computeAllSavingsSummary } from '../shared/calculations';
 import { computeTransferSourceAmount } from '../shared/currency';
 import { buildRecurringItemMonthKey, buildMonthlyDedupKey } from '../shared/recurring';
-import type { AssetItem, CashFlowLog, InstallmentPlan, RecurringItem, SavingsAdjustment, SinkingFundItem } from '../shared/types';
+import { insurancePremiumRecordId } from '../shared/insurance';
+import type { AssetItem, CashFlowLog, InstallmentPlan, InsurancePolicy, RecurringItem, SavingsAdjustment, SinkingFundItem } from '../shared/types';
 
 const stamp = '2025-10-01T00:00:00Z';
 const today = '2025-12-01';
@@ -229,5 +230,86 @@ describe('預估股利（Pkg J1）', () => {
   it('帳單提醒用途不含預估股利', () => {
     const list = buildUpcomingObligations(withStock({ includeDividendEstimates: true, purpose: 'billAlerts' }), today);
     expect(list.some((o) => o.sourceKind === 'dividend_estimate')).toBe(false);
+  });
+});
+
+describe('保費（Pkg F §5.3）', () => {
+  const premiumPolicy = (overrides: Partial<InsurancePolicy> = {}): InsurancePolicy => ({
+    id: 'pol-1', name: '終身醫療', insurer: '某某人壽', policyType: 'medical', insured: '自己', premium: 12000, currency: 'TWD',
+    cycle: 'annual', firstDueDate: '2025-12-10', payYears: 20, maturityDate: null, status: 'active', linkedAssetId: null,
+    linkedSinkingId: null, linkedRecurringId: null, linkedAccountId: 'bank', ledgerId: 'default', note: '', remindDaysBefore: 14,
+    ...overrides,
+  });
+  const premiums = (forecast: ForecastInput, date = today, horizon = 30) =>
+    buildUpcomingObligations(forecast, date, horizon).filter((o) => o.sourceKind === 'insurance_premium');
+
+  it('直接扣款的保費在到期日列為預估支出，並計入最低餘額', () => {
+    const forecast = input({ insurancePolicies: [premiumPolicy()] });
+    expect(premiums(forecast)).toEqual([expect.objectContaining({
+      date: '2025-12-10', direction: 'out', sourceId: 'pol-1', accountId: 'bank', amountNative: 12000, isEstimate: true, title: '終身醫療',
+    })]);
+    expect(project(forecast)[0]).toMatchObject({ upcomingOutflowNative: 12000, lowestProjectedBalanceNative: 3000, lowestBalanceDate: '2025-12-10' });
+    // 沒有有效扣款帳戶：只在全帳本支出顯示，不影響任何帳戶
+    const noAccount = input({ insurancePolicies: [premiumPolicy({ linkedAccountId: 'gone' })] });
+    expect(premiums(noAccount)[0].accountId).toBeNull();
+    expect(project(noAccount)[0].upcomingOutflowNative).toBe(0);
+    // 停效、已繳清或其他帳本的保單不列入
+    expect(premiums(input({ insurancePolicies: [premiumPolicy({ status: 'lapsed' }), premiumPolicy({ id: 'p2', status: 'paid_up' }), premiumPolicy({ id: 'p3', ledgerId: 'travel' })] }))).toEqual([]);
+  });
+
+  it('刷卡保費併入信用卡帳單，落在帳單繳款日', () => {
+    const base = input({ assetItems: [bank(), card({ quantityOrAmount: 0 })] });
+    const withPolicy = { ...base, insurancePolicies: [premiumPolicy({ linkedAccountId: 'card' })] };
+    expect(premiums(withPolicy, today, 40)).toEqual([]);
+    const bill = (f: ForecastInput) => buildUpcomingObligations(f, today, 40)
+      .find((o) => o.sourceKind === 'credit_card_due' && o.date === '2026-01-05');
+    expect(bill(withPolicy)?.amountNative).toBe((bill(base)?.amountNative ?? 0) + 12000);
+  });
+
+  it('手動入帳（任何可見帳本）與同步重送都不重複', () => {
+    const recordedId = insurancePremiumRecordId('travel', 'pol-1', '2025-12-10');
+    const entry = log({ id: recordedId, type: '稅金與大額', category: '保費', amount: 12000, twdAmount: 12000, ledgerId: 'travel', date: '2025-12-08' });
+    const forecast = input({ insurancePolicies: [premiumPolicy()], cashflowLogs: [entry, { ...entry }] });
+    expect(premiums(forecast)).toEqual([]);
+    // 已刪除的紀錄不算已入帳
+    expect(premiums({ ...forecast, cashflowLogs: [{ ...entry, deletedAt: '2025-12-09T00:00:00Z' }] })).toHaveLength(1);
+  });
+
+  it('連結的常態收支涵蓋同一期時只列一次；停用或未涵蓋時恢復保單預估', () => {
+    const rec = recurring({ id: 'rec-ins', itemName: '醫療險保費', category: '保費', amount: 12000, cycle: '年繳', billingSpec: '12', postDay: 10 });
+    const policies = [premiumPolicy({ linkedRecurringId: 'rec-ins' })];
+    const covered = buildUpcomingObligations(input({ insurancePolicies: policies, recurringItems: [rec] }), today);
+    expect(covered.filter((o) => o.sourceKind === 'insurance_premium')).toEqual([]);
+    expect(covered.filter((o) => o.sourceId === 'rec-ins')).toHaveLength(1);
+    // 常態收支已自動入帳也算涵蓋
+    const posted = log({ id: 'auto', source: '自動入帳', type: '固定支出', itemName: '醫療險保費', recurringDedupKey: buildRecurringItemMonthKey('rec-ins', '2025-12') });
+    expect(premiums(input({ insurancePolicies: policies, recurringItems: [rec], cashflowLogs: [posted] }))).toEqual([]);
+    // 停用 → 恢復
+    expect(premiums(input({ insurancePolicies: policies, recurringItems: [{ ...rec, status: '停用' }] }))).toHaveLength(1);
+    // 年繳在其他月份 → 這期未涵蓋，恢復
+    expect(premiums(input({ insurancePolicies: policies, recurringItems: [{ ...rec, billingSpec: '6' }] }))).toHaveLength(1);
+  });
+
+  it('連結的大額攤提涵蓋同一期時只列一次；兩種連結同時涵蓋時保留常態收支', () => {
+    const sinking: SinkingFundItem = {
+      id: 'sink-ins', itemName: '年繳保費', category: '保費', totalAmount: 12000, months: 2,
+      startYm: '2025-12', fundKind: 'save_first', status: '啟用', dueNote: '', note: '', createdAt: stamp, updatedAt: stamp,
+    };
+    const policy = premiumPolicy({ firstDueDate: '2026-01-15', linkedSinkingId: 'sink-ins' });
+    const day = '2025-12-20';
+    const viaSinking = buildUpcomingObligations(input({ insurancePolicies: [policy], sinkingItems: [sinking] }), day);
+    expect(viaSinking.map((o) => o.sourceKind)).toEqual(['sinking_due']);
+    // 攤提不存在 → 恢復保單預估
+    expect(premiums(input({ insurancePolicies: [policy] }), day)).toHaveLength(1);
+
+    const rec = recurring({ id: 'rec-ins', amount: 12000, cycle: '年繳', billingSpec: '1', postDay: 15 });
+    const both = buildUpcomingObligations(input({
+      insurancePolicies: [{ ...policy, linkedRecurringId: 'rec-ins' }], sinkingItems: [sinking], recurringItems: [rec],
+    }), day);
+    expect(both.map((o) => [o.sourceKind, o.sourceId])).toEqual([['recurring', 'rec-ins']]);
+  });
+
+  it('帳單提醒用途不含保費預估（保費另有自己的提醒）', () => {
+    expect(premiums(input({ insurancePolicies: [premiumPolicy()], purpose: 'billAlerts' }))).toEqual([]);
   });
 });

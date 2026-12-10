@@ -9,6 +9,7 @@ import {
   budgetAlertPayload,
   collectBillAlerts,
   collectExDividendAlerts,
+  collectInsurancePremiumAlerts,
   collectTimeDepositAlerts,
   isBillAlertHour,
   readBillAlertHistory,
@@ -25,6 +26,9 @@ import { base64UrlEncode } from '../worker/webPush';
 import type { WorkerEnv } from '../worker/types';
 import type { UpcomingObligation } from '../shared/cashflowForecast';
 import { createCountingD1, createTestD1 } from './helpers/mockD1';
+import { insurancePremiumRecordId, premiumPeriodKey } from '../shared/insurance';
+import { processSyncRequest } from '../worker/sync';
+import type { InsurancePolicy } from '../shared/types';
 
 const BASE = 'https://finance.example.com';
 const TZ = 'Asia/Taipei';
@@ -79,6 +83,44 @@ describe('collectExDividendAlerts（Pkg J2）', () => {
   });
   it('去重鍵 exd 會保留在送出紀錄中', () => {
     expect(readBillAlertHistory('{"exd:2330:2026-12-10":"2026-12-09"}', '2026-12-09').size).toBe(1);
+  });
+});
+
+describe('collectInsurancePremiumAlerts（Pkg F）', () => {
+  const pol = (overrides: Partial<InsurancePolicy> = {}): InsurancePolicy => ({
+    id: 'pol-1', name: 'OO 終身醫療', insurer: '某某人壽', policyType: 'medical', insured: '自己', policyNoMasked: '****1234',
+    premium: 12345, currency: 'TWD', cycle: 'annual', firstDueDate: '2026-12-18', payYears: 20, maturityDate: null,
+    status: 'active', ledgerId: 'default', note: '', remindDaysBefore: 14, ...overrides,
+  });
+
+  it('繳費日前 remindDaysBefore 天與前 1 天各一次，其他天不送', () => {
+    expect(collectInsurancePremiumAlerts([pol()], '2026-12-04').map((a) => a.key)).toEqual(['ins:pol-1:2026-12-18:-14']);
+    expect(collectInsurancePremiumAlerts([pol()], '2026-12-17').map((a) => a.key)).toEqual(['ins:pol-1:2026-12-18:-1']);
+    for (const day of ['2026-12-03', '2026-12-05', '2026-12-16', '2026-12-18']) {
+      expect(collectInsurancePremiumAlerts([pol()], day)).toEqual([]);
+    }
+    expect(collectInsurancePremiumAlerts([pol({ remindDaysBefore: 3 })], '2026-12-15').map((a) => a.key)).toEqual(['ins:pol-1:2026-12-18:-3']);
+    // 0 = 不提醒；只有 1 天時只送一次
+    expect(collectInsurancePremiumAlerts([pol({ remindDaysBefore: 0 })], '2026-12-17')).toEqual([]);
+    expect(collectInsurancePremiumAlerts([pol({ remindDaysBefore: 1 })], '2026-12-17')).toHaveLength(1);
+    // 非繳費中、已記錄的這期都不提醒
+    expect(collectInsurancePremiumAlerts([pol({ status: 'paid_up' })], '2026-12-04')).toEqual([]);
+    expect(collectInsurancePremiumAlerts([pol()], '2026-12-04', new Set([premiumPeriodKey('pol-1', '2026-12-18')]))).toEqual([]);
+  });
+
+  it('文字不含金額、百分比或保單號碼；名稱含數字時改用通稱', () => {
+    const [alert] = collectInsurancePremiumAlerts([pol()], '2026-12-15'.replace('15', '04'));
+    expect(alert.payload).toMatchObject({ title: '保費提醒', body: '「OO 終身醫療」將於 14 天後繳費', tag: 'ins:pol-1:2026-12-18:-14' });
+    const [tomorrow] = collectInsurancePremiumAlerts([pol()], '2026-12-17');
+    expect(tomorrow.payload.body).toBe('「OO 終身醫療」明天繳費，記得確認扣款帳戶喔');
+    for (const a of [alert, tomorrow]) expect(JSON.stringify(a.payload)).not.toMatch(/12,?345|NT|\$|%|1234/);
+    const [numeric] = collectInsurancePremiumAlerts([pol({ name: '保費 12345 元' })], '2026-12-04');
+    expect(numeric.payload.body).toBe('你的保單將於 14 天後繳費');
+  });
+
+  it('去重鍵 ins 會保留在送出紀錄中', () => {
+    const history = readBillAlertHistory(JSON.stringify({ 'ins:pol-1:2026-12-18:-14': '2026-12-04', 'bogus:x': '2026-12-04' }), '2026-12-05');
+    expect([...history.keys()]).toEqual(['ins:pol-1:2026-12-18:-14']);
   });
 });
 
@@ -469,6 +511,43 @@ describe('push API and hourly run', () => {
     expect(JSON.parse(row!.sent_alerts_json)).toEqual({ 'exd:2330:2026-12-10': '2026-12-09', 'exd:2317:2026-12-10': '2026-12-09' });
     expect(service.calls.filter((url) => url === sub.endpoint)).toHaveLength(2);
     // 沒有明天除息的公告時，不讀持股（查詢數與沒有這個功能時相同）
+    const idle = await runPushNotifications(db, pushKeys(), morning(20), options);
+    expect(idle.billSent).toBe(0);
+    expect(idle.d1Queries).toBeLessThanOrEqual(3);
+  });
+
+  it('Pkg F: 保費提醒在前 14 天與前 1 天各送一次、去重、bill_alert 關閉時不送，且 +0 D1 查詢', async () => {
+    const owner = await userId();
+    await processSyncRequest(db, owner, { mutations: [] });
+    const pol = (id: string, name: string) => ({
+      id, name, insurer: '', policyType: 'medical', insured: '自己', premium: 8800, currency: 'TWD', cycle: 'annual',
+      firstDueDate: '2025-12-18', payYears: null, maturityDate: null, status: 'active', ledgerId: 'default', note: '', remindDaysBefore: 14,
+    });
+    await db.prepare('UPDATE app_settings SET insurance_policies_json = ? WHERE user_id = ?')
+      .bind(JSON.stringify([pol('pol-a', '終身醫療'), pol('pol-b', '意外險')]), owner).run();
+    // pol-b 這期已記錄 → 不提醒
+    await db.prepare(`INSERT INTO cashflow_logs (user_id, id, date, year_month, type, category, item_name, amount, twd_amount, source, ledger_id, created_at, updated_at)
+      VALUES (?, ?, '2026-12-01', '2026-12', '稅金與大額', '保費', '意外險', 8800, 8800, '手機記帳', 'default', ?, ?)`)
+      .bind(owner, insurancePremiumRecordId('default', 'pol-b', '2026-12-18'), stamp, stamp).run();
+    const on = await makeSubscription('https://push.example.test/ins-on');
+    const off = await makeSubscription('https://push.example.test/ins-off');
+    const prefs = { ...DEFAULT_PUSH_PREFS, dailyReminder: false, budgetAlert: false };
+    await upsertPushSubscription(db, owner, { ...on.keys, endpoint: on.endpoint }, prefs, '');
+    await upsertPushSubscription(db, owner, { ...off.keys, endpoint: off.endpoint }, { ...prefs, billAlert: false }, '');
+    const service = fakePushService();
+    const options = { fetchImpl: service.impl, timeZone: TZ };
+    const first = await runPushNotifications(db, pushKeys(), morning(4), options);
+    expect(first.billSent).toBe(1);
+    expect((await runPushNotifications(db, pushKeys(), morning(4, 10), options)).billSent).toBe(0);
+    expect((await runPushNotifications(db, pushKeys(), morning(5), options)).billSent).toBe(0);
+    expect((await runPushNotifications(db, pushKeys(), morning(17), options)).billSent).toBe(1);
+    expect(service.calls).toEqual([on.endpoint, on.endpoint]);
+    const row = await db.prepare('SELECT sent_alerts_json FROM push_subscriptions WHERE endpoint = ?')
+      .bind(on.endpoint).first<{ sent_alerts_json: string }>();
+    expect(JSON.parse(row!.sent_alerts_json)).toEqual({
+      'ins:pol-a:2026-12-18:-14': '2026-12-04', 'ins:pol-a:2026-12-18:-1': '2026-12-17',
+    });
+    // 沒有要送的提醒時：查詢數與沒有保單時相同（訂閱清單 + 每位使用者一個 batch）
     const idle = await runPushNotifications(db, pushKeys(), morning(20), options);
     expect(idle.billSent).toBe(0);
     expect(idle.d1Queries).toBeLessThanOrEqual(3);

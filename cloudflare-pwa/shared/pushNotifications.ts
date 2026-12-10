@@ -1,7 +1,8 @@
 import { addDaysYmd } from './dates';
+import { listPremiumDueDates, premiumPeriodKey } from './insurance';
 import type { UpcomingObligation } from './cashflowForecast';
 import { TIME_DEPOSIT_DUE_SOON_DAYS, timeDepositStatus } from './timeDeposit';
-import type { AssetItem, RecurringItem } from './types';
+import type { AssetItem, InsurancePolicy, RecurringItem } from './types';
 
 /**
  * v2.13.0: 推播通知的規則（前後端共用、不碰 DOM 或資料庫）。
@@ -226,6 +227,33 @@ export function collectExDividendAlerts(holdings: ExDividendHolding[], today: st
   return alerts;
 }
 
+/**
+ * v2.59.0 (Pkg F §5.3): 保費繳費提醒：繳費日前 remindDaysBefore 天與前 1 天各一次（0 = 不提醒）。
+ * 去重鍵 ins:<保單 id>:<原定繳費日>:-<天數>。只放保單名稱，不放金額、百分比或保單號碼（IT-1、IT-2）。
+ * recordedPeriods 是已入帳的期別（premiumPeriodKey），已記錄的這期不再提醒。
+ */
+export function collectInsurancePremiumAlerts(
+  policies: InsurancePolicy[],
+  today: string,
+  recordedPeriods: ReadonlySet<string> = new Set()
+): BillAlert[] {
+  const alerts: BillAlert[] = [];
+  for (const policy of policies) {
+    const remind = Number(policy.remindDaysBefore ?? 14);
+    if (policy.status !== 'active' || !Number.isInteger(remind) || remind <= 0) continue;
+    const offsets = new Set([remind, 1]);
+    for (const due of listPremiumDueDates(policy, addDaysYmd(today, 1), addDaysYmd(today, Math.max(...offsets)))) {
+      const daysLeft = Math.round((Date.parse(`${due}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+      if (!offsets.has(daysLeft) || recordedPeriods.has(premiumPeriodKey(policy.id, due))) continue;
+      const name = lockScreenName(String(policy.name || ''), '你的保單');
+      const key = `ins:${policy.id}:${due}:-${daysLeft}`;
+      const body = daysLeft === 1 ? `${name}明天繳費，記得確認扣款帳戶喔` : `${name}將於 ${daysLeft} 天後繳費`;
+      alerts.push({ key, payload: { title: '保費提醒', body, tag: key, url: '/' } });
+    }
+  }
+  return alerts;
+}
+
 /** Discard stale or malformed entries before reading or persisting a device's delivery history. */
 export function readBillAlertHistory(raw: string | undefined, today: string): Map<string, string> {
   const earliest = addDaysYmd(today, -45);
@@ -233,7 +261,7 @@ export function readBillAlertHistory(raw: string | undefined, today: string): Ma
     const value: unknown = JSON.parse(raw || '{}');
     if (!value || typeof value !== 'object' || Array.isArray(value)) return new Map();
     return new Map(Object.entries(value).filter(([key, date]) =>
-      /^(cc|sink|rec|td|trial|exd):/.test(key) && typeof date === 'string'
+      /^(cc|sink|rec|td|trial|exd|ins):/.test(key) && typeof date === 'string'
       && /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= earliest && date <= today
     ));
   } catch {
