@@ -63,12 +63,16 @@ function fakePushService(status = 201) {
 
 describe('collectExDividendAlerts（Pkg J2）', () => {
   const holding = { code: '2330', name: '台積電', shares: 1500, exDate: '2026-12-10', cashPerShare: 7 as number | null };
-  it('只在除息日前一天產生，內容含代號、持股與稅前金額；未公告時不附金額', () => {
+  it('只在除息日前一天產生；鎖定畫面只放名稱與代號，不放持股數或金額', () => {
     const [alert] = collectExDividendAlerts([holding], '2026-12-09');
     expect(alert.key).toBe('exd:2330:2026-12-10');
-    expect(alert.payload.body).toBe('「台積電」（2330）明天除息，目前持有 1,500 股，每股 7 元（稅前），約 10,500 元');
+    expect(alert.payload).toMatchObject({ title: '除息提醒', body: '「台積電」（2330）明天除息' });
+    expect(alert.payload.body).not.toMatch(/股[^利]|元|1,500|7/);
     expect(collectExDividendAlerts([{ ...holding, cashPerShare: null }], '2026-12-09')[0].payload.body)
-      .toBe('「台積電」（2330）明天除息，目前持有 1,500 股');
+      .toBe('「台積電」（2330）明天除息');
+    // 名稱含數字時改用通用稱呼，避免名稱本身帶出金額
+    expect(collectExDividendAlerts([{ ...holding, name: '存股 10 萬' }], '2026-12-09')[0].payload.body)
+      .toBe('你持有的股票（2330）明天除息');
     expect(collectExDividendAlerts([holding], '2026-12-08')).toEqual([]);
     expect(collectExDividendAlerts([holding], '2026-12-10')).toEqual([]);
     expect(collectExDividendAlerts([{ ...holding, shares: 0 }], '2026-12-09')).toEqual([]);
@@ -245,6 +249,10 @@ describe('push API and hourly run', () => {
     const body = await (await call('GET', '/api/dividend-schedule')).json() as { items: Array<{ code: string }>; tpexDataPresent: boolean; holdsTaiwanStocks: boolean };
     expect(body.items.map((i) => i.code)).toEqual(['2330']); // 2099 年的不在 30 天內、1101 未持有
     expect(body).toMatchObject({ tpexDataPresent: true, holdsTaiwanStocks: true });
+    // 其他分頁切換帳號時（x-expected-user 不符）回 409，不回傳這個帳號的持股
+    const mismatch = await app.request(`${BASE}/api/dividend-schedule`, { headers: { cookie, 'x-expected-user': 'someone-else' } }, env);
+    expect(mismatch.status).toBe(409);
+    expect((await app.request(`${BASE}/api/dividend-schedule`, { headers: { cookie, 'x-expected-user': owner } }, env)).status).toBe(200);
     cookie = '';
     expect((await call('GET', '/api/dividend-schedule')).status).toBe(401);
   });
@@ -459,6 +467,7 @@ describe('push API and hourly run', () => {
     expect((await runPushNotifications(db, pushKeys(), morning(9, 10), options)).billSent).toBe(0); // 同一檔只推一次
     const row = await db.prepare('SELECT sent_alerts_json FROM push_subscriptions').first<{ sent_alerts_json: string }>();
     expect(JSON.parse(row!.sent_alerts_json)).toEqual({ 'exd:2330:2026-12-10': '2026-12-09', 'exd:2317:2026-12-10': '2026-12-09' });
+    expect(service.calls.filter((url) => url === sub.endpoint)).toHaveLength(2);
     // 沒有明天除息的公告時，不讀持股（查詢數與沒有這個功能時相同）
     const idle = await runPushNotifications(db, pushKeys(), morning(20), options);
     expect(idle.billSent).toBe(0);
