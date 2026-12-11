@@ -19,6 +19,13 @@ import { getActiveLedgers, renderLedgerSwitcherBar } from './ledgerUi';
 import { getSelectedYearMonth } from './logTab';
 import type { UiContext } from './state';
 
+/** 總覽 KPI 標示目前的帳本範圍，避免和記帳頁「本帳本」的自由現金流混淆 */
+export function overviewScopeLabel(scope: string): string {
+  if (scope === 'net_worth') return '計入總資產';
+  if (scope === 'all') return '全部帳本';
+  return '本帳本';
+}
+
 function resolveOverviewScope(ctx: UiContext): string {
   const ledgers = getActiveLedgers(ctx);
   const scope = ctx.state.overviewLedgerScope || 'net_worth';
@@ -86,7 +93,7 @@ export function renderOverviewTab(ctx: UiContext): void {
       cls: m.savingsRate >= 30 ? 'pos' : m.savingsRate < 10 ? 'neg' : '',
     },
     {
-      label: '自由現金流',
+      label: `自由現金流（${overviewScopeLabel(scope)}）`,
       val: fmtMoney(m.freeCashFlow, ctx.state.masked),
       cls: m.freeCashFlow >= 0 ? 'pos' : 'neg',
     },

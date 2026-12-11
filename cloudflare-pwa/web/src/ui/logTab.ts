@@ -1602,7 +1602,8 @@ export function renderLogTab(ctx: UiContext): void {
     el('spentText').textContent = '已花費 ' + fmtMoney(usage.spent, ctx.state.masked);
     el('budgetLimitText').textContent = '上限 ' + fmtMoney(budget, ctx.state.masked);
     el('usagePctText').textContent = `使用率：${fmtPct(usagePct, 1)}`;
-    el('quickFreeCashText').textContent = '自由現金流：' + fmtMoney(monthly.freeCashFlow, ctx.state.masked);
+    // 記帳頁只算目前這本帳本，標明範圍以免和總覽（預設計入總資產的帳本）混淆
+    el('quickFreeCashText').textContent = '自由現金流（本帳本）：' + fmtMoney(monthly.freeCashFlow, ctx.state.masked);
 
     progressTrack.style.display = '';
     const bar = el('budgetProgress');
