@@ -16,7 +16,7 @@
 
 ### 0.1 現況
 
-簡潔版自 `v2.2.0` 引入時，設計初衷是「共用同一份資料與邏輯，只保留日常最核心的記帳與速覽動線，把進階欄位收進『更多選項』、把低頻工具收進右上角『更多』」。但從 `v2.2` 一路擴充至 `v2.60.1`（超過 43 個登記功能入口與多項 AI 入口）後，新功能多半直接平鋪加進各分頁，出現四個結構性混亂：
+簡潔版自 `v2.2.0` 引入時，設計初衷是「共用同一份資料與邏輯，只保留日常最核心的記帳與速覽動線，把進階欄位收進『更多選項』、把低頻工具收進右上角『更多』」。但從 `v2.2` 一路擴充至 `v2.60.1`（41 個登記功能入口與多項 AI 入口）後，新功能多半直接平鋪加進各分頁，出現四個結構性混亂：
 
 1. **首頁（`#tab-home`）從「3 個區塊」膨脹到最多「15～16 個區塊」**：
    - 依序堆疊了：標題、`#homeLedgerBar`、本月可花 Hero 卡、`#homeAiBar`（最多 4 顆大按鈕：說一句話、拍收據、問問帳本、月度財務健檢）、`#homeMonthlyWrappedBtn`、`#homeMonthCloseBtn`、`#homeTaxSeasonBanner`、`#homeForecastWarnings`、`#homeInsightsCard`、`#homeStats`（收入／總支出／儲蓄率）、獨立佔滿整列的 `#homeAffordabilityBtn`（買前問問）、`#homeExpenseCategories`、`#homeCategoryBudgets`、`#homeMemoBlock`（含常駐虛線 `＋ Memo` 大按鈕）、`#homeRecentList`（最近 5 筆交易）、`#homeOverviewLink`。
@@ -110,7 +110,9 @@
     1. `#noteInput` 有非空字串；
     2. `#makeRecurringCheckbox` 為勾選狀態；
     3. `ctx.state.logType` 為首層三段切換無法直接表達的進階類型（如 `'稅金與大額'`、`'固定支出'`、`'固定收入'`、`'訂閱扣款'`）。
-  - **動態摘要（`#qaMoreSummary`）**：收合時預設顯示 `備註、拆帳、固定入帳、範本`；若當次展開填寫了備註或勾選固定入帳後又手動收合，摘要改以醒目色顯示已填項目（例如 `已填備註 · 已勾選固定入帳`），避免忘記。
+  - **複製舊帳的既有行為不變**：`web/src/ui/logTab.ts` 的複製流程會清空 `#noteInput` 並取消勾選 `#makeRecurringCheckbox`，因此複製時只會因條件 3（進階類型）自動展開；本包不改為「複製時帶入備註」。
+  - **未送出的表單值**：`openQuickAdd` 不會清空表單，上次關閉面板時未送出的備註或固定入帳勾選會保留，下次開啟時依條件 1、2 自動展開，讓使用者看得到殘留值（此為預期行為）。
+  - **動態摘要（`#qaMoreSummary`）**：現有文字為 `類型、帳戶、備註、拆帳、範本`；「帳戶」提回首層後，收合時預設改顯示 `類型、備註、拆帳、範本、幣別`（「固定入帳」僅部分類型才出現，不列入預設文字）；若當次展開填寫了備註或勾選固定入帳後又手動收合，摘要改以醒目色顯示已填項目（例如 `已填備註 · 已勾選固定入帳`），避免忘記。
 
 ### 3.2 「更多」頁重組（`web/src/ui/featureEntries.ts`、`web/src/ui/moreTab.ts`）
 
@@ -209,7 +211,7 @@ export const MORE_GROUP_TITLES: Record<MoreGroup, string> = {
 1. **簡潔版區塊順序（CSS flex `order` 或 DOM 調整，經典版維持原順序）**：
    - 簡潔版從上到下為：
      1. `.simple-page-title`（「持股」）
-     2. 持股總市值 Hero 卡（含今日漲跌徽章、價差／含息淨利、配息回本條与右下角 `#stocksHeroRefreshBtn`「更新報價」）
+     2. 持股總市值 Hero 卡（含今日漲跌徽章、價差／含息淨利、配息回本條與右下角 `#stocksHeroRefreshBtn`「更新報價」）
      3. `#stocksSubtabBar`（`我的持股` ／ `觀察清單`）
      4. `.stock-toolbar`（`+ 新增持股`、`#stockScreenshotBtn`、`#reorderStocksBtn`、`#stockCardModeToggle`）
      5. `#stocksPortfolioList` ／ `#stocksWatchlistList`（**第一屏直接看到持股卡片**）
@@ -232,6 +234,8 @@ export const MORE_GROUP_TITLES: Record<MoreGroup, string> = {
    - `:root[data-ui="simple"] #openCardPickerBtn, :root[data-ui="simple"] #openInsuranceBtn { display: none; }`（兩者在 `featureEntries.ts` 的簡潔版入口皆已在「更多」頁）。
 3. **歷史快照預設收合**：
    - `#assetHistorySection`（最近 12 個月快照列表）在簡潔版若 `localStorage`（`finance_assets_collapsed_v1`）尚無使用者手動展開紀錄，預設設為收合（上方已有 `#networthChartCard` 淨值走勢圖可看趨勢）。
+   - 「尚無手動展開紀錄」定義為：`finance_assets_collapsed_v1` 物件（以區塊 id 為鍵、`true` 表示收合）中**沒有 `assetHistorySection` 這個鍵**；一旦有鍵，一律依其值。
+   - 此 key 為兩版共用：使用者在經典版展開或收合過快照區，切到簡潔版時沿用同一偏好（預期行為，不另開簡潔版專屬 key）；經典版本身在無鍵時的預設狀態不變。
 
 ### 5.3 明細頁（`#tab-log`）：收合日期範圍列與隱藏批次匯入鈕
 
@@ -249,12 +253,13 @@ export const MORE_GROUP_TITLES: Record<MoreGroup, string> = {
 
 ### M1 測試更新
 1. `tests/feature-entries.test.ts`：
-   - 無須放寬規則；確認 `subscription_radar` 改為 `{ kind: 'element', tab: 'tools', elementId: 'subscriptionRadarCard' }` 後所有 43 項入口檢查通過。
+   - 無須放寬規則；確認 `subscription_radar` 改為 `{ kind: 'element', tab: 'tools', elementId: 'subscriptionRadarCard' }` 後所有 41 項入口檢查通過。
 2. `tests/e2e/ui-variants.e2e.mjs`：
    - **記一筆面板預設收合**（原第 1586～1595 行）：
      - 改為驗證開啟 `#simpleAddBtn` 後：`#logSavingsField` 首層可見（當有連動帳戶時）、`#noteInput` 預設不可見（`更多選項 starts collapsed`）；
      - 點擊 `#qaMoreToggle` 展開後，`#noteInput` 與 `#qaFxBtn` 可見，接著繼續執行原本點擊 `#qaFxBtn` 啟用 `JPY` 的測試流程；
-     - 新增一項檢查：從明細左滑「複製」一筆帶有備註的交易開啟記一筆面板時，`更多選項` 會智慧自動展開並顯示該備註。
+     - 新增一項檢查：從明細左滑「複製」一筆「稅金與大額」或「固定支出補登」類型的交易開啟記一筆面板時，`更多選項` 會智慧自動展開（§3.1 B 條件 3），且 `#logTypeChips` 顯示該類型；
+     - 新增一項檢查：一般開啟時先填備註、不送出即關閉面板，再次開啟時 `更多選項` 自動展開並顯示該備註（§3.1 B 條件 1）。
    - **「更多」頁折疊分組遍歷**（原第 1641～1663 行，以及第 1257、1840、1871 行）：
      - 在點擊位於 `#moreLowFreqFold`（年度與進階工具）內的項目（如 `monthly_wrapped`、`dividend_tax`、`insurance`）前，若 `#moreLowFreqFold` 尚未 `open`，先點擊 `#moreLowFreqFold > summary` 展開，再點擊目標列；
      - 驗證 `#tab-tools` 在簡潔版開啟時 `#toolsSubtabBar` 不可見，且 `.simple-subhead-title` 顯示對應工具名稱。
