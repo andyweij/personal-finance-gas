@@ -385,6 +385,9 @@ async function checkAiQuickEntry(page, variant) {
     button: document.getElementById('aiHealthGo')?.textContent || '',
   }));
   check(`${variant}: 健檢 report shown and kept`, health.headline === 'AI健檢 2026-12' && health.insights === 2 && health.button === '重新產生', JSON.stringify(health));
+  // v2.60.1: 總覽的自由現金流標示帳本範圍（預設計入總資產），和記帳頁的「本帳本」區分
+  const kpiLabels = await page.$$eval('#overviewKpis .kpi-label', (ns) => ns.map((n) => n.textContent));
+  check(`${variant}: 總覽自由現金流標示範圍`, kpiLabels.includes('自由現金流（計入總資產）'), JSON.stringify(kpiLabels));
 
   // v2.21.0: 水電分攤 photo → pick the meter (classic: 工具 → 水電分攤)
   if (variant === 'classic') {
