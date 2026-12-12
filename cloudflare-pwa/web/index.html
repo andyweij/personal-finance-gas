@@ -114,21 +114,33 @@
         </div>
         <div class="muted tnum budget-breakdown" id="homeHeroBreakdown" style="display:none"></div>
       </div>
-      <button type="button" class="btn btn-tinted" id="homeMonthlyWrappedBtn" hidden>🖼️ 月度回顧卡</button>
-      <button type="button" class="btn btn-tinted" id="homeMonthCloseBtn" hidden>🧾 月結</button>
-      <div class="card compact tax-season-banner" id="homeTaxSeasonBanner" hidden></div>
-      <div class="forecast-warnings" id="homeForecastWarnings" hidden></div>
-      <div class="card compact insights-card" id="homeInsightsCard" hidden></div>
+      <!-- v2.63.0（Pkg M2）：AI 與買前問問整併成一排膠囊；AI 按鈕由 aiUi.ts 插在 #homeAffordabilityBtn 前面 -->
+      <div class="home-quick-bar" id="homeQuickBar">
+        <button type="button" class="home-pill" id="homeAffordabilityBtn">🤔 買前問問</button>
+      </div>
+      <div class="home-ai-setup" id="homeAiSetupSlot" hidden></div>
+      <!-- 月底～月初的週期性入口與收成晶片的警示（syncHomeAlerts），沒有內容時不佔高度 -->
+      <div class="home-reminders" id="homeRemindersBar" hidden>
+        <button type="button" class="home-pill" id="homeMonthCloseBtn" hidden>🧾 月結</button>
+        <button type="button" class="home-pill" id="homeMonthlyWrappedBtn" hidden>🖼️ 月度回顧卡</button>
+        <span class="home-alert-chips" id="homeAlertChips"></span>
+      </div>
+      <!-- 情境警示依優先順序排列：活存不足 → 異常留意 → 報稅季；同時只展開一張（§4.3a） -->
+      <div class="home-alerts" id="homeAlerts">
+        <div class="forecast-warnings" id="homeForecastWarnings" hidden></div>
+        <button type="button" class="link-btn home-forecast-more" id="homeForecastMore" hidden></button>
+        <div class="card compact insights-card" id="homeInsightsCard" hidden></div>
+        <div class="card compact tax-season-banner" id="homeTaxSeasonBanner" hidden></div>
+      </div>
       <div class="home-stats" id="homeStats"></div>
-      <button type="button" class="btn btn-outline" id="homeAffordabilityBtn">🤔 買前問問</button>
-      <div class="card compact" id="homeExpenseCategories" hidden></div>
-      <div class="card compact cat-env-list" id="homeCategoryBudgets" hidden></div>
-      <div class="home-memos" id="homeMemoBlock"></div>
       <div class="section-heading">
         <span>最近交易</span>
         <button type="button" class="link-btn" id="homeAllLedgerBtn">全部明細</button>
       </div>
       <div class="list-group" id="homeRecentList"></div>
+      <div class="card compact" id="homeExpenseCategories" hidden></div>
+      <div class="card compact cat-env-list" id="homeCategoryBudgets" hidden></div>
+      <div class="home-memos" id="homeMemoBlock" hidden></div>
       <button type="button" class="card compact home-link" id="homeOverviewLink" data-goto-tab="overview">
         <span class="home-link-text">
           <span class="home-link-title">年度趨勢與大項統計</span>

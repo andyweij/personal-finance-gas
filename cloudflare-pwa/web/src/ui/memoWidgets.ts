@@ -175,12 +175,14 @@ export function renderHomeMemos(ctx: UiContext): void {
       }
     });
   }
-  if (!isHomeMemosEnabled()) {
-    block.style.display = 'none';
+  const pinned = isHomeMemosEnabled() ? liveMemos(ctx.engine.getSnapshot().memos).filter((m) => m.pinned).slice(0, HOME_MAX) : [];
+  // v2.63.0（Pkg M2 §4.4）: 沒有置頂 Memo（或關閉首頁顯示）時整塊不佔位，新增改從「更多 → Memo」
+  if (!pinned.length) {
+    block.replaceChildren();
+    block.hidden = true;
     return;
   }
-  block.style.display = '';
-  const pinned = liveMemos(ctx.engine.getSnapshot().memos).filter((m) => m.pinned).slice(0, HOME_MAX);
+  block.hidden = false;
   const cards = pinned
     .map(
       (m) => `
@@ -192,8 +194,8 @@ export function renderHomeMemos(ctx: UiContext): void {
     )
     .join('');
   block.innerHTML = `
-    ${pinned.length ? `<div class="section-heading"><span>📌 置頂 Memo</span><button type="button" class="link-btn" id="homeMemoAllBtn">全部 Memo</button></div><div class="memo-grid${pinned.length === 1 ? ' single' : ''}">${cards}</div>` : ''}
-    <button type="button" class="memo-add" id="homeMemoAddBtn">＋ Memo</button>`;
+    <div class="section-heading"><span>📌 置頂 Memo</span><span class="home-memo-actions"><button type="button" class="link-btn" id="homeMemoAddBtn">＋ 新增</button><button type="button" class="link-btn" id="homeMemoAllBtn">全部 Memo</button></span></div>
+    <div class="memo-grid${pinned.length === 1 ? ' single' : ''}">${cards}</div>`;
 }
 
 // ---------------------------------------------------------------- 明細標記與編輯流水帳視窗
