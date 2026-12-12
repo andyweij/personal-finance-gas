@@ -1452,7 +1452,15 @@ async function checkInsightsCard(page, variant) {
   // 切換到總覽（經典版）或首頁（簡潔版），等待 requestIdleCallback 渲染卡片
   const gotoCardTab = async () => {
     if (classic) await page.click('#bottomNav .nav-btn[data-tab="overview"]');
-    else await page.click('#simpleNav [data-simple-tab="home"]');
+    else {
+      await page.click('#simpleNav [data-simple-tab="home"]');
+      // v2.63.0（Pkg M2）: 有更高優先的警示（例如活存不足）時，異常留意收成晶片，點晶片展開
+      await page.waitForFunction(() => {
+        const card = document.getElementById('homeInsightsCard');
+        return document.querySelector('#homeRemindersBar [data-alert-chip="insights"]') || (card && card.getBoundingClientRect().height > 0);
+      }, null, { timeout: 5000 });
+      await page.evaluate(() => document.querySelector('#homeRemindersBar [data-alert-chip="insights"]')?.click());
+    }
   };
   await gotoCardTab();
   const card = page.locator(`#${cardId}`);
@@ -1745,11 +1753,15 @@ try {
       await closeOverlays(page);
     }
 
-    // v2.8.0 Memo: 首頁「＋ Memo」→ 編輯 → 清單自動延續 → 置頂 → 首頁卡片 → 勾選待辦
+    // v2.8.0 Memo: 更多 → Memo →「＋ 新增」→ 編輯 → 清單自動延續 → 置頂 → 首頁卡片 → 勾選待辦
+    // v2.63.0（Pkg M2 §4.4）: 沒有置頂 Memo 時首頁不佔位
     await page.click('#simpleNav [data-simple-tab="home"]');
     await page.waitForTimeout(150);
-    check('simple: home ＋ Memo visible', await isVisible(page, 'homeMemoAddBtn'));
-    await page.click('#homeMemoAddBtn');
+    check('simple: no pinned memo takes no space on 首頁',
+      !(await isVisible(page, 'homeMemoAddBtn')) && await page.evaluate(() => document.getElementById('homeMemoBlock')?.hidden === true));
+    await page.click('#simpleMoreBtn');
+    await clickMoreRow(page, 'memo');
+    await page.click('#memoAddBtn');
     await page.waitForTimeout(200);
     check('memo: sheet opens in edit mode', await page.evaluate(() => document.getElementById('memoSheet')?.classList.contains('editing') === true));
     await page.fill('#memoTitleInput', '採買');
@@ -1764,7 +1776,10 @@ try {
     check('memo: view renders tasks', (await page.$$eval('#memoView input[data-task-line]', (n) => n.length)) === 2);
     await page.click('#memoBackBtn');
     await page.waitForTimeout(400);
+    await page.click('#simpleNav [data-simple-tab="home"]');
+    await page.waitForTimeout(200);
     check('memo: pinned card on home', (await page.$$eval('#homeMemoBlock .memo-card', (n) => n.length)) === 1);
+    check('memo: pinned heading offers ＋ 新增', await isVisible(page, 'homeMemoAddBtn'));
     await page.click('#homeMemoBlock .memo-line-check');
     await page.waitForTimeout(400);
     check('memo: task ticked from the home card', (await page.$eval('#homeMemoBlock .memo-line-check', (n) => n.checked)) === true);
@@ -2123,6 +2138,130 @@ try {
   }
   await checkMonthClose('classic');
   await checkMonthClose('simple');
+
+  // v2.63.0（Pkg M2 §4.3、§4.3a）: 月底、報稅季、兩個活存帳戶不足與異常留意同時出現時，首頁只展開一張警示，
+  // 其餘收成晶片，最近交易的第一筆仍在固定底部導覽上方
+  async function checkHomeAlerts() {
+    const { context, page, errors } = await openApp(browser, 'simple');
+    try {
+      // 台灣時間 2027-05-29 10:00：月結時間窗、月底最後 3 天、報稅季
+      await page.clock.setFixedTime(new Date('2027-05-29T02:00:00.000Z'));
+      await page.evaluate(async () => {
+        const stamp = new Date().toISOString();
+        const request = indexedDB.open('personal-finance-pwa-db');
+        await new Promise((resolve, reject) => {
+          request.onerror = () => reject(request.error);
+          request.onsuccess = () => {
+            const db = request.result;
+            const tx = db.transaction('kv', 'readwrite');
+            const store = tx.objectStore('kv');
+            const snapshot = store.get('snapshot');
+            snapshot.onsuccess = () => {
+              const bank = {
+                itemName: '提醒測試活存A', id: 'ha-bank-a', ledgerId: 'default', majorType: '資產', subCategory: '活存', liquidity: '高',
+                isLinkedSavings: true, isDefaultSavings: true, currency: 'TWD', quantityOrAmount: 100, unitPrice: 1, ticker: '',
+                updateMode: '手動快照', note: '', createdAt: stamp, updatedAt: stamp,
+              };
+              const bill = (id, accountId, name) => ({
+                id, ledgerId: 'default', linkedAccountId: accountId, itemName: name, amount: 800, type: '固定支出', currency: 'TWD',
+                category: '房租', cycle: '一次性', billingSpec: '2027-05', postDay: 30, status: '啟用', note: '', createdAt: stamp, updatedAt: stamp,
+              });
+              const log = (id, date, itemName, amount) => ({
+                id, date, yearMonth: date.slice(0, 7), type: '日常花費', category: '餐飲', itemName, amount, currency: 'TWD', fxRate: 1,
+                twdAmount: amount, source: '手動輸入', note: '', linkedAccountId: null, ledgerId: 'default', createdAt: stamp, updatedAt: stamp,
+              });
+              store.put({
+                ...snapshot.result,
+                assetItems: [bank, { ...bank, id: 'ha-bank-b', itemName: '提醒測試活存B', isDefaultSavings: false }],
+                recurringItems: [bill('ha-bill-a', 'ha-bank-a', '提醒測試房租A'), bill('ha-bill-b', 'ha-bank-b', '提醒測試房租B')],
+                cashflowLogs: [
+                  log('ha-dup-1', '2027-05-28', '提醒測試咖啡', 188),
+                  log('ha-dup-2', '2027-05-28', '提醒測試咖啡', 188),
+                  log('ha-latest', '2027-05-29', '提醒測試最新午餐', 120),
+                ],
+                savingsAdjustments: [], installmentPlans: [], sinkingItems: [],
+              }, 'snapshot');
+            };
+            tx.oncomplete = () => { db.close(); resolve(); };
+            tx.onabort = () => { db.close(); reject(tx.error); };
+          };
+        });
+        localStorage.setItem('finance_masked', '0');
+        localStorage.removeItem('finance_tax_season_banner_dismissed_year');
+      });
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.addStyleTag({ content: '#authScreen,#lockScreen,.loading-bar{display:none!important}' });
+      await page.click('#simpleNav [data-simple-tab="home"]');
+      // AI 狀態與異常留意卡都在首頁渲染之後才到；等兩者都到齊再檢查（§4.3a-5）
+      await page.locator('#homeAiHealthBtn').waitFor({ state: 'visible', timeout: 5000 });
+      await page.locator('#homeInsightsCard .insights-item').first().waitFor({ state: 'attached', timeout: 5000 });
+      await page.waitForTimeout(150);
+
+      const fullCards = () => page.evaluate(() => ['homeForecastWarnings', 'homeInsightsCard', 'homeTaxSeasonBanner'].filter((id) => {
+        const n = document.getElementById(id);
+        const r = n.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      }));
+      const chipKeys = () => page.$$eval('#homeRemindersBar [data-alert-chip]', (cs) => cs.map((c) => c.dataset.alertChip));
+
+      check('home alerts: only the highest-priority warning is a full card after the lazy card loads',
+        JSON.stringify(await fullCards()) === '["homeForecastWarnings"]', JSON.stringify(await fullCards()));
+      check('home alerts: the other warnings become chips in the reminders bar', JSON.stringify(await chipKeys()) === '["insights","tax"]', JSON.stringify(await chipKeys()));
+      check('home alerts: periodic entries share the reminders bar',
+        await page.evaluate(() => ['homeMonthCloseBtn', 'homeMonthlyWrappedBtn', 'homeAiHealthBtn'].every((id) => {
+          const n = document.getElementById(id);
+          return n?.parentElement?.id === 'homeRemindersBar' && !n.hidden;
+        })));
+      check('home alerts: AI and 買前問問 are one row of pills',
+        await page.evaluate(() => ['homeAiTextBtn', 'homeAiPhotoBtn', 'homeAiAskBtn', 'homeAffordabilityBtn'].every((id) => document.getElementById(id)?.parentElement?.id === 'homeQuickBar')
+          && document.getElementById('homeQuickBar').getBoundingClientRect().height <= 44));
+      check('home alerts: two short accounts show one row and a fold',
+        (await page.locator('#homeForecastWarnings .forecast-warning').evaluateAll((rows) => rows.filter((r) => r.getBoundingClientRect().height > 0).length)) === 1
+        && ((await page.textContent('#homeForecastMore')) || '').includes('另有 1 個帳戶不足'));
+      const firstRowAboveNav = () => page.evaluate(() => {
+        const title = document.querySelector('#homeRecentList .item-title');
+        const nav = document.getElementById('simpleNav');
+        return Boolean(title && nav) && title.getBoundingClientRect().bottom < nav.getBoundingClientRect().top;
+      });
+      check('home alerts: the first recent transaction is above the bottom nav', await firstRowAboveNav());
+      check('home alerts: single ledger hides the ledger bar', !(await isVisible(page, 'homeLedgerBar')));
+
+      await page.click('#homeForecastMore');
+      check('home alerts: the fold reveals every short account',
+        (await page.locator('#homeForecastWarnings .forecast-warning').evaluateAll((rows) => rows.filter((r) => r.getBoundingClientRect().height > 0).length)) === 2
+        && !(await isVisible(page, 'homeForecastMore')));
+
+      await page.click('#homeRemindersBar [data-alert-chip="insights"]');
+      check('home alerts: a chip swaps which warning is open',
+        JSON.stringify(await fullCards()) === '["homeInsightsCard"]' && JSON.stringify(await chipKeys()) === '["forecast","tax"]',
+        JSON.stringify([await fullCards(), await chipKeys()]));
+
+      await page.click('#homeRemindersBar [data-alert-chip="tax"]');
+      check('home alerts: the tax chip opens the tax banner', JSON.stringify(await fullCards()) === '["homeTaxSeasonBanner"]');
+      await page.click('#homeTaxSeasonBanner .tax-season-banner-close');
+      await page.waitForTimeout(100);
+      check('home alerts: closing the open warning leaves no stale chip and opens the next one',
+        JSON.stringify(await fullCards()) === '["homeForecastWarnings"]' && JSON.stringify(await chipKeys()) === '["insights"]',
+        JSON.stringify([await fullCards(), await chipKeys()]));
+
+      // closing a warning while it is a chip: reload so the tax banner returns, then dismiss it from the expanded state of another card
+      await page.evaluate(() => localStorage.removeItem('finance_tax_season_banner_dismissed_year'));
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.addStyleTag({ content: '#authScreen,#lockScreen,.loading-bar{display:none!important}' });
+      await page.click('#simpleNav [data-simple-tab="home"]');
+      await page.locator('#homeInsightsCard .insights-item').first().waitFor({ state: 'attached', timeout: 5000 });
+      await page.waitForTimeout(150);
+      check('home alerts: after a reload still exactly one full card', (await fullCards()).length === 1, JSON.stringify(await fullCards()));
+      await page.evaluate(() => document.querySelector('#homeTaxSeasonBanner .tax-season-banner-close')?.click());
+      await page.waitForTimeout(100);
+      check('home alerts: closing a collapsed warning removes its chip',
+        !(await chipKeys()).includes('tax') && (await fullCards()).length === 1, JSON.stringify([await fullCards(), await chipKeys()]));
+      check('home alerts: no page errors', errors.length === 0, errors.join(' | '));
+    } finally {
+      await context.close();
+    }
+  }
+  await checkHomeAlerts();
 } finally {
   await browser.close();
   server.close();
