@@ -1768,6 +1768,24 @@ try {
     await page.click('#homeMemoBlock .memo-line-check');
     await page.waitForTimeout(400);
     check('memo: task ticked from the home card', (await page.$eval('#homeMemoBlock .memo-line-check', (n) => n.checked)) === true);
+    // v2.61.0: 📋 一鍵複製（首頁卡片不會開啟 Memo；Memo 頁頂端複製目前草稿）
+    await page.evaluate(() => {
+      window.__copied = [];
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { window.__copied.push(t); } } });
+    });
+    await page.click('#homeMemoBlock [data-memo-copy]');
+    await page.waitForTimeout(200);
+    const copiedFromCard = await page.evaluate(() => window.__copied.at(-1) || '');
+    check('memo: 📋 on the home card copies the memo', copiedFromCard.startsWith('# 採買\n\n') && copiedFromCard.includes('牛奶') && copiedFromCard.includes('雞蛋'), copiedFromCard);
+    check('memo: 📋 on the home card does not open the sheet', !(await page.evaluate(() => document.getElementById('memoBackdrop')?.classList.contains('open'))));
+    await page.click('#homeMemoBlock .memo-card .memo-title');
+    await page.waitForTimeout(300);
+    await page.click('#memoQuickCopyBtn');
+    await page.waitForTimeout(200);
+    check('memo: 📋 in the sheet header copies the memo', (await page.evaluate(() => window.__copied.length)) === 2
+      && (await page.evaluate(() => window.__copied.at(-1))) === copiedFromCard);
+    await page.click('#memoBackBtn');
+    await page.waitForTimeout(400);
 
     await checkPetMenu(page, 'simple');
     await checkAiQuickEntry(page, 'simple');

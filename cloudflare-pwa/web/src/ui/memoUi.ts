@@ -8,15 +8,16 @@
 import {
   MEMO_BODY_MAX,
   liveMemos,
+  memoCopyText,
   memoDisplayTitle,
 } from '../../../shared/memo';
 import { continueListOnEnter, indentLines, renderMemoMarkdown, toggleTaskAt } from '../../../shared/memoMarkdown';
 import { DEFAULT_LEDGER_ID } from '../../../shared/constants';
 import type { CashFlowLog, Ledger, Memo, MemoColor } from '../../../shared/types';
-import { downloadTextFile, el, escapeHtml, fmtMoney, showToast } from './helpers';
+import { copyTextToClipboard, downloadTextFile, el, escapeHtml, fmtMoney, showToast } from './helpers';
 import { openCashFlowEditModal } from './cashflowEditUi';
 import type { UiContext } from './state';
-import { bindCardClicks, canWriteMemo, HOME_PREF_KEY, isHomeMemosEnabled, ledgersOf, ledgerName, isSharedLedger, relativeTime, memoMetaText, previewHtml, renderHomeMemos, safeGet, safeSet } from './memoWidgets';
+import { bindCardClicks, canWriteMemo, copyMemoButtonHtml, HOME_PREF_KEY, isHomeMemosEnabled, ledgersOf, ledgerName, isSharedLedger, relativeTime, memoMetaText, previewHtml, renderHomeMemos, safeGet, safeSet } from './memoWidgets';
 
 const SAVE_DELAY_MS = 800;
 const TASK_SAVE_DELAY_MS = 600;
@@ -112,6 +113,7 @@ export function renderMemoTab(ctx: UiContext): void {
           <div class="memo-row-preview">${previewHtml(m, 2, writable)}</div>
           <div class="memo-meta">${escapeHtml(memoMetaText(ctx, m))}${links}${writable ? '' : ' · 僅檢視'}</div>
         </div>
+        ${copyMemoButtonHtml(ctx, m)}
       </div>`;
     })
     .join('');
@@ -552,6 +554,11 @@ function bindSheetOnce(): void {
     void flush(s);
   });
 
+  // v2.61.0: 📋 一鍵複製目前這則 Memo（含尚未存檔的編輯內容），不用再進「⋯」選單
+  el('memoQuickCopyBtn').addEventListener('click', () => {
+    if (sheet) void copyMemoDraft(sheet.draft);
+  });
+
   el('memoMoreBtn').addEventListener('click', () => {
     const menu = el('memoMenu');
     menu.style.display = menu.style.display === 'none' ? '' : 'none';
@@ -561,19 +568,14 @@ function bindSheetOnce(): void {
     const s = sheet;
     el('memoMenu').style.display = 'none';
     if (!btn || !s) return;
-    const text = s.draft.title.trim() ? `# ${s.draft.title.trim()}\n\n${s.draft.body}` : s.draft.body;
+    const text = memoCopyText(s.draft);
     if (btn.dataset.act === 'copyto') {
       s.copyOpen = true;
       renderCopyPanel();
       return;
     }
     if (btn.dataset.act === 'copy') {
-      try {
-        await navigator.clipboard.writeText(text);
-        showToast('已複製 Memo 內容', 'success');
-      } catch {
-        showToast('無法複製，請手動選取文字', 'error');
-      }
+      await copyMemoDraft(s.draft);
     } else if (btn.dataset.act === 'download') {
       const name = memoDisplayTitle(s.draft).replace(/[\\/:*?"<>|]+/g, '_').slice(0, 40) || 'memo';
       downloadTextFile(`${name}.md`, text, 'text/markdown;charset=utf-8');
@@ -733,4 +735,9 @@ function bindSheetOnce(): void {
     renderSheet();
     scheduleSave(0);
   });
+}
+
+async function copyMemoDraft(draft: Pick<Memo, 'title' | 'body'>): Promise<void> {
+  if (await copyTextToClipboard(memoCopyText(draft))) showToast('已複製 Memo 內容', 'success');
+  else showToast('無法複製，請手動選取文字', 'error');
 }

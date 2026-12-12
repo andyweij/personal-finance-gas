@@ -1,10 +1,10 @@
-import { buildCashflowMemoIndex, liveMemos, memoDisplayTitle, memoPreviewLines, memosForCashflow } from '../../../shared/memo';
+import { buildCashflowMemoIndex, liveMemos, memoCopyText, memoDisplayTitle, memoPreviewLines, memosForCashflow } from '../../../shared/memo';
 import { toggleTaskAt } from '../../../shared/memoMarkdown';
 import { DEFAULT_LEDGER_ID } from '../../../shared/constants';
 import { ensureActiveLedgers } from '../../../shared/calculations';
 import type { CashFlowLog, Ledger, Memo } from '../../../shared/types';
 import { lazyModule, openDeferred } from './deferredUi';
-import { escapeHtml, showToast } from './helpers';
+import { copyTextToClipboard, escapeHtml, showToast } from './helpers';
 import type { UiContext } from './state';
 
 export const HOME_PREF_KEY = 'finance_home_memos';
@@ -101,6 +101,23 @@ export function previewHtml(memo: Memo, max: number, interactive: boolean): stri
     .join('');
 }
 
+/**
+ * v2.61.0: 卡片上的 📋 一鍵複製（列表與首頁置頂卡片）。
+ * 開啟隱私遮罩時不顯示，避免內容在模糊狀態下被貼到別處；Memo 頁頂端的 📋 仍可使用。
+ */
+export function copyMemoButtonHtml(ctx: UiContext, m: Memo): string {
+  if (ctx.state.masked) return '';
+  const title = escapeHtml(memoDisplayTitle(m));
+  return `<button type="button" class="memo-copy-btn" data-memo-copy="${escapeHtml(m.id)}" aria-label="複製「${title}」的內容" title="複製內容">📋</button>`;
+}
+
+async function copyMemoFromCard(ctx: UiContext, memoId: string): Promise<void> {
+  const memo = (ctx.engine.getSnapshot().memos || []).find((m) => m.id === memoId && !m.deletedAt);
+  if (!memo) return;
+  if (await copyTextToClipboard(memoCopyText(memo))) showToast('已複製 Memo 內容', 'success');
+  else showToast('無法複製，請手動選取文字', 'error');
+}
+
 /** 從卡片直接勾選待辦（首頁、列表） */
 async function toggleTaskFromCard(ctx: UiContext, memoId: string, lineIndex: number): Promise<void> {
   const memo = (ctx.engine.getSnapshot().memos || []).find((m) => m.id === memoId);
@@ -121,6 +138,11 @@ export function bindCardClicks(container: HTMLElement, ctx: UiContext): void {
   });
   container.addEventListener('click', (e) => {
     const target = e.target as HTMLElement;
+    const copyBtn = target.closest<HTMLButtonElement>('button[data-memo-copy]');
+    if (copyBtn) {
+      void copyMemoFromCard(ctx, copyBtn.dataset.memoCopy!);
+      return;
+    }
     if (target.closest('input, label, button:not([data-memo-open])')) return;
     const card = target.closest<HTMLElement>('[data-memo-open]');
     if (card) openMemoSheet(ctx, card.dataset.memoOpen!);
@@ -163,7 +185,7 @@ export function renderHomeMemos(ctx: UiContext): void {
     .map(
       (m) => `
       <div class="memo-card memo-c-${m.color || 'none'}${ctx.state.masked ? ' memo-masked' : ''}" data-memo-open="${escapeHtml(m.id)}" role="button" tabindex="0">
-        <div class="memo-title">${escapeHtml(memoDisplayTitle(m))}</div>
+        <div class="memo-card-head"><div class="memo-title">${escapeHtml(memoDisplayTitle(m))}</div>${copyMemoButtonHtml(ctx, m)}</div>
         <div class="memo-card-lines">${previewHtml(m, 3, canWriteMemo(ctx, m))}</div>
         <div class="memo-meta">${escapeHtml(memoMetaText(ctx, m))}</div>
       </div>`
