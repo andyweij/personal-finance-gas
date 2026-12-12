@@ -31,6 +31,8 @@ npm run db:migrate:local                       # apply D1 migrations locally
 
 E2E scripts `require('playwright')`, which is not a dependency; CI installs it with `npm install --no-save playwright`.
 
+Run the e2e scripts under a UTF-8 locale (e.g. `LANG=C.UTF-8 LC_ALL=C.UTF-8 npm run test:e2e:ui`). With `LANG` unset, Chromium falls back to the filename `download` for any non-ASCII download name, so `classic: download produces a 1080 × 1440 PNG` fails on the Chinese filename even though the PNG is correct. GitHub Actions already uses a UTF-8 locale.
+
 CI (`.github/workflows/ci.yml`) runs typecheck → unit tests → build → both e2e scripts. Deploy (`deploy.yml`) runs only after CI passes on `main` plus manual approval; it applies D1 migrations, then runs `wrangler deploy`. `wrangler.toml` is gitignored; `wrangler.toml.example` is the template (crons, assets `run_worker_first`, bindings).
 
 ### Root GAS project
