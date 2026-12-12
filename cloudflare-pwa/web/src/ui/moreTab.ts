@@ -9,7 +9,7 @@ import { todayInTimeZone } from '../../../shared/dates';
 import { normalizeEnabledCurrencies } from '../../../shared/validation';
 import { openAssetSection } from './assetSections';
 import { openCalculatorFor } from './calculatorUi';
-import { MORE_GROUP_TITLES, getMoreEntries, type MoreEntryId, type MoreGroup } from './featureEntries';
+import { MORE_FOLDED_GROUPS, MORE_GROUP_TITLES, getMoreGroups, type MoreEntryId, type MoreFeatureEntry, type MoreGroup } from './featureEntries';
 import { el, fmtMoney, fmtNum } from './helpers';
 import { openHelpGuideModal } from './helpGuideEntry';
 import { getActiveLedgers, openLedgerManagerModal } from './ledgerUi';
@@ -25,6 +25,8 @@ import { openMonthCloseWizard } from './monthCloseEntry';
 import { openEinvoiceImportModal } from './einvoiceImportEntry';
 import { buildProjectSummaries } from '../../../shared/projectTags';
 import { buildSubscriptionRadar } from '../../../shared/subscriptionRadar';
+import { computeSplitReceivablesSummary } from '../../../shared/splits';
+import { liveMemos } from '../../../shared/memo';
 import type { AppUiState, UiContext } from './state';
 import { getCurrentUiVariant } from './uiVariant';
 
@@ -49,7 +51,6 @@ function scrollToSection(ctx: UiContext, tab: AppUiState['activeTab'], id: strin
 /** 每一個「更多」入口的動作。新增入口到 featureEntries.ts 後，這裡沒補上會編譯失敗。 */
 const MORE_ACTIONS: Record<MoreEntryId, (ctx: UiContext) => void> = {
   recurring: (ctx) => openToolsSubtab(ctx, 'recurring'),
-  subscription_radar: (ctx) => openToolsSubtab(ctx, 'recurring'),
   sinking: (ctx) => openToolsSubtab(ctx, 'sinking'),
   utility: (ctx) => openToolsSubtab(ctx, 'utility'),
   cash_split: (ctx) => openToolsSubtab(ctx, 'cashsplit'),
@@ -74,54 +75,101 @@ const MORE_ACTIONS: Record<MoreEntryId, (ctx: UiContext) => void> = {
   help: () => openHelpGuideModal(),
 };
 
+/** v2.62.0: 「年度與進階工具」的展開偏好（只存 '0'／'1'，§1-3） */
+const LOW_FREQ_OPEN_KEY = 'finance_more_low_freq_open_v1';
+/** 收合時 <summary> 的副標題，讓使用者知道裡面有什麼 */
+const FOLD_HINTS: Partial<Record<MoreGroup, string>> = {
+  low_freq: '回顧圖卡、目標、報稅、保單、分攤計算…',
+};
+
+function readFoldOpen(): boolean {
+  try {
+    return localStorage.getItem(LOW_FREQ_OPEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeFoldOpen(open: boolean): void {
+  try {
+    localStorage.setItem(LOW_FREQ_OPEN_KEY, open ? '1' : '0');
+  } catch {
+    /* ignore */
+  }
+}
+
+function buildMoreRow(ctx: UiContext, entry: MoreFeatureEntry): HTMLButtonElement {
+  const row = document.createElement('button');
+  row.type = 'button';
+  row.className = 'more-row';
+  row.dataset.moreAction = entry.id;
+  // read by tests/e2e/ui-variants.e2e.mjs to check where the row leads
+  row.dataset.expect = JSON.stringify(entry.simple.outcome);
+
+  const icon = document.createElement('span');
+  icon.className = 'more-row-icon';
+  icon.style.background = entry.simple.color;
+  icon.setAttribute('aria-hidden', 'true');
+  icon.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${entry.simple.icon}</svg>`;
+  const label = document.createElement('span');
+  label.className = 'more-row-label';
+  label.textContent = entry.label;
+  row.appendChild(icon);
+  row.appendChild(label);
+  if (entry.simple.hintId) {
+    const hint = document.createElement('span');
+    hint.className = 'more-row-hint tnum';
+    hint.id = entry.simple.hintId;
+    row.appendChild(hint);
+  }
+  row.insertAdjacentHTML('beforeend', CHEVRON_SVG);
+
+  const action = MORE_ACTIONS[entry.id as MoreEntryId];
+  row.addEventListener('click', () => action(ctx));
+  return row;
+}
+
 function buildMoreEntries(ctx: UiContext): void {
   const container = el('moreEntries');
   container.innerHTML = '';
-  const groups = new Map<MoreGroup, HTMLDivElement>();
-  for (const entry of getMoreEntries()) {
-    let list = groups.get(entry.simple.group);
-    if (!list) {
-      const group = document.createElement('div');
-      group.className = 'more-group';
+  for (const { group, entries } of getMoreGroups()) {
+    if (!entries.length) continue;
+    const list = document.createElement('div');
+    list.className = 'list-group';
+    for (const entry of entries) list.appendChild(buildMoreRow(ctx, entry));
+
+    if (MORE_FOLDED_GROUPS.has(group)) {
+      // 低頻工具預設收合；點開一次後記在這台裝置（§3.2 A）
+      const fold = document.createElement('details');
+      fold.className = 'more-group more-fold';
+      fold.id = 'moreLowFreqFold';
+      fold.open = readFoldOpen();
+      const summary = document.createElement('summary');
+      summary.className = 'more-group-title more-fold-summary';
+      const title = document.createElement('span');
+      title.textContent = MORE_GROUP_TITLES[group];
+      summary.appendChild(title);
+      const hint = FOLD_HINTS[group];
+      if (hint) {
+        const sub = document.createElement('span');
+        sub.className = 'more-fold-hint';
+        sub.textContent = hint;
+        summary.appendChild(sub);
+      }
+      fold.appendChild(summary);
+      fold.appendChild(list);
+      fold.addEventListener('toggle', () => writeFoldOpen(fold.open));
+      container.appendChild(fold);
+    } else {
+      const wrap = document.createElement('div');
+      wrap.className = 'more-group';
       const title = document.createElement('div');
       title.className = 'more-group-title';
-      title.textContent = MORE_GROUP_TITLES[entry.simple.group];
-      list = document.createElement('div');
-      list.className = 'list-group';
-      group.appendChild(title);
-      group.appendChild(list);
-      container.appendChild(group);
-      groups.set(entry.simple.group, list);
+      title.textContent = MORE_GROUP_TITLES[group];
+      wrap.appendChild(title);
+      wrap.appendChild(list);
+      container.appendChild(wrap);
     }
-
-    const row = document.createElement('button');
-    row.type = 'button';
-    row.className = 'more-row';
-    row.dataset.moreAction = entry.id;
-    // read by tests/e2e/ui-variants.e2e.mjs to check where the row leads
-    row.dataset.expect = JSON.stringify(entry.simple.outcome);
-
-    const icon = document.createElement('span');
-    icon.className = 'more-row-icon';
-    icon.style.background = entry.simple.color;
-    icon.setAttribute('aria-hidden', 'true');
-    icon.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${entry.simple.icon}</svg>`;
-    const label = document.createElement('span');
-    label.className = 'more-row-label';
-    label.textContent = entry.label;
-    row.appendChild(icon);
-    row.appendChild(label);
-    if (entry.simple.hintId) {
-      const hint = document.createElement('span');
-      hint.className = 'more-row-hint tnum';
-      hint.id = entry.simple.hintId;
-      row.appendChild(hint);
-    }
-    row.insertAdjacentHTML('beforeend', CHEVRON_SVG);
-
-    const action = MORE_ACTIONS[entry.id as MoreEntryId];
-    row.addEventListener('click', () => action(ctx));
-    list.appendChild(row);
   }
 }
 
@@ -133,17 +181,19 @@ function setHint(id: string, text: string): void {
 export function renderMoreTab(ctx: UiContext): void {
   const snap = ctx.engine.getSnapshot();
   const masked = ctx.state.masked;
+  // v2.62.0: 固定收支與訂閱雷達合併成一列（§3.2 B）
   const activeRecurring = snap.recurringItems.filter((r) => !r.deletedAt && r.status === '啟用').length;
-  setHint('moreRecurringHint', activeRecurring ? `${activeRecurring} 項啟用` : '');
   const radar = buildSubscriptionRadar(snap.recurringItems, snap.settings, todayInTimeZone());
-  setHint(
-    'moreSubRadarHint',
-    radar.trials.length > 0
-      ? `${radar.trials.length} 項試用中`
-      : radar.monthlyTotalTwd > 0
-        ? `月均 ${fmtMoney(radar.monthlyTotalTwd, masked, '')}`
-        : ''
-  );
+  const recurringParts: string[] = [];
+  if (activeRecurring) recurringParts.push(`${activeRecurring} 項`);
+  if (radar.trials.length > 0) recurringParts.push(`${radar.trials.length} 項試用中`);
+  else if (radar.monthlyTotalTwd > 0) recurringParts.push(`訂閱 ${fmtMoney(radar.monthlyTotalTwd, masked, '')}/月`);
+  setHint('moreRecurringHint', recurringParts.join(' · '));
+  const splits = computeSplitReceivablesSummary(snap.splitReceivables || [], snap.settings);
+  const openSplits = splits.items.filter((i) => i.isOutstanding).length;
+  setHint('moreSplitsHint', openSplits ? `${openSplits} 筆未結清 · ${fmtMoney(splits.totalOutstandingTwd, masked, '')}` : '');
+  const memoCount = liveMemos(snap.memos).length;
+  setHint('moreMemoHint', memoCount ? `${memoCount} 則` : '');
   const activeProjCount = buildProjectSummaries(snap.cashflowLogs, snap.settings.projectBudgets).filter((p) => !p.archived).length;
   setHint('moreProjectsHint', activeProjCount > 0 ? `${activeProjCount} 個進行中` : '');
   const ruleCount = (snap.settings.categoryRules || []).filter((r) => r.enabled).length;

@@ -60,6 +60,13 @@ const isVisible = (page, id) =>
     return r.width > 0 && r.height > 0 && getComputedStyle(n).visibility !== 'hidden';
   }, id);
 
+// v2.62.0（Pkg M1）: 「年度與進階工具」預設收合，點裡面的列之前要先展開
+async function clickMoreRow(page, id) {
+  const row = page.locator(`#moreEntries [data-more-action="${id}"]`);
+  if (await row.evaluate((r) => Boolean(r.closest('details:not([open])')))) await page.click('#moreLowFreqFold > summary');
+  await row.click();
+}
+
 async function closeOverlays(page) {
   if (await isOpen(page, 'calcBackdrop')) await page.click('#calcCloseBtn');
   if (await isOpen(page, 'modalBackdrop')) await page.click('#closeModalBtn');
@@ -1101,7 +1108,7 @@ async function checkBillAlertSetting(page, variant) {
   if (variant === 'classic') await page.click('#securityBtn');
   else {
     await page.click('#simpleMoreBtn');
-    await page.click('#moreEntries [data-more-action="settings"]');
+    await clickMoreRow(page, 'settings');
   }
   const toggle = page.getByRole('radiogroup', { name: '帳單與到期提醒' });
   await toggle.getByRole('radio', { name: '關', exact: true }).click();
@@ -1254,7 +1261,7 @@ async function checkMonthlyWrapped(page, variant) {
     await page.click('#overviewMonthlyWrappedBtn');
   } else {
     await page.click('#simpleMoreBtn');
-    await page.click('#moreEntries [data-more-action="monthly_wrapped"]');
+    await clickMoreRow(page, 'monthly_wrapped');
   }
   const dialog = page.locator('.monthly-wrapped');
   const canvas = dialog.locator('canvas');
@@ -1382,7 +1389,7 @@ async function checkCategoryRulesAndEinvoice(page, variant) {
     await page.click('#openCategoryRulesBtn');
   } else {
     await page.click('#simpleMoreBtn');
-    await page.click('#moreEntries [data-more-action="category_rules"]');
+    await clickMoreRow(page, 'category_rules');
   }
   await page.locator('#categoryRuleForm').waitFor({ state: 'visible' });
   await page.fill('#crKeywordInput', '全聯');
@@ -1401,7 +1408,7 @@ async function checkCategoryRulesAndEinvoice(page, variant) {
     await page.click('#ledgerEinvoiceImportBtn');
   } else {
     await page.click('#simpleMoreBtn');
-    await page.click('#moreEntries [data-more-action="einvoice_import"]');
+    await clickMoreRow(page, 'einvoice_import');
   }
   await page.locator('#einvoicePickFileBtn').waitFor({ state: 'visible' });
   await page.setInputFiles('#einvoiceFileInput', fixturePath);
@@ -1491,7 +1498,7 @@ async function checkInsightsCard(page, variant) {
     await page.click('#securityBtn');
   } else {
     await page.click('#simpleMoreBtn');
-    await page.click('#moreEntries [data-more-action="settings"]');
+    await clickMoreRow(page, 'settings');
   }
   await page.locator('#insightRulesSettingsCard').waitFor({ state: 'visible' });
   const ruleSegCount = await page.locator('#insightRulesSettingsCard [role="radiogroup"]').count();
@@ -1530,6 +1537,9 @@ try {
     }
     await page.click('#bottomNav .nav-btn[data-tab="log"]');
     check('classic: entry form in log tab', (await page.evaluate(() => document.getElementById('expenseForm')?.closest('.tab-view')?.id)) === 'tab-log');
+    // v2.62.0: the simple sheet moves 連動活存 before the date; the classic form keeps the original order
+    check('classic: 連動活存 keeps its place', await page.evaluate(() => document.getElementById('logSavingsField')?.nextElementSibling?.id === 'recurringToggleBox'));
+    check('classic: 買前問問 and 自動規則 stay in the form', await isVisible(page, 'entryAffordabilityBtn') && await isVisible(page, 'openCategoryRulesBtn'));
     await page.click('#calcFabBtn');
     await page.waitForTimeout(150);
     check('classic: floating calculator opens', await isOpen(page, 'calcBackdrop'));
@@ -1583,11 +1593,18 @@ try {
     await page.waitForTimeout(200);
     check('simple: quick-add sheet opens', await isOpen(page, 'quickAddBackdrop'));
     check('simple: entry form is in the sheet', (await page.evaluate(() => document.getElementById('expenseForm')?.parentElement?.id)) === 'quickAddBody');
-    check('simple: 更多選項 starts expanded', await isVisible(page, 'noteInput'));
+    // v2.62.0（Pkg M1）: 更多選項 starts collapsed; 連動活存 is on the first layer, before the date
+    check('simple: 更多選項 starts collapsed', !(await isVisible(page, 'noteInput')));
+    check('simple: 幣別／匯率 is under 更多選項', !(await isVisible(page, 'qaFxBtn')));
+    check('simple: 買前問問 and 自動規則 are not in the sheet', !(await isVisible(page, 'entryAffordabilityBtn')) && !(await isVisible(page, 'openCategoryRulesBtn')));
+    check('simple: 連動活存 sits before the date', await page.evaluate(() => document.getElementById('logSavingsField')?.nextElementSibling?.id === 'logDateItemRow'));
+    const noLinkable = await page.evaluate(() => document.getElementById('logSavingsField').hasAttribute('data-empty'));
+    check('simple: 連動活存 is on the first layer when there is something to link', (await isVisible(page, 'logSavingsField')) === !noLinkable, String(noLinkable));
     await page.click('#qaMoreToggle');
-    check('simple: 更多選項 collapses', !(await isVisible(page, 'noteInput')));
+    check('simple: 更多選項 expands', await isVisible(page, 'noteInput') && await isVisible(page, 'qaFxBtn'));
     await page.click('#qaMoreToggle');
-    check('simple: 更多選項 expands again', await isVisible(page, 'noteInput'));
+    check('simple: 更多選項 collapses again', !(await isVisible(page, 'noteInput')));
+    await page.click('#qaMoreToggle');
     // v2.24.0: 多幣別與匯率 from the sheet (the top-bar rate pill is hidden in 簡潔版)
     check('simple: 幣別／匯率 button in the sheet', await isVisible(page, 'qaFxBtn'));
     await page.click('#qaFxBtn');
@@ -1598,6 +1615,57 @@ try {
     await page.waitForTimeout(300);
     const currs = await page.$$eval('#logCurrencySeg [data-curr]', (bs) => bs.map((b) => b.dataset.curr));
     check('simple: enabled currency shows in the sheet', currs.includes('JPY') && (await isOpen(page, 'quickAddBackdrop')), currs.join(','));
+
+    // v2.62.0（Pkg M1 §3.1 B）: 更多選項 opens by itself when the form already holds advanced values
+    await page.click('#logTypeChips [data-type="稅金與大額"]');
+    await page.fill('#itemNameInput', '範本測試稅金');
+    await page.fill('#noteInput', '範本備註');
+    await page.click('#saveAsTemplateBtn');
+    await page.locator('#modalBody button[type="submit"]').waitFor({ state: 'visible' });
+    await page.click('#modalBody button[type="submit"]');
+    await page.waitForTimeout(300);
+    await closeOverlays(page);
+    await page.click('#simpleAddBtn');
+    await page.waitForTimeout(200);
+    check('simple: an unsent note reopens 更多選項 by itself', await isVisible(page, 'noteInput') && (await page.inputValue('#noteInput')) === '範本備註');
+    await page.fill('#noteInput', '');
+    await page.click('#qaTypeSeg [data-qa-type="日常花費"]');
+    await page.fill('#itemNameInput', '');
+    await page.click('#qaMoreToggle');
+    check('simple: 更多選項 collapsed before applying the template', !(await isVisible(page, 'noteInput')));
+    await page.locator('#quickTemplatesBar .tpl-pill', { hasText: '範本測試稅金' }).click();
+    await page.waitForTimeout(200);
+    check('simple: applying a template with a note and 稅金與大額 opens 更多選項',
+      await isVisible(page, 'noteInput') && (await page.inputValue('#noteInput')) === '範本備註'
+      && (await page.getAttribute('#logTypeChips .chip-btn.active', 'data-type')) === '稅金與大額');
+    await page.click('#qaMoreToggle');
+    check('simple: the collapsed summary lists filled items',
+      ((await page.textContent('#qaMoreSummary')) || '').includes('已填備註')
+      && await page.evaluate(() => document.getElementById('qaMoreSummary').classList.contains('qa-more-summary-filled')));
+    // copy a 稅金與大額 entry from the ledger: the note is cleared, but the advanced type still opens 更多選項
+    await page.fill('#amountInput', '321');
+    await page.fill('#itemNameInput', '複製測試稅金');
+    await page.click('#submitBtn');
+    await page.waitForFunction(() => document.querySelector('#toast')?.textContent?.includes('複製測試稅金'));
+    await closeOverlays(page);
+    await page.click('#simpleNav [data-simple-tab="log"]');
+    const taxRow = page.locator('#recentList .ledger-swipe').filter({ hasText: '複製測試稅金' });
+    await taxRow.waitFor({ state: 'visible' });
+    {
+      const init = { pointerId: 1, pointerType: 'touch', isPrimary: true, bubbles: true, clientY: 80 };
+      await taxRow.dispatchEvent('pointerdown', { ...init, clientX: 180 });
+      await taxRow.dispatchEvent('pointerup', { ...init, clientX: 80 });
+      await taxRow.locator('.ledger-swipe-actions').waitFor({ state: 'visible' });
+    }
+    await taxRow.getByRole('button', { name: '複製', exact: true }).click();
+    await page.waitForTimeout(200);
+    check('simple: copying a 稅金與大額 entry opens 更多選項 (note cleared)',
+      (await isOpen(page, 'quickAddBackdrop')) && await isVisible(page, 'noteInput') && (await page.inputValue('#noteInput')) === ''
+      && (await page.getAttribute('#logTypeChips .chip-btn.active', 'data-type')) === '稅金與大額');
+    await page.click('#qaTypeSeg [data-qa-type="日常花費"]');
+    await closeOverlays(page);
+    await page.click('#simpleAddBtn');
+    await page.waitForTimeout(200);
     await page.click('#logCurrencySeg [data-curr="JPY"]');
     await page.fill('#amountInput', '1000');
     await page.waitForTimeout(150);
@@ -1642,15 +1710,30 @@ try {
       rs.filter((r) => r.style.display !== 'none').map((r) => ({ id: r.dataset.moreAction, expect: JSON.parse(r.dataset.expect || '{}') }))
     );
     check('simple: 更多 has entries', rows.length >= 5, String(rows.length));
+    // v2.62.0: 4 組依頻率排列，「年度與進階工具」預設收合，展開後記在這台裝置
+    check('simple: 更多 groups by frequency', (await page.$$eval('#moreEntries .more-group-title', (ts) => ts.map((t) => t.textContent.trim())))
+      .map((t) => t.split('回顧')[0]).join('|') === '常用工具|每月帳務與預算|帳本與系統設定|年度與進階工具',
+      JSON.stringify(await page.$$eval('#moreEntries .more-group-title', (ts) => ts.map((t) => t.textContent))));
+    check('simple: 年度與進階工具 starts folded', await page.evaluate(() => document.getElementById('moreLowFreqFold')?.open === false));
+    check('simple: 訂閱雷達 no longer takes its own row', (await page.locator('#moreEntries [data-more-action="subscription_radar"]').count()) === 0);
+    await page.click('#moreLowFreqFold > summary');
+    // the details `toggle` event fires asynchronously
+    check('simple: opening 年度與進階工具 is remembered', await page.waitForFunction(() => localStorage.getItem('finance_more_low_freq_open_v1') === '1', null, { timeout: 2000 }).then(() => true, () => false));
+    await page.click('#moreLowFreqFold > summary');
     for (const row of rows) {
       await page.click('#simpleMoreBtn');
       await page.waitForTimeout(100);
-      await page.click(`#moreEntries [data-more-action="${row.id}"]`);
+      await clickMoreRow(page, row.id);
       await page.waitForTimeout(250);
       const exp = row.expect;
       if (exp.kind === 'tab') {
         check(`simple: 更多/${row.id} → ${exp.tab}`, (await activeTab(page)) === `tab-${exp.tab}`, await activeTab(page));
         if (exp.elementId) check(`simple: 更多/${row.id} shows #${exp.elementId}`, await isVisible(page, exp.elementId));
+        if (exp.tab === 'tools') {
+          // v2.62.0: 工具頁在簡潔版是單一功能頁，不顯示 5 格切換列，標題是工具名稱
+          check(`simple: 更多/${row.id} hides the tools switcher`, !(await isVisible(page, 'toolsSubtabBar')));
+          check(`simple: 更多/${row.id} titles the page`, (await page.textContent('#toolsSubheadTitle')) !== '工具', await page.textContent('#toolsSubheadTitle'));
+        }
       } else if (exp.kind === 'modal') {
         await page.locator('#modalBackdrop').waitFor({ state: 'visible' });
         check(`simple: 更多/${row.id} opens a dialog`, await isOpen(page, 'modalBackdrop'));
@@ -1797,7 +1880,7 @@ try {
     if (variant === 'simple') {
       await page.click('#simpleMoreBtn');
       await page.waitForTimeout(150);
-      await page.click('#moreEntries [data-more-action="settings"]');
+      await clickMoreRow(page, 'settings');
     } else {
       await page.click('#securityBtn');
     }
@@ -1837,7 +1920,7 @@ try {
       } else {
         await page.click('#simpleMoreBtn');
         await page.waitForTimeout(150);
-        await page.click('#moreEntries [data-more-action="dividend_tax"]');
+        await clickMoreRow(page, 'dividend_tax');
       }
       await page.locator('#dividendTaxModalContent').waitFor({ state: 'visible', timeout: 5000 });
       const text = (await page.textContent('#dividendTaxModalContent')) || '';
@@ -1868,7 +1951,7 @@ try {
       } else {
         await page.click('#simpleMoreBtn');
         await page.waitForTimeout(150);
-        await page.click('#moreEntries [data-more-action="insurance"]');
+        await clickMoreRow(page, 'insurance');
       }
       await page.locator('#insuranceModalContent').waitFor({ state: 'visible', timeout: 5000 });
       check(`${variant}: Pkg F insurance overview shows calendar`, await isVisible(page, 'insuranceCalendar'));

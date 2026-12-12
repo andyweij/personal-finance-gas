@@ -143,14 +143,11 @@
       <div class="simple-page-title">更多</div>
       <!-- 「更多」的入口列由 web/src/ui/featureEntries.ts 產生 -->
       <div class="more-entries" id="moreEntries"></div>
-      <div class="more-group">
-        <div class="more-group-title">介面版本</div>
-        <div class="card compact ui-variant-card">
-          <div class="mini-seg ui-variant-seg" id="moreUiVariantSeg" role="radiogroup" aria-label="介面版本">
-            <button type="button" class="mini-seg-btn" role="radio" data-ui-variant="simple">簡潔版</button>
-            <button type="button" class="mini-seg-btn" role="radio" data-ui-variant="classic">經典版</button>
-          </div>
-          <div class="muted">兩個版本共用同一份資料，切換不影響帳目，只套用在這台裝置。</div>
+      <div class="card compact ui-variant-card" title="兩個版本共用同一份資料，切換不影響帳目，只套用在這台裝置">
+        <span class="ui-variant-label">介面版本</span>
+        <div class="mini-seg ui-variant-seg" id="moreUiVariantSeg" role="radiogroup" aria-label="介面版本">
+          <button type="button" class="mini-seg-btn" role="radio" data-ui-variant="simple">簡潔版</button>
+          <button type="button" class="mini-seg-btn" role="radio" data-ui-variant="classic">經典版</button>
         </div>
       </div>
     </section>
@@ -238,7 +235,7 @@
           <label class="section-label" for="amountInput" style="margin-bottom:0">金額與幣別</label>
           <span class="qa-fx-head">
             <span id="fxPreview" class="tnum" style="font-size:12px;font-weight:600;color:var(--primary)"></span>
-            <button type="button" class="qa-fx-btn" id="qaFxBtn" aria-label="多幣別與匯率設定">💱 幣別／匯率</button>
+            <button type="button" class="qa-fx-btn qa-advanced" id="qaFxBtn" aria-label="多幣別與匯率設定">💱 幣別／匯率</button>
           </span>
         </div>
         <div class="amount-box">
@@ -266,7 +263,7 @@
         <div class="rule-save-prompt" id="logRuleSavePrompt" hidden></div>
         <div class="muted tnum" id="logCategoryBudgetHint" style="display:none;font-size:11px;margin:-4px 0 8px"></div>
 
-        <div class="row-2">
+        <div class="row-2" id="logDateItemRow">
           <div class="field" style="margin-bottom:0">
             <label class="section-label" for="dateInput">日期</label>
             <input id="dateInput" class="tnum" type="date" required />
@@ -280,7 +277,7 @@
 
         <button type="button" class="qa-more-toggle" id="qaMoreToggle" aria-expanded="false" aria-controls="expenseForm">
           <span>更多選項</span>
-          <span class="muted" id="qaMoreSummary">類型、帳戶、備註、拆帳、範本</span>
+          <span class="muted" id="qaMoreSummary">類型、備註、拆帳、範本、幣別</span>
         </button>
 
         <div class="field qa-advanced" style="margin-top:12px">
@@ -296,7 +293,7 @@
           <div class="muted" id="logSinkingHint" style="margin-top:6px;font-size:11px"></div>
         </div>
 
-        <div class="field qa-advanced" id="logSavingsField">
+        <div class="field" id="logSavingsField">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px">
             <label class="section-label" style="margin-bottom:0">連動活存 / 信用卡</label>
             <span class="muted" style="font-size:11px">活存即時加減 · 刷卡計入未繳帳單</span>
@@ -842,7 +839,7 @@
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
           <span data-simple-back-label>返回</span>
         </button>
-        <span class="simple-subhead-title">工具</span>
+        <span class="simple-subhead-title" id="toolsSubheadTitle">工具</span>
       </div>
       <div class="seg-bar cols-5" id="toolsSubtabBar">
         <button type="button" class="seg-btn active" data-tools-sub="recurring">固定收支</button>

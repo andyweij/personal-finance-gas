@@ -1,3 +1,4 @@
+import { syncQuickAddExpansion } from './quickAddExpansion';
 import { clearManualWarranty } from './warrantyEntry';
 import { buildAutocompleteSuggestions, resolveQuickTemplateForEntry } from '../../../shared/autocomplete';
 import { getEffectiveLedgerId } from '../../../shared/calculations';
@@ -579,6 +580,8 @@ export function renderQuickTemplatesStrip(ctx: UiContext): void {
       renderLogTab(ctx);
       updateFxPreview(ctx);
       updateSavingsPreview(ctx);
+      // v2.62.0: 範本可能帶入備註或進階類型，面板已開啟時要再判斷一次是否展開「更多選項」（§3.1 B）
+      syncQuickAddExpansion(ctx);
 
       const fb = resolved.fallbackAccount || resolved.fallbackLedger ? '（已自動改用目前預設活存）' : '';
       showToast(`已套用範本「${tpl.label}」${fb}`);

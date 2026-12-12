@@ -23,13 +23,23 @@ export interface ClassicEntry {
 /** 「更多」列點下去的結果，供端到端測試驗證 */
 export type MoreOutcome = { kind: 'tab'; tab: AppTab; elementId?: string } | { kind: 'modal' } | { kind: 'calculator' };
 
-export type MoreGroup = 'automation' | 'planning' | 'account';
+/**
+ * v2.62.0（Pkg M1）：「更多」依使用頻率分成 4 組（docs/SDD_simple_ui_declutter.md §3.2）。
+ * 分組與組內順序以 MORE_LAYOUT 為準，不受 FEATURE_ENTRIES 的宣告先後影響。
+ */
+export type MoreGroup = 'frequent' | 'monthly' | 'account' | 'low_freq';
 
 export const MORE_GROUP_TITLES: Record<MoreGroup, string> = {
-  automation: '每月自動化',
-  planning: '規劃與工具',
-  account: '帳本與帳號',
+  frequent: '常用工具',
+  monthly: '每月帳務與預算',
+  account: '帳本與系統設定',
+  low_freq: '年度與進階工具',
 };
+
+export const MORE_GROUP_ORDER: readonly MoreGroup[] = ['frequent', 'monthly', 'account', 'low_freq'];
+
+/** 預設收合的分組（`<details>`，展開與否記在這台裝置） */
+export const MORE_FOLDED_GROUPS: ReadonlySet<MoreGroup> = new Set<MoreGroup>(['low_freq']);
 
 export type SimpleEntry =
   /** 簡潔版底部導覽的分頁 */
@@ -118,7 +128,7 @@ export const FEATURE_ENTRIES = [
     classic: { tab: 'overview', elementId: 'overviewMonthlyWrappedBtn' },
     simple: {
       kind: 'more',
-      group: 'planning',
+      group: 'low_freq',
       color: '#26765e',
       icon: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m4 17 5-4 3 3 4-5 4 5"/>',
       outcome: { kind: 'modal' },
@@ -130,7 +140,7 @@ export const FEATURE_ENTRIES = [
     classic: { tab: 'overview', elementId: 'overviewYearlyWrappedBtn' },
     simple: {
       kind: 'more',
-      group: 'planning',
+      group: 'low_freq',
       color: '#1b6b58',
       icon: '<rect x="4" y="2" width="16" height="20" rx="3"/><path d="M8 7h8M8 12h5M8 17h8"/>',
       outcome: { kind: 'modal' },
@@ -142,7 +152,7 @@ export const FEATURE_ENTRIES = [
     classic: { tab: 'overview', elementId: 'overviewProjectsCard' },
     simple: {
       kind: 'more',
-      group: 'planning',
+      group: 'monthly',
       color: '#0D9488',
       icon: '<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/>',
       hintId: 'moreProjectsHint',
@@ -155,7 +165,7 @@ export const FEATURE_ENTRIES = [
     classic: { tab: 'assets', elementId: 'openCardPickerBtn' },
     simple: {
       kind: 'more',
-      group: 'planning',
+      group: 'frequent',
       color: '#7C3AED',
       icon: '<rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/><path d="M7 15h4"/>',
       outcome: { kind: 'modal' },
@@ -167,7 +177,7 @@ export const FEATURE_ENTRIES = [
     classic: { tab: 'log', elementId: 'openCategoryRulesBtn' },
     simple: {
       kind: 'more',
-      group: 'planning',
+      group: 'account',
       color: '#D97706',
       icon: '<path d="M4 6h16M4 12h10M4 18h6"/><path d="m16 14 2 2 4-4"/>',
       hintId: 'moreCategoryRulesHint',
@@ -180,7 +190,7 @@ export const FEATURE_ENTRIES = [
     classic: { tab: 'stocks', elementId: 'openDividendTaxBtn' },
     simple: {
       kind: 'more',
-      group: 'planning',
+      group: 'low_freq',
       color: '#0F766E',
       icon: '<path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
       outcome: { kind: 'modal' },
@@ -192,7 +202,7 @@ export const FEATURE_ENTRIES = [
     classic: { tab: 'assets', elementId: 'openInsuranceBtn' },
     simple: {
       kind: 'more',
-      group: 'planning',
+      group: 'low_freq',
       color: '#4F46E5',
       icon: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
       outcome: { kind: 'modal' },
@@ -236,11 +246,11 @@ export const FEATURE_ENTRIES = [
   },
   {
     id: 'recurring',
-    label: '固定收支',
+    label: '固定收支與訂閱',
     classic: { tab: 'tools', elementId: 'subtab-recurring' },
     simple: {
       kind: 'more',
-      group: 'automation',
+      group: 'monthly',
       color: '#2F6FD0',
       icon: '<path d="M17 2.1l4 4-4 4"/><path d="M3 12.2v-2a4 4 0 0 1 4-4h12.8M7 21.9l-4-4 4-4"/><path d="M21 11.8v2a4 4 0 0 1-4 4H4.2"/>',
       hintId: 'moreRecurringHint',
@@ -251,14 +261,8 @@ export const FEATURE_ENTRIES = [
     id: 'subscription_radar',
     label: '訂閱雷達',
     classic: { tab: 'tools', elementId: 'subscriptionRadarCard' },
-    simple: {
-      kind: 'more',
-      group: 'automation',
-      color: '#E11D48',
-      icon: '<circle cx="12" cy="12" r="9"/><path d="M12 12l4-4"/><circle cx="12" cy="12" r="2"/>',
-      hintId: 'moreSubRadarHint',
-      outcome: { kind: 'tab', tab: 'tools', elementId: 'subscriptionRadarCard' },
-    },
+    // v2.62.0: 和「固定收支與訂閱」是同一頁，簡潔版不再另佔一列；從那一列進入後就在頁面頂部
+    simple: { kind: 'element', tab: 'tools', elementId: 'subscriptionRadarCard' },
   },
   {
     id: 'sinking',
@@ -266,7 +270,7 @@ export const FEATURE_ENTRIES = [
     classic: { tab: 'tools', elementId: 'subtab-sinking' },
     simple: {
       kind: 'more',
-      group: 'automation',
+      group: 'monthly',
       color: '#E8913A',
       icon: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/>',
       hintId: 'moreSinkingHint',
@@ -279,7 +283,7 @@ export const FEATURE_ENTRIES = [
     classic: { tab: 'assets', elementId: 'openMonthCloseBtn' },
     simple: {
       kind: 'more',
-      group: 'automation',
+      group: 'monthly',
       color: '#0E9F6E',
       icon: '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/>',
       hintId: 'moreMonthCloseHint',
@@ -298,7 +302,7 @@ export const FEATURE_ENTRIES = [
     classic: { tab: 'overview', elementId: 'budgetForm' },
     simple: {
       kind: 'more',
-      group: 'automation',
+      group: 'monthly',
       color: '#34A853',
       icon: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
       hintId: 'moreBudgetHint',
@@ -311,7 +315,7 @@ export const FEATURE_ENTRIES = [
     classic: { tab: 'overview', elementId: 'overviewGoalsCard' },
     simple: {
       kind: 'more',
-      group: 'planning',
+      group: 'low_freq',
       color: '#C2185B',
       icon: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
       outcome: { kind: 'tab', tab: 'overview', elementId: 'overviewGoalsCard' },
@@ -323,9 +327,10 @@ export const FEATURE_ENTRIES = [
     classic: { tab: 'assets', elementId: 'assetsSplitsCard' },
     simple: {
       kind: 'more',
-      group: 'planning',
+      group: 'frequent',
       color: '#6E3FBF',
       icon: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+      hintId: 'moreSplitsHint',
       outcome: { kind: 'tab', tab: 'assets', elementId: 'assetsSplitsCard' },
     },
   },
@@ -335,7 +340,7 @@ export const FEATURE_ENTRIES = [
     classic: { tab: 'tools', elementId: 'subtab-utility' },
     simple: {
       kind: 'more',
-      group: 'planning',
+      group: 'low_freq',
       color: '#0A84A8',
       icon: '<path d="M12 2.7s-6 6.3-6 11.3a6 6 0 0 0 12 0c0-5-6-11.3-6-11.3Z"/>',
       outcome: { kind: 'tab', tab: 'tools', elementId: 'subtab-utility' },
@@ -347,9 +352,10 @@ export const FEATURE_ENTRIES = [
     classic: { tab: 'tools', elementId: 'subtab-memo' },
     simple: {
       kind: 'more',
-      group: 'planning',
+      group: 'frequent',
       color: '#F5A623',
       icon: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
+      hintId: 'moreMemoHint',
       outcome: { kind: 'tab', tab: 'tools', elementId: 'subtab-memo' },
     },
   },
@@ -359,7 +365,7 @@ export const FEATURE_ENTRIES = [
     classic: { tab: 'tools', elementId: 'subtab-cashsplit' },
     simple: {
       kind: 'more',
-      group: 'planning',
+      group: 'low_freq',
       color: '#B8860B',
       icon: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
       outcome: { kind: 'tab', tab: 'tools', elementId: 'subtab-cashsplit' },
@@ -371,7 +377,7 @@ export const FEATURE_ENTRIES = [
     classic: { elementId: 'calcFabBtn' },
     simple: {
       kind: 'more',
-      group: 'planning',
+      group: 'frequent',
       color: '#636366',
       icon: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01M16 18h.01"/>',
       outcome: { kind: 'calculator' },
@@ -410,7 +416,7 @@ export const FEATURE_ENTRIES = [
     classic: { tab: 'log', elementId: 'ledgerEinvoiceImportBtn' },
     simple: {
       kind: 'more',
-      group: 'account',
+      group: 'frequent',
       color: '#0D9488',
       icon: '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1-2-1Z"/><path d="M8 7h8M8 11h8M8 15h5"/>',
       outcome: { kind: 'modal' },
@@ -460,8 +466,27 @@ type Entry = (typeof FEATURE_ENTRIES)[number];
 /** 簡潔版入口在「更多」頁的功能 id */
 export type MoreEntryId = Extract<Entry, { simple: { kind: 'more' } }>['id'];
 
-export function getMoreEntries(): Array<FeatureEntry & { simple: Extract<SimpleEntry, { kind: 'more' }> }> {
+export type MoreFeatureEntry = FeatureEntry & { simple: Extract<SimpleEntry, { kind: 'more' }> };
+
+/** 每一組的列與順序（§3.2 A）。tests/feature-entries.test.ts 會檢查這裡和每筆入口的 `group` 一致、不漏不重複。 */
+export const MORE_LAYOUT: Record<MoreGroup, readonly MoreEntryId[]> = {
+  frequent: ['splits', 'memo', 'card_picker', 'einvoice_import', 'calculator'],
+  monthly: ['month_close', 'recurring', 'sinking', 'budget_settings', 'projects'],
+  account: ['ledgers', 'fx', 'category_rules', 'settings', 'help'],
+  low_freq: ['monthly_wrapped', 'yearly_wrapped', 'goals', 'dividend_tax', 'insurance', 'cash_split', 'utility'],
+};
+
+export function getMoreEntries(): MoreFeatureEntry[] {
   return (FEATURE_ENTRIES as readonly FeatureEntry[]).filter(
-    (e): e is FeatureEntry & { simple: Extract<SimpleEntry, { kind: 'more' }> } => e.simple.kind === 'more'
+    (e): e is MoreFeatureEntry => e.simple.kind === 'more'
   );
+}
+
+/** 依 MORE_GROUP_ORDER 與 MORE_LAYOUT 排好的「更多」分組 */
+export function getMoreGroups(): Array<{ group: MoreGroup; entries: MoreFeatureEntry[] }> {
+  const byId = new Map(getMoreEntries().map((e) => [e.id, e]));
+  return MORE_GROUP_ORDER.map((group) => ({
+    group,
+    entries: MORE_LAYOUT[group].map((id) => byId.get(id)).filter((e): e is MoreFeatureEntry => Boolean(e)),
+  }));
 }

@@ -51,6 +51,7 @@ import {
 import { openCategoryRulesModal } from './ui/categoryRulesEntry';
 import { openEinvoiceImportModal } from './ui/einvoiceImportEntry';
 import { bindQuickTemplatesAndAutocompleteEvents, closeAutocompleteDropdown } from './ui/quickTemplatesUi';
+import { renderQaMoreSummary, setQuickAddExpanded, syncQuickAddExpansion } from './ui/quickAddExpansion';
 import { assetsModule, openAccountTransferModal, openSavingsAccountModal } from './ui/assetEntries';
 import { bindDeferredUiRecovery, lazyModule, openDeferred, renderDeferred } from './ui/deferredUi';
 import { attachFxConverter, attachFxConverterById } from './ui/fxConvert';
@@ -138,6 +139,14 @@ const utilityModule = lazyModule(() => import('./ui/utilityTab'));
 const cashSplitModule = lazyModule(() => import('./ui/cashSplitUi'));
 
 const RECURRING_ELIGIBLE_LOG = ['其他收入', '投資流出', '固定支出'];
+/** v2.62.0: 簡潔版工具頁的標題（切換列在簡潔版隱藏） */
+const TOOLS_SUBHEAD_TITLES: Record<string, string> = {
+  recurring: '固定收支與訂閱',
+  sinking: '大額攤提',
+  utility: '5F／6F 水電分攤',
+  cashsplit: '現金分配計算機',
+  memo: 'Memo 快速筆記',
+};
 
 function quickAddOpen(): boolean {
   return document.getElementById('quickAddBackdrop')?.classList.contains('open') === true;
@@ -1034,9 +1043,13 @@ function bindEvents(ctx: UiContext): void {
   });
   el('logTypeChips').addEventListener('click', () => window.setTimeout(syncQaTypeSeg, 0));
   el('qaMoreToggle').addEventListener('click', () => {
-    const expanded = expenseForm.classList.toggle('qa-expanded');
-    el('qaMoreToggle').setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    setQuickAddExpanded(!expenseForm.classList.contains('qa-expanded'));
+    renderQaMoreSummary(ctx);
   });
+  // v2.62.0: 收合時摘要列出已填的進階項目（§3.1 B）
+  el('noteInput').addEventListener('input', () => renderQaMoreSummary(ctx));
+  el('makeRecurringCheckbox').addEventListener('change', () => renderQaMoreSummary(ctx));
+  el('logTypeChips').addEventListener('click', () => window.setTimeout(() => renderQaMoreSummary(ctx), 0));
   el('amountCalcBtn').addEventListener('click', () => openCalculatorFor(el<HTMLInputElement>('amountInput')));
   // v2.24.0: 簡潔版沒有頂端的匯率小標籤，記帳面板裡直接開多幣別與匯率設定
   el('qaFxBtn').addEventListener('click', () => el('fxTopPill').click());
@@ -1072,9 +1085,10 @@ function bindEvents(ctx: UiContext): void {
     renderLogTab(ctx); // refreshes the form's chips, templates and linked accounts
     renderQuickAddLedgerBar();
     syncQaTypeSeg();
-    // v2.6.0: 更多選項 starts expanded every time the sheet opens (it can still be collapsed for this entry)
-    expenseForm.classList.add('qa-expanded');
-    el('qaMoreToggle').setAttribute('aria-expanded', 'true');
+    // v2.62.0（Pkg M1）: 更多選項 starts collapsed; it opens by itself only when the form already holds
+    // advanced values (note, monthly auto-entry, a type the 支出／收入／投資 switch cannot show)
+    setQuickAddExpanded(false);
+    syncQuickAddExpansion(ctx);
     quickAddBackdrop.classList.add('open');
     el<HTMLInputElement>('amountInput').focus();
   };
@@ -1130,7 +1144,10 @@ function bindEvents(ctx: UiContext): void {
     if (variant === 'simple') {
       el('quickAddBody').appendChild(expenseForm);
       expenseForm.style.display = '';
+      // v2.62.0: 連動活存／信用卡幾乎每筆都要選，簡潔版放在首層的日期與項目名稱前面（§3.1 A）
+      el('logDateItemRow').before(el('logSavingsField'));
     } else {
+      el('recurringToggleBox').before(el('logSavingsField'));
       closeQuickAdd();
       const ledgerPanel = el('ledgerPanel');
       ledgerPanel.parentNode?.insertBefore(expenseForm, ledgerPanel);
@@ -1683,6 +1700,8 @@ function bindEvents(ctx: UiContext): void {
       el('subtab-utility').style.display = sub === 'utility' ? 'flex' : 'none';
       el('subtab-cashsplit').style.display = sub === 'cashsplit' ? 'flex' : 'none';
       el('subtab-memo').style.display = sub === 'memo' ? 'flex' : 'none';
+      // v2.62.0: 簡潔版隱藏切換列，標題改成目前的工具名稱（§3.3）
+      el('toolsSubheadTitle').textContent = TOOLS_SUBHEAD_TITLES[sub] || '工具';
       renderToolsSubtab(ctx);
     });
   });

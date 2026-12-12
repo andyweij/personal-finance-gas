@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { FEATURE_ENTRIES, type FeatureEntry } from '../web/src/ui/featureEntries';
+import { FEATURE_ENTRIES, MORE_GROUP_ORDER, MORE_LAYOUT, getMoreEntries, getMoreGroups, type FeatureEntry } from '../web/src/ui/featureEntries';
 import { CLASSIC_TABS, SIMPLE_NAV_TABS, SIMPLE_PRIMARY_TABS } from '../web/src/ui/uiVariant';
 
 const html = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../web/index.html'), 'utf8');
@@ -95,5 +95,21 @@ describe('功能入口清單', () => {
       if (e.simple.kind === 'more' && e.simple.outcome.kind === 'tab') reachable.add(e.simple.outcome.tab);
     }
     for (const tab of ['overview', 'stocks', 'tools']) expect(reachable.has(tab), `${tab} 在簡潔版沒有入口`).toBe(true);
+  });
+
+  it('v2.62.0「更多」依頻率分 4 組，MORE_LAYOUT 與每筆入口的 group 一致、不漏不重複', () => {
+    expect(MORE_GROUP_ORDER).toEqual(['frequent', 'monthly', 'account', 'low_freq']);
+    const laid = MORE_GROUP_ORDER.flatMap((g) => MORE_LAYOUT[g].map((id) => [id, g] as const));
+    const ids = laid.map(([id]) => id);
+    expect(new Set(ids).size).toBe(ids.length);
+    const more = getMoreEntries();
+    expect(new Set(ids)).toEqual(new Set(more.map((e) => e.id)));
+    for (const [id, g] of laid) expect(more.find((e) => e.id === id)?.simple.group, id).toBe(g);
+    expect(getMoreGroups().map((x) => x.entries.length)).toEqual([5, 5, 5, 7]);
+  });
+
+  it('v2.62.0 訂閱雷達不再另佔「更多」一列，簡潔版入口是固定收支頁上的卡片', () => {
+    const radar = entries.find((e) => e.id === 'subscription_radar')!;
+    expect(radar.simple).toEqual({ kind: 'element', tab: 'tools', elementId: 'subscriptionRadarCard' });
   });
 });
