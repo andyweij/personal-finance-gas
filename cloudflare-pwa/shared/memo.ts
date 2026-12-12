@@ -126,6 +126,12 @@ export function stripMemoInline(line: string): string {
     .trim();
 }
 
+/** 「複製文字」與 📋 快速複製用的純文字：有標題時以 `# 標題` 開頭，空白行後接內文 */
+export function memoCopyText(memo: Pick<Memo, 'title' | 'body'>): string {
+  const title = memo.title.trim();
+  return title ? `# ${title}\n\n${memo.body}` : memo.body;
+}
+
 /** 沒有標題時，用內文第一行有字的內容當標題 */
 export function memoDisplayTitle(memo: Pick<Memo, 'title' | 'body'>): string {
   if (memo.title.trim()) return memo.title.trim();

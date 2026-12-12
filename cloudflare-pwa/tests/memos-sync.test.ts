@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   MEMO_BODY_MAX,
   buildCashflowMemoIndex,
+  memoCopyText,
   memoDisplayTitle,
   memoPreviewLines,
   memosForCashflow,
@@ -103,6 +104,12 @@ function memo(partial: Partial<Memo>): Memo {
 }
 
 describe('Memo：輸入驗證與輔助函式', () => {
+  it('v2.61.0 一鍵複製：有標題時以「# 標題」開頭，沒有標題時只複製內文', () => {
+    expect(memoCopyText({ title: ' 採買 ', body: '- [ ] 牛奶\n- [x] 雞蛋' })).toBe('# 採買\n\n- [ ] 牛奶\n- [x] 雞蛋');
+    expect(memoCopyText({ title: '  ', body: '統編 12345678' })).toBe('統編 12345678');
+    expect(memoCopyText({ title: '', body: '' })).toBe('');
+  });
+
   it('整理標題、顏色、標籤與連結；超過內文上限丟出錯誤', () => {
     const v = validateMemoInput({
       title: ' 電腦\n規格 ',

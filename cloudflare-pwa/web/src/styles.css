@@ -3680,6 +3680,12 @@ mark.search-hit {
 .memo-card.memo-c-none { border-top-color: var(--fill); }
 .memo-title { font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .memo-card-lines { display: flex; flex-direction: column; gap: 1px; }
+/* v2.61.0: 列表與首頁卡片的 📋 一鍵複製 */
+.memo-card-head { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
+.memo-card-head .memo-title { flex: 1; min-width: 0; }
+.memo-copy-btn { flex: none; min-width: 36px; min-height: 36px; margin: -8px -6px -8px 0; padding: 0; border: 0; border-radius: 10px; background: transparent; font-size: 15px; line-height: 1; cursor: pointer; }
+.memo-copy-btn:active { background: var(--fill); }
+.memo-row .memo-copy-btn { align-self: center; margin: -4px -6px -4px 0; }
 .memo-add { display: flex; justify-content: center; align-items: center; gap: 6px; border: 1.5px dashed var(--sep); background: transparent; color: var(--primary); font: inherit; font-weight: 600; font-size: 14px; border-radius: 12px; padding: 10px; margin-top: 10px; width: 100%; cursor: pointer; }
 .memo-add-sm { margin-top: 6px; padding: 8px; font-size: 13px; }
 .memo-badge { display: inline-flex; align-items: center; gap: 2px; font: inherit; font-size: 11px; font-weight: 600; color: #9A6B00; background: #FFF4CC; border: none; border-radius: 999px; padding: 1px 7px; margin-left: 6px; vertical-align: 1px; cursor: pointer; max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
