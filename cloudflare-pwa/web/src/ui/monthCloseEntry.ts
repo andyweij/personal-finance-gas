@@ -2,7 +2,7 @@
  * v2.60.0 (Pkg G §6.1): 月結對帳精靈的入口（首屏只載入這個輕量模組，精靈本體按需載入）。
  *
  * - 簡潔版首頁：每月 25 日到次月 5 日顯示「🧾 X 月月結」，該月已月結時改為「✅ X 月已月結」。
- * - 經典版「資產負債」頁頂部、簡潔版「更多 → 每月自動化」：一直都在，非月結期間打開時說明開放時間並顯示上次紀錄。
+ * - 經典版「資產負債」頁頂部、簡潔版「更多 → 每月帳務與預算」：一直都在，非月結期間打開時說明開放時間並顯示上次紀錄。
  */
 import { todayInTimeZone } from '../../../shared/dates';
 import { monthCloseMonthLabel, monthCloseTargetMonth, normalizeMonthCloseState } from '../../../shared/monthClose';

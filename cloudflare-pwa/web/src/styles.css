@@ -3521,7 +3521,14 @@ mark.search-hit {
 .more-row-label { flex: 1; font-size: 15px; }
 .more-row-hint { font-size: 13px; color: var(--text-secondary); }
 .more-row > svg { color: var(--text-muted); flex-shrink: 0; }
-.ui-variant-card { display: flex; flex-direction: column; gap: 8px; }
+.ui-variant-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ui-variant-label { font-size: 15px; font-weight: 600; }
+/* v2.62.0（Pkg M1）：「年度與進階工具」預設收合 */
+.more-fold > .more-fold-summary { list-style: none; display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+.more-fold > .more-fold-summary::-webkit-details-marker { display: none; }
+.more-fold > .more-fold-summary::after { content: '›'; margin-left: auto; font-size: 18px; color: var(--text-muted); transition: transform 0.15s; }
+.more-fold[open] > .more-fold-summary::after { transform: rotate(90deg); }
+.more-fold-hint { font-size: 12px; font-weight: 400; color: var(--text-muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ui-variant-seg { align-self: flex-start; }
 
 /* 明細：記帳分頁只留流水帳 */
@@ -3543,6 +3550,13 @@ mark.search-hit {
 #quickAddBody #expenseForm .section-label { margin-bottom: 4px; }
 :root[data-ui="simple"] .qa-type-seg { display: grid; }
 :root[data-ui="simple"] #expenseForm:not(.qa-expanded) .qa-advanced { display: none !important; }
+/* v2.62.0（Pkg M1）：簡潔版記帳面板的首層減法（§3.1 A） */
+:root[data-ui="simple"] #expenseForm:not(.qa-expanded) #logSavingsField[data-empty] { display: none; }
+:root[data-ui="simple"] #entryAffordabilityBtn,
+:root[data-ui="simple"] #openCategoryRulesBtn { display: none; }
+:root[data-ui="simple"] #qaMoreSummary.qa-more-summary-filled { color: var(--primary); font-weight: 600; }
+/* 從「更多」進入的工具頁是單一功能頁，不顯示經典版的 5 格切換列（§3.3） */
+:root[data-ui="simple"] #toolsSubtabBar { display: none; }
 :root[data-ui="simple"] .qa-more-toggle {
   display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; min-height: 48px;
   padding: 0 14px; border: 0.5px solid var(--sep); border-radius: 14px; background: var(--surface);
@@ -4994,6 +5008,9 @@ body { isolation: isolate; }
   word-break: break-all;
 }
 
+/* v2.62.0: display:flex 會蓋過 hidden 屬性，沒命中規則時原本會留下兩條空白框 */
+.rule-applied-bar[hidden],
+.rule-save-prompt[hidden] { display: none; }
 .rule-applied-bar,
 .rule-save-prompt {
   display: flex;

@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.61.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.62.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0041';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0041';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.62.0：簡潔版「＋記一筆」與「更多」頁瘦身（Pkg M1，經典版不變）。「＋記一筆」改回預設收合「更多選項」，並把「連動活存／信用卡」移到首層、日期之前（沒有可連動帳戶時才收進更多選項）；表單已經有備註、勾了每月固定入帳，或是「稅金與大額」「固定支出補登」這類首層切換表達不了的類型時（例如複製舊帳、套用範本），會自動展開，收合時摘要也會列出已填的項目。記帳面板裡的「🤔 買前問問」與「⚙️ 自動規則」在簡潔版改從首頁與「更多」進入，「💱 幣別／匯率」收進更多選項。「更多」頁依使用頻率重新分成「常用工具」「每月帳務與預算」「帳本與系統設定」，一年才用幾次的回顧圖卡、財務目標、股利稅務、保單、現金分配與水電分攤收進預設收合的「年度與進階工具」（展開狀態記在這台裝置）；「固定收支」與「訂閱雷達」合併為「固定收支與訂閱」一列，代墊與拆帳、Memo 右側顯示未結清筆數與筆記數；從「更多」開啟的工具頁不再顯示 5 格切換列，標題直接顯示工具名稱。不需要資料庫遷移。',
+
   'v2.61.0：Memo 新增「📋 一鍵複製」：Memo 列表的每一則、簡潔版首頁的置頂卡片，以及 Memo 頁頂端（📌 旁邊）都有 📋 按鈕，點一下就把整則內容（有標題時以「# 標題」開頭）複製到剪貼簿，不用再進「⋯」選單；在 Memo 頁複製的是目前畫面上的內容，包含尚未存檔的修改。開啟金額遮罩時，列表與首頁卡片上的 📋 會隱藏，Memo 頁頂端的仍可使用。不需要資料庫遷移。',
 
   'v2.60.1：「自由現金流」標上計算範圍：記帳頁顯示「自由現金流（本帳本）」，只算目前選的帳本；總覽依上方帳本範圍顯示「自由現金流（計入總資產）」、「（全部帳本）」或「（本帳本）」。數字與計算方式不變。不需要資料庫遷移。',

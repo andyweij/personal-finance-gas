@@ -924,7 +924,10 @@ function renderSavingsStripAndChips(ctx: UiContext): void {
   // 2. Quick Entry linked savings & credit card chips
   const chipsBox = el('logSavingsChips');
   chipsBox.innerHTML = '';
-  if (!savings.accounts.length && !ccSummary.cards.length) {
+  const noLinkable = !savings.accounts.length && !ccSummary.cards.length;
+  // v2.62.0: 沒有可連動的帳戶時，簡潔版把這一區收進「更多選項」（只剩建立帳戶的按鈕）
+  el('logSavingsField').toggleAttribute('data-empty', noLinkable);
+  if (noLinkable) {
     const setupBtn = document.createElement('button');
     setupBtn.type = 'button';
     setupBtn.className = 'chip-btn sm';
