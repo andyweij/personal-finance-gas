@@ -17,6 +17,7 @@ import type { AssetItem } from '../../../shared/types';
 import {
   openAccountTransferModal,
   openAssetModal,
+  openReconcileModal,
   openSavingsAccountModal,
   openSavingsAdjustmentModal,
 } from './assetsTab';
@@ -24,6 +25,7 @@ import { renderBankInfoLine, renderTimeDepositLine } from './bankAccountUi';
 import { openCashFlowEditModal } from './cashflowEditUi';
 import { el, fmtMoney, fmtRaw } from './helpers';
 import { getActiveLedgers, renderLedgerSwitcherBar } from './ledgerUi';
+import { renderReorderList, startReorder } from './reorderHelper';
 import type { UiContext } from './state';
 
 function resolveScope(ctx: UiContext): string {
@@ -148,6 +150,40 @@ function renderList(
     return;
   }
 
+  // v2.64.0（Pkg M3 §5.2-1）：排序從資產頁搬到這裡。reorderAssets 會略過唯讀帳本的帳戶，
+  // 所以門檻與清單都只算可編輯的連動活存，避免「拖完卻沒有任何變更」。
+  const sortable = overview.rows.filter(
+    (r) => r.kind === 'linked_savings' && !ctx.engine.isLedgerReadOnly(getEffectiveLedgerId(r.account))
+  );
+  if (ctx.state.reorderSection === 'accounts_savings' && sortable.length >= 2) {
+    const reorderBox = div('');
+    reorderBox.id = 'accountsReorderList';
+    renderReorderList(ctx, {
+      container: reorderBox,
+      section: 'accounts_savings',
+      items: sortable.map((r) => ({
+        id: r.account.id,
+        title: r.account.itemName,
+        badge: r.account.isDefaultSavings ? '★ 預設' : r.account.currency || 'TWD',
+        subtitle: `目前餘額 ${fmtRaw(r.balanceNative, r.account.currency || 'TWD', masked)}`,
+      })),
+      onSave: (orderedIds) => ctx.engine.reorderAssets(orderedIds),
+      onReRender: () => renderAccountsTab(ctx),
+    });
+    content.appendChild(reorderBox);
+    return;
+  }
+  if (sortable.length >= 2) {
+    const head = div('section-heading');
+    head.appendChild(document.createElement('span')).textContent = '帳戶';
+    const sortBtn = button('⇅ 排序', 'section-sort-btn', () =>
+      startReorder(ctx, 'accounts_savings', sortable.map((r) => r.account.id))
+    );
+    sortBtn.id = 'accountsReorderBtn';
+    head.appendChild(sortBtn);
+    content.appendChild(head);
+  }
+
   const list = div('accounts-list');
   list.id = 'accountsList';
   for (const row of overview.rows) {
@@ -267,6 +303,10 @@ function renderDetail(ctx: UiContext, content: HTMLElement, row: AccountOverview
     actions.appendChild(button('⇄ 轉帳', 'btn btn-tinted btn-sm', () => openAccountTransferModal(ctx, acc.id)));
     if (row.kind === 'linked_savings') {
       actions.appendChild(button('存入／轉出', 'btn btn-outline btn-sm', () => openSavingsAdjustmentModal(ctx, acc)));
+      // v2.64.0（Pkg M3 §5.2-1）：對帳校準從資產頁活存區搬到帳戶詳情（月結精靈只在月底開放，不能替代）
+      const reconcile = button('對帳校準', 'btn btn-outline btn-sm', () => openReconcileModal(ctx, acc));
+      reconcile.id = 'accountReconcileBtn';
+      actions.appendChild(reconcile);
     }
     actions.appendChild(
       button('編輯帳戶', 'btn btn-outline btn-sm', () =>

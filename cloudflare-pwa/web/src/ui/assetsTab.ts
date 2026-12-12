@@ -1,5 +1,6 @@
 import { renderCashflowForecast } from './cashflowForecastUi';
 import { renderAssetSection } from './assetSections';
+import { getCurrentUiVariant } from './uiVariant';
 import { todayInTimeZone } from '../../../shared/dates';
 import { ASSET_SUB_CATEGORIES, DEFAULT_LEDGER_ID } from '../../../shared/constants';
 import { computeTransferSourceAmount, getCurrencyDecimals, resolveFxRate } from '../../../shared/currency';
@@ -74,8 +75,10 @@ export function getAssetSectionIds(
     return active.filter((a) => a.isLinkedSavings).map((a) => a.id);
   }
   if (section === 'assets_auto') {
+    const simple = getCurrentUiVariant() === 'simple';
     return active
       .filter((a) => !a.isLinkedSavings && !a.isCreditCard && !(a.majorType === '負債' && a.isAmortizingLoan) && a.updateMode === '自動更新')
+      .filter((a) => !(simple && isStockAsset(a)))
       .map((a) => a.id);
   }
   return active
@@ -156,6 +159,9 @@ export function renderAssetsTab(ctx: UiContext): void {
   el('totalLiabText').textContent = fmtMoney(nw.totalLiabilities, ctx.state.masked);
   el('debtRatioBadge').textContent = `負債比 ${fmtPct(nw.debtRatio, 1)}`;
 
+  // v2.64.0（Pkg M3 §5.2-2）：簡潔版隱藏切換器並固定顯示「比例＋金額」；只算有效模式，
+  // 不改寫 ctx.state.allocMode 與 finance_alloc_mode，切回經典版時保留原偏好。
+  const allocMode = getCurrentUiVariant() === 'simple' ? 'both' : ctx.state.allocMode;
   document.querySelectorAll<HTMLButtonElement>('#allocModeToggle .mini-seg-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.allocMode === ctx.state.allocMode);
   });
@@ -209,7 +215,7 @@ export function renderAssetsTab(ctx: UiContext): void {
     head.appendChild(document.createTextNode(a.name));
     tile.appendChild(head);
 
-    if (ctx.state.allocMode === 'both') {
+    if (allocMode === 'both') {
       const v1 = document.createElement('div');
       v1.className = 'alloc-primary-val';
       v1.textContent = fmtMoney(a.val, ctx.state.masked);
@@ -218,7 +224,7 @@ export function renderAssetsTab(ctx: UiContext): void {
       v2.textContent = `佔比 ${pctStr}`;
       tile.appendChild(v1);
       tile.appendChild(v2);
-    } else if (ctx.state.allocMode === 'pct') {
+    } else if (allocMode === 'pct') {
       const v1 = document.createElement('div');
       v1.className = 'alloc-primary-val';
       v1.style.fontSize = '18px';
@@ -364,11 +370,14 @@ export function renderAssetsTab(ctx: UiContext): void {
 
   const autoItems: AssetItem[] = [];
   const manualItems: AssetItem[] = [];
+  // v2.64.0（Pkg M3 §5.2-1）：簡潔版的股票已在持股頁列出（上方有「投資持股」入口），自動區逐筆排除
+  const hideStocksInAuto = getCurrentUiVariant() === 'simple';
   for (const item of activeAssets) {
     if (item.isLinkedSavings || item.isCreditCard) continue;
     if (item.majorType === '負債' && item.isAmortizingLoan) {
       manualItems.push(item);
     } else if (item.updateMode === '自動更新') {
+      if (hideStocksInAuto && isStockAsset(item)) continue;
       autoItems.push(item);
     } else {
       manualItems.push(item);
@@ -773,8 +782,10 @@ export function renderAssetsTab(ctx: UiContext): void {
   }
 
   renderAssetSection('assetInvestmentsSection');
+  el('assetInvestmentsSection').hidden = hideStocksInAuto && !autoItems.length;
   renderAssetSection('assetManualSection');
-  renderAssetSection('assetHistorySection');
+  // v2.64.0（Pkg M3 §5.2-3）：簡潔版上方已有淨值走勢圖，快照列表在沒有手動紀錄時預設收合
+  renderAssetSection('assetHistorySection', '', getCurrentUiVariant() === 'simple');
   renderNetWorthChartCard(ctx, el('networthChartCard'));
 
   const hList = el('historyList');
