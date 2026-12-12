@@ -205,52 +205,47 @@ export function showAiNotConfiguredNotice(ctx: UiContext, detail = 'AI 記帳尚
   qe?.showNotConfiguredNotice(detail);
 }
 
-/** 簡潔版首頁的 AI 入口列（放在本月預算卡片下面） */
+/**
+ * 簡潔版首頁的 AI 入口。
+ * v2.63.0（Pkg M2 §4.2）：一句話記帳、拍收據、問問帳本改成 #homeQuickBar 裡的單行膠囊（插在「買前問問」前面），
+ * 月底～月初的財務健檢改放進 #homeRemindersBar；AI 未設定時的提示卡放在膠囊列下方，關閉後不佔位。
+ */
 export function initAiHomeEntry(ctx: UiContext): void {
-  const home = document.getElementById('tab-home');
-  const hero = home?.querySelector('.home-hero');
-  if (!home || !hero || homeBar) return;
-  const wrap = div('home-ai');
-  wrap.id = 'homeAiBar';
-  wrap.hidden = true;
-  hero.insertAdjacentElement('afterend', wrap);
+  const quickBar = document.getElementById('homeQuickBar');
+  const affordBtn = document.getElementById('homeAffordabilityBtn');
+  const reminders = document.getElementById('homeRemindersBar');
+  const alertChips = document.getElementById('homeAlertChips');
+  const tipSlot = document.getElementById('homeAiSetupSlot');
+  if (!quickBar || !affordBtn || !reminders || !alertChips || !tipSlot || homeBar) return;
+  const pill = (id: string, text: string, onClick: () => void): HTMLButtonElement => {
+    const b = button(text, 'home-pill', onClick);
+    b.id = id;
+    return b;
+  };
   const render = () => {
-    wrap.innerHTML = '';
+    quickBar.querySelectorAll('[data-home-ai]').forEach((n) => n.remove());
+    document.getElementById('homeAiHealthBtn')?.remove();
+    tipSlot.replaceChildren();
+    tipSlot.hidden = true;
     if (isAiQuickEntryReady()) {
-      wrap.hidden = false;
-      const textBtn = button('', 'home-ai-text', () => openAiQuickEntry(ctx, 'text'));
-      textBtn.id = 'homeAiTextBtn';
-      textBtn.appendChild(div('home-ai-spark', '✨'));
-      textBtn.appendChild(div('home-ai-label', '說一句話記帳'));
-      textBtn.appendChild(div('muted home-ai-example', '例如「午餐 120、捷運 30」'));
-      const photoBtn = button('📷', 'home-ai-photo', () => openAiQuickEntry(ctx, 'photo'));
-      photoBtn.id = 'homeAiPhotoBtn';
-      photoBtn.title = '拍收據記帳';
+      const textBtn = pill('homeAiTextBtn', '✨ 一句話記帳', () => openAiQuickEntry(ctx, 'text'));
+      const photoBtn = pill('homeAiPhotoBtn', '📷 拍收據', () => openAiQuickEntry(ctx, 'photo'));
       photoBtn.setAttribute('aria-label', '拍收據記帳');
-      wrap.appendChild(textBtn);
-      wrap.appendChild(photoBtn);
-      const askBtn = button('', 'home-ai-ask', () => openAiAsk(ctx));
-      askBtn.id = 'homeAiAskBtn';
-      askBtn.appendChild(div('home-ai-ask-icon', '🔎'));
-      askBtn.appendChild(div('home-ai-ask-label', '問問帳本'));
-      askBtn.appendChild(div('muted home-ai-ask-example', '「這個月吃飯花了多少？」'));
-      wrap.appendChild(askBtn);
+      const askBtn = pill('homeAiAskBtn', '🔎 問問帳本', () => openAiAsk(ctx));
+      for (const b of [textBtn, photoBtn, askBtn]) {
+        b.dataset.homeAi = '';
+        quickBar.insertBefore(b, affordBtn);
+      }
       // v2.19.0: around the end / start of a month, point to that month's 財務健檢
       const day = Number(todayInTimeZone().slice(8, 10));
       if (day <= 7 || day >= 25) {
         const ym = defaultHealthMonth();
-        const healthBtn = button('', 'home-ai-ask home-ai-health', () => openAiHealthCheck(ctx, ym));
-        healthBtn.id = 'homeAiHealthBtn';
-        healthBtn.appendChild(div('home-ai-ask-icon', '🩺'));
-        healthBtn.appendChild(div('home-ai-ask-label', `${Number(ym.slice(5))} 月財務健檢`));
-        healthBtn.appendChild(div('muted home-ai-ask-example', 'AI 幫你看這個月花得怎麼樣'));
-        wrap.appendChild(healthBtn);
+        const healthBtn = pill('homeAiHealthBtn', `🩺 ${Number(ym.slice(5))} 月財務健檢`, () => openAiHealthCheck(ctx, ym));
+        reminders.insertBefore(healthBtn, alertChips);
       }
     } else if (setupTipVisible()) {
-      wrap.hidden = false;
-      wrap.appendChild(buildSetupTip());
-    } else {
-      wrap.hidden = true;
+      tipSlot.appendChild(buildSetupTip());
+      tipSlot.hidden = false;
     }
   };
   homeBar = { sync: render };

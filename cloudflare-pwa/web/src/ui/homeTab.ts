@@ -9,6 +9,7 @@ import { openAccountTransferModal } from './assetEntries';
  * 數字的算法與記帳分頁的預算卡相同（aggregatePeriodMetrics + 當月在期間內的攤提）。
  */
 import { renderHomeMemos } from './memoWidgets';
+import { initHomeAlerts, syncHomeAlerts } from './homeAlerts';
 import { renderCategoryBudgetBars } from './categoryBudgetUi';
 import { computeBudgetUsage, describeBudgetUsage, resolveLedgerBudgetScope } from '../../../shared/budget';
 import { ALL_CASHFLOW_TYPES, DEFAULT_LEDGER_ID } from '../../../shared/constants';
@@ -82,6 +83,8 @@ export function renderHomeTab(ctx: UiContext): void {
   const ledgers = getActiveLedgers(ctx);
   const activeLedger = resolveActiveLedger(ctx);
   const masked = ctx.state.masked;
+  // v2.63.0（Pkg M2）: 情境警示同時只展開一張，其餘收成晶片（§4.3a）
+  initHomeAlerts();
   renderCashflowForecast(ctx, activeLedger, 'homeForecastWarnings', (accountId, amount) =>
     openAccountTransferModal(ctx, undefined, { accountId, amount })
   );
@@ -101,6 +104,8 @@ export function renderHomeTab(ctx: UiContext): void {
       ctx.renderAll();
     },
   });
+  // v2.62.0: 只有一本非共享帳本時不需要切換列；建立第二本後自動出現（§4.1-2）
+  el('homeLedgerBar').hidden = ledgers.length <= 1 && !ledgers[0]?.isShared;
 
   const ledgerLogs = snap.cashflowLogs.filter((l) => !l.deletedAt && getEffectiveLedgerId(l) === activeLedger.id);
   const monthLogs = ledgerLogs.filter((l) => l.yearMonth === ym);
@@ -205,6 +210,7 @@ export function renderHomeTab(ctx: UiContext): void {
     const ledgerNames = new Map(ledgers.map((l) => [l.id, l.name]));
     for (const item of recent) list.appendChild(createLedgerRow(ctx, item, names, [], ledgerNames));
   }
+  syncHomeAlerts();
 }
 
 function renderHomeExpenseCategories(ctx: UiContext, logs: CashFlowLog[]): void {

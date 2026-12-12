@@ -3672,7 +3672,8 @@ mark.search-hit {
 .memo-meta { font-size: 11px; color: var(--text-muted); margin-top: auto; }
 .memo-masked .memo-line, .memo-masked .memo-row-preview { filter: blur(5px); }
 .home-memos { display: flex; flex-direction: column; }
-.home-memos:empty { display: none; }
+.home-memos:empty, .home-memos[hidden] { display: none; }
+.home-memo-actions { display: inline-flex; gap: 12px; }
 .memo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .memo-grid.single { grid-template-columns: 1fr; }
 .memo-card { background: var(--surface); border-radius: 14px; padding: 11px 12px 10px; border-top: 4px solid var(--memo-c); min-height: 112px; display: flex; flex-direction: column; gap: 4px; cursor: pointer; min-width: 0; }
@@ -3958,33 +3959,32 @@ body.memo-sheet-open { overflow: hidden; }
 .ai-tip-sub { font-size: 12px; line-height: 1.4; margin-top: 2px; }
 .ai-tip-x { flex: none; padding: 2px 8px; }
 /* v2.16.0: 簡潔版首頁的 AI 入口 */
-.home-ai { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
-.home-ai[hidden] { display: none; }
-.home-ai > .ai-tip { flex: 1; margin-bottom: 0; }
-.home-ai-text, .home-ai-photo {
-  border: 1px solid var(--primary-soft); border-radius: 16px; font: inherit; color: var(--text); cursor: pointer;
-  background: linear-gradient(135deg, var(--primary-soft), var(--surface-alt));
-  -webkit-tap-highlight-color: transparent;
+/* v2.63.0（Pkg M2）：首頁快捷膠囊、月底提醒晶片與情境警示 */
+.ledger-bar[hidden] { display: none; }
+.home-quick-bar { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+.home-quick-bar::-webkit-scrollbar { display: none; }
+.home-pill {
+  flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 38px; padding: 0 14px;
+  border-radius: 999px; border: 0.5px solid var(--sep); background: var(--surface); color: var(--text);
+  font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent;
 }
-.home-ai-text {
-  flex: 1; min-width: 0; display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: center;
-  padding: 12px 14px; text-align: left;
-}
-.home-ai-spark { grid-row: span 2; font-size: 22px; line-height: 1; }
-.home-ai-label { font-size: 15px; font-weight: 700; color: var(--primary); }
-.home-ai-example { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.home-ai-photo { flex: none; width: 58px; font-size: 24px; }
-.home-ai-text:active, .home-ai-photo:active { transform: scale(0.98); }
-/* v2.18.0: 問問帳本 */
-.home-ai-ask {
-  flex: 1 1 100%; display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-radius: 14px;
-  border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; text-align: left;
-  -webkit-tap-highlight-color: transparent;
-}
-.home-ai-ask:active { transform: scale(0.99); }
-.home-ai-ask-icon { font-size: 16px; }
-.home-ai-ask-label { font-size: 14px; font-weight: 700; flex: none; }
-.home-ai-ask-example { font-size: 12px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.home-pill:active { transform: scale(0.97); }
+.home-pill[hidden] { display: none; }
+#homeAiTextBtn { color: var(--primary); border-color: var(--primary-soft); background: linear-gradient(135deg, var(--primary-soft), var(--surface-alt)); }
+.home-ai-setup[hidden] { display: none; }
+.home-ai-setup > .ai-tip { margin-bottom: 0; }
+.home-reminders { display: flex; flex-wrap: wrap; gap: 8px; }
+.home-reminders[hidden] { display: none; }
+.home-alert-chips { display: contents; }
+.home-alert-chip { color: var(--text-secondary); }
+.home-alerts { display: flex; flex-direction: column; gap: 4px; }
+/* 首頁區塊較多，間距比其他分頁略緊，讓最近交易留在第一屏（§4.3a-7） */
+#tab-home.tab-view { gap: 10px; }
+.home-alerts[hidden] { display: none; }
+.home-alerts .home-alert-collapsed { display: none !important; }
+.forecast-warnings.fw-folded > .forecast-warning ~ .forecast-warning { display: none; }
+.home-forecast-more { align-self: flex-start; min-height: 32px; padding: 2px 0; }
+.home-forecast-more[hidden] { display: none; }
 .ledger-ai-ask { flex: none; white-space: nowrap; }
 .ledger-ai-ask[hidden] { display: none; }
 .ai-ask { display: flex; flex-direction: column; gap: 10px; }
