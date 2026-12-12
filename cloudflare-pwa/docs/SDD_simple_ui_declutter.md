@@ -8,7 +8,7 @@
 > - **M3**：持股頁看盤優先（圖表下移收合）、資產頁消除雙重清單、明細頁收合日期預設列。
 >
 > **版本**：M1、M2、M3 各取實作時的下一個 minor 或 patch 版本（例如 `v2.61.0`～`v2.63.0`），`VERSION_HIGHLIGHTS` 註明「不需要資料庫遷移」。
-> **狀態**：草案（已依 PR #116 審核意見修訂，待複審）。
+> **狀態**：草案（已依 PR #116 審核與 PR #117 複審意見修訂，待複審）。
 
 ---
 
@@ -205,7 +205,14 @@ export const MORE_GROUP_TITLES: Record<MoreGroup, string> = {
 2. **同時只展開一張**：已觸發的警示中，只有優先順序最高的一張以完整卡片顯示；其餘改以緊湊晶片附加在 `#homeRemindersBar` 尾端（例如 `⚠️ 異常留意 2 項`、`📅 報稅季提醒`），晶片高度與週期性晶片一致。
 3. **點晶片切換**：點擊晶片後展開該張卡片，原本展開的那張收合為晶片；切換只存在記憶體，不寫入 `localStorage`，每次重新渲染首頁回到優先順序預設。
 4. **元素 id 不變**：三張卡片保留原 id 與原渲染函式（`renderCashflowForecast`、`renderInsightsCard`、報稅季橫幅），只由容器決定顯示完整卡片或晶片；`featureEntries.ts` 中 `insights` 的簡潔版入口 `homeInsightsCard` 不變。
-5. **首屏驗收基準**：在 390×844 手機視窗（`ui-variants.e2e.mjs` 預設視窗）、月底三顆週期性晶片與三種警示同時觸發、AI 已設定的情況下，`#homeRecentList` 第一筆交易的上緣必須落在視窗高度內。
+5. **狀態變動時重新同步，不只在首頁渲染時計算**：展開哪一張、哪些縮成晶片，由單一函式（例如 `syncHomeAlerts()`）依三張卡片「目前是否有內容且未隱藏」計算。以下時機都要呼叫，確保任何時候最多只有一張完整卡、且沒有過期晶片：
+   - 首頁渲染完成時；
+   - **異常留意卡延遲載入完成時**：`web/src/ui/insightsEntry.ts` 的 `renderInsightsCard` 會在首頁首次渲染後，於閒置時才載入模組並渲染。載入完成後必須再同步一次，否則可能與活存不足卡同時以完整卡片出現；
+   - **使用者關閉或停用某項警示時**：例如報稅提示的 ✕（`homeTab.ts` 關閉後設 `banner.hidden = true`）、異常留意在設定中停用。關閉後要移除對應晶片；若關閉的是目前展開的卡，改由下一順位展開；
+   - 活存不足預警因資料變動（記帳、轉帳補款）而出現或消失時，也就是 `renderCashflowForecast` 重繪 `#homeForecastWarnings` 之後。
+   - 實作上可在容器上使用 `MutationObserver` 監看三張卡片的 `hidden` 與子節點變化，或在上述各渲染函式結尾呼叫同步函式；兩者擇一，但不可只依賴首頁渲染當下的狀態。
+6. **活存不足多列時的高度上限**：`#homeForecastWarnings` 會為每個不足的帳戶各畫一列。展開時最多顯示 1 列，其餘以 `另有 N 個帳戶不足 ›` 一行文字收合（點擊展開全部）；縮成晶片時顯示 `⚠️ 活存不足 N 個帳戶`。
+7. **首屏驗收基準**：在 390×844 手機視窗（`ui-variants.e2e.mjs` 預設視窗）、月底三顆週期性晶片與三種警示同時觸發、**兩個以上活存帳戶同時不足**、AI 已設定的情況下，`#homeRecentList` 第一筆交易至少有一行內容位於**固定底部導覽（`#simpleNav`）上緣之上**。也就是說，第一筆交易標題文字的下緣要小於 `#simpleNav` 的 `getBoundingClientRect().top`，而不是只拿交易列上緣和視窗高度比較，因為底部導覽是 `position: fixed`，會蓋住視窗底部。
 
 ### 4.4 首頁置頂 Memo 空態不佔位（`web/src/ui/memoWidgets.ts`）
 
@@ -241,7 +248,7 @@ export const MORE_GROUP_TITLES: Record<MoreGroup, string> = {
    - 簡潔版上方已有 `#simpleAccountsRow`（顯示活存帳戶數與總額，點擊進入 `#tab-accounts` 現金與活存專頁），故在 `:root[data-ui="simple"]` 隱藏下方重複的活存區塊（包裹 `#savingsAccountsList` 的區塊）。
    - **前置條件：先搬移舊區塊獨有的兩個入口，再隱藏**。舊活存區塊有兩項操作是 `#tab-accounts` 目前沒有的，直接隱藏會讓簡潔版失去入口：
      1. **對帳校準**（`openReconcileModal`）：加到 `web/src/ui/accountsTab.ts` 活存帳戶詳情的操作列（`row.kind === 'linked_savings'` 且帳本非唯讀時，與「存入／轉出」並列）。月結精靈（`shared/monthClose.ts` 的 `monthCloseTargetMonth`）只在每月 25 日～次月 5 日開放，不能當作校準的替代入口。
-     2. **排序**（`#reorderSavingsBtn`）：在 `#tab-accounts` 的活存帳戶清單提供排序（沿用 `renderReorderList` 與既有的活存排序寫入方法），兩個帳戶以上才顯示。
+     2. **排序**（`#reorderSavingsBtn`）：在 `#tab-accounts` 的活存帳戶清單提供排序（沿用 `renderReorderList` 與既有的 `reorderAssets`）。`reorderAssets` 儲存時會排除唯讀帳本的帳戶，所以顯示門檻與排序清單都**只計算可編輯的連動活存帳戶**（`!ctx.engine.isLedgerReadOnly(getEffectiveLedgerId(account))`）：至少兩個可編輯帳戶才顯示排序，排序清單也只列這些帳戶；唯讀共享帳本的帳戶保持原位、不出現在拖曳清單。這樣不會出現「一個可編輯加一個唯讀就顯示排序，拖完卻沒有任何變更」的情況。
    - 以上兩項為 M3 第一步，完成且有測試後才加入隱藏 `#savingsAccountsList` 區塊的 CSS。
    - 簡潔版上方已有 `#simpleStocksRow`（顯示持股檔數與總市值，點擊進入 `#tab-stocks`）：在 `assetsTab.ts` 建立 `autoItems` 時，簡潔版**逐筆排除** `isStockAsset(item)` 為真的項目（這些已在持股頁列出），只渲染其餘自動更新項目（例如外幣資產）；排除後為空則整個 `#assetInvestmentsSection` 隱藏。混有外幣與股票時，區塊仍顯示，但只列非股票項目。
    - 自動區的排序（`#reorderAutoAssetsBtn`）在簡潔版以排除後的清單判斷是否顯示（兩筆以上），並只對這個子集排序；`reorderAssets` 本身就是子集排序（`applySubsetReorder`），不會打亂股票的相對順序。
@@ -289,7 +296,13 @@ export const MORE_GROUP_TITLES: Record<MoreGroup, string> = {
      - 改由 `#simpleMoreBtn` → `[data-more-action="memo"]` → `#memoAddBtn` 新增並點擊 `#memoPinBtn` 置頂後，回到首頁驗證 `#homeMemoBlock .memo-card` 出現 1 張且可直接勾選待辦；取消置頂後首頁區塊再次自動隱藏。
    - **首頁快捷膠囊與月底提醒匣**（原第 324、1128、1302、1971 行）：
      - `#homeAiTextBtn`、`#homeAiPhotoBtn`、`#homeAiAskBtn`、`#homeAffordabilityBtn`、`#homeMonthlyWrappedBtn`、`#homeMonthCloseBtn` 的元素 id 均維持不變，既有點擊測試直接相容，額外驗證多個月底按鈕同時出現時位於同一容器 `#homeRemindersBar` 內。
-   - **警示優先順序與首屏**（新增，依 §4.3a）：在 390×844 視窗，以固定日期（月底）與測試資料同時觸發活存不足、異常留意與報稅季（報稅季需把日期設在 5 月，可拆成兩組情境：5 月底與一般月底），驗證：只有優先順序最高的警示是完整卡片、其餘為 `#homeRemindersBar` 內的晶片；點晶片會切換展開的卡片；`#homeRecentList` 第一筆交易上緣小於視窗高度。
+   - **警示優先順序與首屏**（新增，依 §4.3a）：在 390×844 視窗，以固定日期（月底）與測試資料同時觸發活存不足（**兩個以上活存帳戶同時不足**）、異常留意與報稅季（報稅季需把日期設在 5 月，可拆成兩組情境：5 月底與一般月底），驗證：
+     - 只有優先順序最高的警示是完整卡片，其餘為 `#homeRemindersBar` 內的晶片；點晶片會切換展開的卡片；
+     - 活存不足卡展開時只顯示 1 列與「另有 N 個帳戶不足」；
+     - `#homeRecentList` 第一筆交易的標題文字下緣小於 `#simpleNav` 的上緣（不能被固定底部導覽蓋住）。
+   - **延遲載入與關閉後的同步**（新增，依 §4.3a-5）：
+     - **首次載入**：重新整理首頁後，等異常留意卡延遲載入完成（`#homeInsightsCard` 有內容），再驗證三張警示卡中可見的完整卡片仍只有 1 張；
+     - **關閉後**：在報稅提示為晶片或完整卡時各關閉一次，驗證對應晶片消失、`#homeRemindersBar` 沒有殘留晶片，且完整卡片仍只有 1 張（關閉的是展開中那張時，由下一順位展開）。
 
 ### M3 測試更新
 1. `tests/e2e/ui-variants.e2e.mjs`：
@@ -303,7 +316,8 @@ export const MORE_GROUP_TITLES: Record<MoreGroup, string> = {
      - **既有單欄偏好情境**：預先把 `finance_alloc_mode` 設為 `pct`，簡潔版配置磚同時顯示金額與佔比；切回經典版時 `#allocModeToggle` 仍是「比例」，`localStorage` 值未被改寫。
    - **活存入口搬移**（新增，依 §5.2-1 前置條件）：
      - 在**非月結開放期間**（固定日期為每月 6～24 日之一），簡潔版從 `#simpleAccountsRow` 進入 `#tab-accounts` → 點活存帳戶詳情 → 「對帳校準」能開啟校準對話框並完成校準；
-     - 有兩個以上活存帳戶時，`#tab-accounts` 的排序入口可見，排序後順序寫入並在重新渲染後保留；
+     - 有兩個以上**可編輯**活存帳戶時，`#tab-accounts` 的排序入口可見，排序後順序寫入並在重新渲染後保留；
+     - **混合權限**：只有一個可編輯帳戶加一個唯讀共享帳本帳戶時，排序入口不顯示；兩個可編輯加一個唯讀時，排序清單只列兩個可編輯帳戶，儲存後唯讀帳戶的位置不變；
      - 唯讀共享帳本的活存帳戶不顯示校準按鈕。
 
 ---
@@ -317,7 +331,7 @@ export const MORE_GROUP_TITLES: Record<MoreGroup, string> = {
 | 持股頁用 CSS 或 DOM 搬動分析卡時破壞經典版順序或動態載入時機 | 使用包裹容器 `<details id="stocksAnalyticsSection">`，在經典版以 CSS `:root:not([data-ui="simple"]) #stocksAnalyticsSection` 保持展開（或依 `uiVariant` 切換 `open` 與 `order`），不改變 `renderDividendCalendarCard`／`renderStockChartCard`／`renderRebalanceCard` 的內部渲染邏輯 |
 | 隱藏資產頁活存區塊後，簡潔版失去「對帳校準」與「排序」入口 | §5.2-1 前置條件：先把兩項操作搬到 `#tab-accounts`，有測試後才隱藏舊區塊；校準驗收刻意選在月結開放期間以外 |
 | 範本或其他流程在面板開啟後才寫入進階欄位，收合狀態下看不到 | §3.1 B：展開判斷抽成單一函式，凡在面板開啟後改寫表單的流程寫完都再呼叫一次（只展開、不收合） |
-| 多項情境警示同時觸發，最近交易仍被推出首屏 | §4.3a：依風險排序、同時只展開一張，其餘縮成晶片；e2e 以 390×844 視窗驗證首屏可見第一筆交易 |
+| 多項情境警示同時觸發，最近交易仍被推出首屏 | §4.3a：依風險排序、同時只展開一張，其餘縮成晶片；警示延遲載入、關閉或資料變動時都重新同步；活存不足最多展開 1 列；e2e 以 390×844 視窗驗證第一筆交易不被固定底部導覽遮住 |
 | 「更多」頁低頻項目收進 `<details>` 後使用者一時找不到某工具 | `<summary>` 副標題明確列出代表項目（例如 `回顧圖卡、目標、報稅、保單、分攤計算…`），且點開一次即記在裝置 `localStorage` |
 
 ---
