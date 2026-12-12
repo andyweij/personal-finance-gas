@@ -758,12 +758,15 @@ async function checkDividendForecast(page, variant) {
     await page.click(classic ? '#bottomNav [data-tab="stocks"]' : '#simpleNav [data-simple-tab="stocks"]');
     const select = page.locator('#stocksDividendCard select.div-year-select');
     if (classic) {
-      check('classic: stock analytics stay above the holdings list, without a fold', await page.evaluate(() => {
+      await select.waitFor({ state: 'visible' });
+      const layout = await page.evaluate(() => {
         const section = document.getElementById('stocksAnalyticsSection');
         const list = document.getElementById('stocksPortfolioList');
-        return section.open && list.getBoundingClientRect().top > section.getBoundingClientRect().bottom
-          && getComputedStyle(document.getElementById('stocksAnalyticsSummary')).display === 'none';
-      }));
+        return { open: section.open, hidden: section.hidden, sectionBottom: section.getBoundingClientRect().bottom,
+          listTop: list.getBoundingClientRect().top, summary: getComputedStyle(document.getElementById('stocksAnalyticsSummary')).display };
+      });
+      check('classic: stock analytics stay above the holdings list, without a fold',
+        layout.open && !layout.hidden && layout.listTop > layout.sectionBottom && layout.summary === 'none', JSON.stringify(layout));
     } else {
       // v2.64.0（Pkg M3 §5.1）：持股清單先出現，分析區移到下方並預設收合
       await page.locator('#stocksAnalyticsSection').waitFor({ state: 'visible' });
