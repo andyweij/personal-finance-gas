@@ -5732,3 +5732,26 @@ body { isolation: isolate; }
 }
 
 
+
+/* ==================== v2.64.0（Pkg M3）持股、資產與明細頁去重（只影響簡潔版） ==================== */
+/* 持股分析區：經典版一律展開、不顯示標題列，卡片間距與原本相同 */
+.stocks-analytics { display: flex; flex-direction: column; gap: 14px; }
+.stocks-analytics[hidden] { display: none; }
+.stocks-analytics-body { display: flex; flex-direction: column; gap: 14px; }
+:root:not([data-ui="simple"]) #stocksAnalyticsSummary { display: none; }
+:root[data-ui="simple"] #stocksAnalyticsSection { order: 1; gap: 0; }
+:root[data-ui="simple"] #stocksAnalyticsSection[open] > .asset-section-heading { margin-bottom: 8px; }
+:root[data-ui="simple"] #stocksAnalyticsSection[open] > .asset-section-heading::after { transform: rotate(90deg); }
+:root[data-ui="simple"] #stocksRefreshMarketBtn,
+:root[data-ui="simple"] #openDividendTaxBtn { display: none !important; }
+
+/* 資產頁：活存清單已由「現金與活存」入口取代，低頻按鈕改從「更多」進入 */
+:root[data-ui="simple"] #assetsSavingsBlock,
+:root[data-ui="simple"] #allocModeToggle,
+:root[data-ui="simple"] #openCardPickerBtn,
+:root[data-ui="simple"] #openInsuranceBtn { display: none; }
+#assetInvestmentsSection[hidden] { display: none; }
+
+/* 明細頁：電子發票匯入改從「更多」進入；預設「本月」時收起日期範圍列 */
+:root[data-ui="simple"] #ledgerEinvoiceImportBtn { display: none; }
+:root[data-ui="simple"] #ledgerDatePresetRow[data-collapsible] { display: none; }

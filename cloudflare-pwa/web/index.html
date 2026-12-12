@@ -679,7 +679,7 @@
         <div id="assetsForecastTimeline"></div>
       </details>
 
-      <div>
+      <div id="assetsSavingsBlock">
         <div class="section-heading">
           <span><span class="label-classic">活存帳戶區（與流水帳即時連動）</span><span class="label-simple">現金與活存</span></span>
           <span class="section-heading-right">
@@ -797,10 +797,16 @@
         </div>
       </div>
 
-      <div class="card" id="stocksChartCard" style="display:none"></div>
-      <div class="card nw-chart-card" id="stocksDividendCard" style="display:none"></div>
-      <button type="button" class="btn btn-outline stocks-dividend-tax-btn" id="openDividendTaxBtn">💰 股利稅務試算</button>
-      <div class="card nw-chart-card" id="stocksRebalanceCard" style="display:none"></div>
+      <!-- v2.64.0（Pkg M3 §5.1）：簡潔版移到持股清單下方並預設收合；經典版保持原位置、一律展開 -->
+      <details class="stocks-analytics" id="stocksAnalyticsSection" open hidden>
+        <summary class="asset-section-heading" id="stocksAnalyticsSummary"><span>📊 配息月曆、配置與再平衡</span></summary>
+        <div class="stocks-analytics-body">
+          <div class="card" id="stocksChartCard" style="display:none"></div>
+          <div class="card nw-chart-card" id="stocksDividendCard" style="display:none"></div>
+          <button type="button" class="btn btn-outline stocks-dividend-tax-btn" id="openDividendTaxBtn">💰 股利稅務試算</button>
+          <div class="card nw-chart-card" id="stocksRebalanceCard" style="display:none"></div>
+        </div>
+      </details>
 
       <div class="seg-bar" id="stocksSubtabBar">
         <button type="button" class="seg-btn active" data-stocks-sub="holdings">

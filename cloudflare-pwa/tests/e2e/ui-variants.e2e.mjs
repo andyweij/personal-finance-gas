@@ -552,9 +552,21 @@ async function checkLedgerViews(page, variant) {
     check('simple: all details opens the current month without prior filters',
       (await page.textContent('#calSelectedTitle')).startsWith(date) && await page.inputValue('#ledgerSearchInput') === '');
   }
+  if (!classic) {
+    // v2.64.0（Pkg M3 §5.3）：預設「本月」時只留月份列，日期範圍列收進「篩選」
+    check('simple: date preset row is folded on the default month',
+      !(await isVisible(page, 'ledgerDatePresetRow')) && await isVisible(page, 'ledgerMonthNav'));
+    check('simple: e-invoice import button is hidden on the ledger', !(await isVisible(page, 'ledgerEinvoiceImportBtn')));
+    await page.click('#ledgerFilterToggleBtn');
+  }
   await page.click('#ledgerDatePresetRow [data-date-preset="all"]');
   check(`${variant}: cross-month calendar unavailable`, await page.locator(ledgerMode('calendar')).isDisabled() && await isVisible(page, 'ledgerCalendarHint'));
+  if (!classic) {
+    await page.click('#ledgerFilterToggleBtn');
+    check('simple: a cross-month preset keeps the date preset row visible', await isVisible(page, 'ledgerDatePresetRow'));
+  }
   await page.click('#ledgerDatePresetRow [data-date-preset="month"]');
+  if (!classic) check('simple: back on the month preset folds the row again', !(await isVisible(page, 'ledgerDatePresetRow')));
   await page.click(ledgerMode('list'));
 
   const row = page.locator('#recentList .ledger-swipe').filter({ hasText: '月曆測試午餐' });
@@ -603,6 +615,12 @@ async function checkAssetSections(page) {
   check('assets: opening a section is remembered', await page.evaluate(() =>
     JSON.parse(localStorage.getItem('finance_assets_collapsed_v1')).assetCardsSection === false
   ));
+  // v2.64.0（Pkg M3 §5.2）：上方入口列取代下方重複清單，低頻按鈕改從「更多」進入
+  check('assets: accounts row replaces the duplicated savings list',
+    await isVisible(page, 'simpleAccountsRow') && !(await isVisible(page, 'savingsAccountsList')));
+  check('assets: snapshot history starts collapsed', await page.locator('#assetHistorySection').getAttribute('open') === null);
+  check('assets: alloc toggle, card picker and insurance buttons are hidden', !(await isVisible(page, 'allocModeToggle'))
+    && !(await page.locator('#openCardPickerBtn').isVisible()) && !(await page.locator('#openInsuranceBtn').isVisible()));
 }
 
 async function checkCashflowForecast(context, page, variant) {
@@ -739,6 +757,27 @@ async function checkDividendForecast(page, variant) {
 
     await page.click(classic ? '#bottomNav [data-tab="stocks"]' : '#simpleNav [data-simple-tab="stocks"]');
     const select = page.locator('#stocksDividendCard select.div-year-select');
+    if (classic) {
+      check('classic: stock analytics stay above the holdings list, without a fold', await page.evaluate(() => {
+        const section = document.getElementById('stocksAnalyticsSection');
+        const list = document.getElementById('stocksPortfolioList');
+        return section.open && list.getBoundingClientRect().top > section.getBoundingClientRect().bottom
+          && getComputedStyle(document.getElementById('stocksAnalyticsSummary')).display === 'none';
+      }));
+    } else {
+      // v2.64.0（Pkg M3 §5.1）：持股清單先出現，分析區移到下方並預設收合
+      await page.locator('#stocksAnalyticsSection').waitFor({ state: 'visible' });
+      check('simple: holdings list comes before the collapsed analytics section', await page.evaluate(() => {
+        const section = document.getElementById('stocksAnalyticsSection');
+        const list = document.getElementById('stocksPortfolioList');
+        return !section.open && list.getBoundingClientRect().bottom <= section.getBoundingClientRect().top;
+      }));
+      check('simple: duplicate refresh and dividend tax buttons are hidden on stocks',
+        !(await page.locator('#stocksRefreshMarketBtn').isVisible()) && !(await page.locator('#openDividendTaxBtn').isVisible()));
+      await page.click('#stocksAnalyticsSummary');
+      check('simple: opening the analytics section is remembered',
+        await page.evaluate(() => localStorage.getItem('finance_stocks_analytics_open_v1')) === '1');
+    }
     await select.waitFor({ state: 'visible' });
     await select.selectOption(year);
     const card = await page.textContent('#stocksDividendCard');
@@ -1321,6 +1360,8 @@ async function checkMobileFilterReset(browser, variant) {
     await page.click(classic ? '#bottomNav [data-tab="log"]' : '#simpleNav [data-simple-tab="log"]');
     if (classic) await page.click('#logSubtabBar [data-log-sub="ledger"]');
     await page.click('#ledgerModeToggle [data-ledger-mode="calendar"]');
+    // v2.64.0（Pkg M3 §5.3）：簡潔版預設「本月」時日期範圍列收在「篩選」裡
+    if (!classic) await page.click('#ledgerFilterToggleBtn');
     await page.click('#ledgerDatePresetRow [data-date-preset="custom"]');
     const startDate = page.locator('#ledgerDateFromInput');
     await startDate.fill('2026-01-01');
@@ -2280,6 +2321,119 @@ try {
     }
   }
   await checkHomeAlerts();
+
+  // v2.64.0（Pkg M3 §5.2）：資產頁去重 —— 自動區排除股票、配置固定「比例＋金額」、活存的校準與排序搬到「現金與活存」
+  async function checkAssetsDedup(variant, { editable = 2 } = {}) {
+    const { context, page, errors } = await openApp(browser, variant);
+    const classic = variant === 'classic';
+    try {
+      // 台灣時間 2027-05-12：不在月結時間窗（25 日～次月 5 日）
+      await page.clock.setFixedTime(new Date('2027-05-12T02:00:00.000Z'));
+      await page.evaluate(async (count) => {
+        const stamp = new Date().toISOString();
+        const request = indexedDB.open('personal-finance-pwa-db');
+        await new Promise((resolve, reject) => {
+          request.onerror = () => reject(request.error);
+          request.onsuccess = () => {
+            const db = request.result;
+            const tx = db.transaction('kv', 'readwrite');
+            const store = tx.objectStore('kv');
+            const snapshot = store.get('snapshot');
+            snapshot.onsuccess = () => {
+              const snap = snapshot.result || {};
+              const asset = (id, over) => ({
+                id, ledgerId: 'default', majorType: '資產', liquidity: '高', isLinkedSavings: false, isDefaultSavings: false,
+                currency: 'TWD', quantityOrAmount: 1000, unitPrice: 1, ticker: '', updateMode: '手動快照', note: '',
+                createdAt: stamp, updatedAt: stamp, ...over,
+              });
+              const bank = (id, name, sortOrder, over = {}) =>
+                asset(id, { itemName: name, subCategory: '活存', isLinkedSavings: true, sortOrder, ...over });
+              const banks = [bank('dd-bank-a', '去重測試活存A', 1, { isDefaultSavings: true })];
+              if (count >= 2) banks.push(bank('dd-bank-b', '去重測試活存B', 2));
+              banks.push(bank('dd-bank-ro', '唯讀共同活存', 3, { ledgerId: 'dd-ro-ledger', isDefaultSavings: true }));
+              store.put({
+                ...snap,
+                ledgers: [...(snap.ledgers || []).filter((l) => l.id !== 'dd-ro-ledger'), {
+                  id: 'dd-ro-ledger', name: '唯讀共同帳本', includeInNetWorth: true, note: '', createdAt: stamp, updatedAt: stamp,
+                  isShared: true, myRole: 'viewer', ownerDisplayName: '朋友', memberCount: 2,
+                }],
+                assetItems: [
+                  ...banks,
+                  asset('dd-stock', { itemName: '去重測試台積電', subCategory: '台股', ticker: '2330', updateMode: '自動更新', quantityOrAmount: 10, unitPrice: 900, sortOrder: 4 }),
+                  asset('dd-usd', { itemName: '去重測試美金', subCategory: '美金', currency: 'USD', updateMode: '自動更新', quantityOrAmount: 100, sortOrder: 5 }),
+                ],
+                cashflowLogs: [], savingsAdjustments: [], installmentPlans: [], sinkingItems: [], recurringItems: [],
+              }, 'snapshot');
+            };
+            tx.oncomplete = () => { db.close(); resolve(); };
+            tx.onabort = () => { db.close(); reject(tx.error); };
+          };
+        });
+        localStorage.setItem('finance_masked', '0');
+        localStorage.setItem('finance_alloc_mode', 'pct');
+      }, editable);
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.addStyleTag({ content: '#authScreen,#lockScreen,.loading-bar{display:none!important}' });
+      await page.click(classic ? '#bottomNav [data-tab="assets"]' : '#simpleNav [data-simple-tab="assets"]');
+      await page.locator('#allocLegend .alloc-tile').first().waitFor({ state: 'visible' });
+      const tag = `${variant}${editable === 1 ? ' (1 editable)' : ''}`;
+
+      if (editable === 1) {
+        await page.click('#simpleAccountsRow');
+        await page.locator('#accountsList').waitFor({ state: 'visible' });
+        check(`${tag}: one editable plus one read-only account shows no sort button`, !(await isVisible(page, 'accountsReorderBtn')));
+        check(`${tag}: no page errors`, errors.length === 0, errors.join(' | '));
+        return;
+      }
+
+      const autoText = await page.textContent('#autoAssetsList');
+      if (classic) {
+        check('classic: auto assets still list stocks and foreign currency', autoText.includes('去重測試台積電') && autoText.includes('去重測試美金'), autoText);
+        check('classic: alloc tiles keep the saved 比例 mode', await page.locator('#allocLegend .alloc-secondary-val').count() === 0
+          && await page.locator('#allocModeToggle [data-alloc-mode="pct"]').evaluate((b) => b.classList.contains('active')));
+        check('classic: savings list and its sort button stay on assets', await isVisible(page, 'savingsAccountsList') && await isVisible(page, 'reorderSavingsBtn'));
+      } else {
+        check('simple: auto assets skip stocks but keep foreign currency',
+          await isVisible(page, 'assetInvestmentsSection') && autoText.includes('去重測試美金') && !autoText.includes('去重測試台積電'), autoText);
+        check('simple: alloc tiles show amount and share even with a saved 比例 mode',
+          await page.locator('#allocLegend .alloc-secondary-val').count() > 0
+          && await page.evaluate(() => localStorage.getItem('finance_alloc_mode')) === 'pct');
+      }
+
+      await page.click(classic ? '#savingsViewAllBtn' : '#simpleAccountsRow');
+      await page.locator('#accountsList').waitFor({ state: 'visible' });
+      check(`${tag}: two editable accounts show the sort button`, await isVisible(page, 'accountsReorderBtn'));
+      await page.click('#accountsReorderBtn');
+      const reorderIds = () => page.locator('#accountsReorderList [data-reorder-id]').evaluateAll((rows) => rows.map((r) => r.dataset.reorderId));
+      check(`${tag}: sort list holds only the editable accounts`, JSON.stringify(await reorderIds()) === JSON.stringify(['dd-bank-a', 'dd-bank-b']),
+        JSON.stringify(await reorderIds()));
+      await page.getByRole('button', { name: '將 去重測試活存B 上移' }).click();
+      await page.getByRole('button', { name: '儲存排序' }).click();
+      await page.locator('#accountsList').waitFor({ state: 'visible' });
+      const order = await page.locator('#accountsList [data-account-id]').evaluateAll((cards) => cards.map((c) => c.dataset.accountId));
+      check(`${tag}: saved order is kept and the read-only account stays in place`,
+        order.indexOf('dd-bank-b') < order.indexOf('dd-bank-a') && order.indexOf('dd-bank-ro') > order.indexOf('dd-bank-a'), JSON.stringify(order));
+
+      await page.click('#accountsList [data-account-id="dd-bank-ro"]');
+      await page.locator('#accountDetailCard').waitFor({ state: 'visible' });
+      check(`${tag}: read-only account has no reconcile button`, !(await isVisible(page, 'accountReconcileBtn')));
+      await page.click('#tab-accounts [data-accounts-back]');
+      await page.click('#accountsList [data-account-id="dd-bank-a"]');
+      await page.locator('#accountReconcileBtn').waitFor({ state: 'visible' });
+      await page.click('#accountReconcileBtn');
+      await page.fill('#recActual', '4321');
+      await page.getByRole('button', { name: '確認校準餘額' }).click();
+      await page.waitForFunction(() => document.getElementById('accountDetailCard')?.textContent.includes('4,321'));
+      check(`${tag}: reconcile from the account detail updates the balance`,
+        (await page.textContent('#accountDetailCard')).includes('4,321'));
+      check(`${tag}: no page errors`, errors.length === 0, errors.join(' | '));
+    } finally {
+      await context.close();
+    }
+  }
+  await checkAssetsDedup('classic');
+  await checkAssetsDedup('simple');
+  await checkAssetsDedup('simple', { editable: 1 });
 } finally {
   await browser.close();
   server.close();

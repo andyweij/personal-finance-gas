@@ -1204,6 +1204,8 @@ function renderLedgerSearchControls(
   countBadge.textContent = String(advCount);
 
   el('ledgerFilterDrawer').style.display = s.filtersExpanded ? 'flex' : 'none';
+  // v2.64.0（Pkg M3 §5.3）：簡潔版在預設「本月」且沒展開篩選時，只留 ‹ 月份 › 一列（CSS 依此屬性隱藏）
+  el('ledgerDatePresetRow').toggleAttribute('data-collapsible', s.datePreset === 'month' && !s.filtersExpanded);
   el('ledgerCustomDateRow').style.display = s.datePreset === 'custom' ? 'grid' : 'none';
 
   const fromInput = el<HTMLInputElement>('ledgerDateFromInput');

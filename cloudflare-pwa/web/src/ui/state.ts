@@ -45,6 +45,8 @@ export type ReorderSectionKey =
   | 'recurring'
   | 'sinking'
   | 'assets_savings'
+  /** v2.64.0（Pkg M3）：現金與活存頁的連動活存排序（只列可編輯帳戶） */
+  | 'accounts_savings'
   | 'assets_auto'
   | 'assets_manual';
 

@@ -27,11 +27,15 @@ export function bindAssetSections(): void {
   });
 }
 
-export function renderAssetSection(id: string, emptySummary = ''): void {
+/**
+ * 依使用者偏好決定區塊展開。沒有偏好鍵時：有空態摘要或 defaultCollapsed 就收合。
+ * v2.64.0（Pkg M3）：`defaultCollapsed` 只影響「沒有鍵」的情況，有鍵一律依其值（兩版共用同一偏好）。
+ */
+export function renderAssetSection(id: string, emptySummary = '', defaultCollapsed = false): void {
   const section = document.getElementById(id) as HTMLDetailsElement;
   const description = section.querySelector<HTMLElement>('.asset-section-description')!;
   description.textContent = emptySummary;
-  section.open = openedByEntry.has(id) || !(preferences.get(id) ?? Boolean(emptySummary));
+  section.open = openedByEntry.has(id) || !(preferences.get(id) ?? (Boolean(emptySummary) || defaultCollapsed));
 }
 
 export function openAssetSection(target: HTMLElement): void {

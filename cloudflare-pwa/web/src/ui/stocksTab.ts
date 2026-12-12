@@ -1,4 +1,5 @@
 import { computeStockPortfolioSummary, computeWatchlistSummary } from '../../../shared/calculations';
+import { getCurrentUiVariant } from './uiVariant';
 import { el, fmtMoney, fmtPct } from './helpers';
 import { renderDividendCalendarCard } from './dividendCalendarUi';
 import { renderRebalanceCard } from './rebalanceUi';
@@ -161,6 +162,11 @@ export function renderStocksTab(ctx: UiContext): void {
     rebalanceCard.style.display = 'none';
   }
 
+  // 經典版的「股利稅務試算」按鈕即使沒有持股也照常顯示；簡潔版由 CSS 隱藏（入口在「更多」）
+  const analyticsParts = [chartCard, dividendCard, rebalanceCard];
+  if (dividendTaxBtn && getCurrentUiVariant() !== 'simple') analyticsParts.push(dividendTaxBtn);
+  syncStocksAnalyticsSection(analyticsParts);
+
   // Action button label & reorder button visibility
   const addBtn = el<HTMLButtonElement>('addStockBtn');
   addBtn.textContent = subtab === 'watchlist' ? '+ 新增觀察' : '+ 新增持股';
@@ -292,4 +298,41 @@ export function renderStocksTab(ctx: UiContext): void {
       cardMode === 'flip' ? renderWatchlistFlipCard(ctx, item) : renderWatchlistCard(ctx, item, () => renderStocksTab(ctx))
     );
   }
+}
+
+/**
+ * v2.64.0（Pkg M3 §5.1）：分析區（配置圖、配息月曆、再平衡）。
+ * - 至少一張分析卡可見時才顯示；
+ * - 簡潔版排在持股清單下方（CSS order）、預設收合，展開狀態記在 finance_stocks_analytics_open_v1（只存 '0'／'1'）；
+ * - 經典版一律展開，並隱藏 summary，畫面與原本相同。
+ */
+const STOCKS_ANALYTICS_OPEN_KEY = 'finance_stocks_analytics_open_v1';
+let stocksAnalyticsBound = false;
+
+function readStocksAnalyticsOpen(): boolean {
+  try {
+    return localStorage.getItem(STOCKS_ANALYTICS_OPEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function syncStocksAnalyticsSection(cards: HTMLElement[]): void {
+  const section = el<HTMLDetailsElement>('stocksAnalyticsSection');
+  const simple = getCurrentUiVariant() === 'simple';
+  if (!stocksAnalyticsBound) {
+    stocksAnalyticsBound = true;
+    el('stocksAnalyticsSummary').addEventListener('click', () => {
+      // click 在 details 切換前觸發：記下切換後的狀態
+      if (getCurrentUiVariant() !== 'simple') return;
+      try {
+        localStorage.setItem(STOCKS_ANALYTICS_OPEN_KEY, section.open ? '0' : '1');
+      } catch {
+        // 無法儲存時只影響這次的展開記憶
+      }
+    });
+  }
+  section.hidden = !cards.some((card) => card.style.display !== 'none');
+  const open = simple ? readStocksAnalyticsOpen() : true;
+  if (section.open !== open) section.open = open;
 }
