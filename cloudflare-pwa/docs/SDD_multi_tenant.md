@@ -90,7 +90,7 @@
 1. 家人忘記密碼 → 通知 Admin。
 2. Admin 在「家庭成員管理」對該成員點「產生一次性密碼重置碼」（預設 30 分鐘有效），Worker 產生高熵隨機碼（格式如 `RST-XXXX-XXXX-XXXX`），僅存 SHA-256 雜湊入 `auth_password_resets`，提供一鍵複製連結（`/?reset=...&user=...`）。
 3. 家人打開連結或登入頁「重設密碼」→ 輸入帳號、重置碼與**自己設定的新密碼**。
-4. Worker 原子核銷重置碼後：以新 salt 計算 PBKDF2-SHA256 寫入 `users`、**撤銷該成員全部舊 `auth_sessions`**、**清除該成員的 Passkey 與 PIN**，並寫入 `auth_security_events` 稽核紀錄（v1.8.11 起，migration `0015`）。
+4. Worker 原子核銷重置碼後：以新 salt 計算 PBKDF2-SHA256 寫入 `users`、**撤銷該成員全部舊 `auth_sessions`**、**清除該成員的 Passkey 與 PIN**，並寫入 `auth_security_events` 稽核紀錄（v1.8.11 起，migration `0015`）。v2.64.1 起，以上變更與核銷重置碼在同一個 D1 `batch()` 內完成，任一步失敗則全部不變，重置碼仍可使用。
 5. Admin 看不到舊密碼也看不到新密碼，重置碼用完即作廢。
 
 > **信任模型（重要，v1.8.11 修正說明）**：重置碼由 Admin 產生，**Admin 也可以自己使用重置碼重設成員密碼並登入該成員帳號**，因此本系統**無法**在技術上阻止 Admin 讀取成員資料；家庭成員必須信任 Admin。系統能做到的是讓這件事「看得見、無法靜默持續」：
