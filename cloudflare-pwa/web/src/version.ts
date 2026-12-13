@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.64.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.64.1';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0041';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0041';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.64.1：修正以管理員重置碼重設密碼時，若伺服器中途發生錯誤，密碼沒有變更但重置碼已作廢的問題。現在更新密碼、清除 PIN 與 Passkey、登出所有裝置、留下安全通知與核銷重置碼會一起完成；任何一步失敗就全部不變，原重置碼在有效期限內可以再試一次。不需要資料庫遷移。',
+
   'v2.64.0：簡潔版持股、資產與明細頁去重（Pkg M3，經典版不變）。持股頁先顯示持股清單，配置圖、配息月曆與再平衡移到清單下方的「📊 配息月曆、配置與再平衡」，預設收合（展開狀態記在這台裝置）；重複的「更新股價匯率」與「股利稅務試算」按鈕隱藏，稅務試算改從「更多」進入。資產頁不再重複列出活存清單（改由上方「現金與活存」進入），「自動更新投資」不再重複列出股票，只留外幣等項目；資產配置固定顯示金額與佔比，不會改動在經典版選的顯示方式；最近 12 個月快照預設收合，選卡小幫手與保單總覽改從「更多」進入。「現金與活存」頁的帳戶詳情新增「對帳校準」，帳戶清單新增「⇅ 排序」（只列可編輯的帳戶；兩個以上才顯示）。明細頁在預設「本月」時，日期範圍列收進「篩選」，畫面只留月份切換；電子發票匯入改從「更多」進入。不需要資料庫遷移。',
 
   'v2.63.0：簡潔版首頁瘦身（Pkg M2）。最近交易移到收支三格統計正下方，第一屏就看得到；AI 一句話記帳、拍收據、問問帳本與買前問問整併成一排膠囊按鈕。月結、月度回顧卡與 AI 財務健檢在月底～月初改成同一排小按鈕，平時不佔高度。活存不足、異常與漲價留意、報稅季提醒同時出現時，只展開風險最高的一張（活存不足 → 異常留意 → 報稅季），其餘收成同一排的小按鈕，點一下切換；多個活存帳戶不足時先顯示一個，其餘點「另有 N 個帳戶不足」展開。沒有置頂 Memo 時首頁不再顯示「＋ Memo」（新增改從「更多 → Memo」，有置頂時標題旁也有「＋ 新增」）；只有一本帳本時不顯示帳本切換列。不需要資料庫遷移。',

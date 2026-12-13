@@ -728,47 +728,60 @@ export async function resetPasswordWithCode(
   }
 
   const tokenHash = await sha256Hex(normalizedReset);
-  const nowIso = new Date().toISOString();
 
-  const claimed = await db
+  // Read-only pre-check so a bad code never costs a PBKDF2 run. Not the final decision: the batch below re-checks.
+  const usable = await db
     .prepare(
-      `UPDATE auth_password_resets
-       SET used_at = ?
-       WHERE target_user_id = ? AND token_hash = ? AND used_at IS NULL AND expires_at > ?
-       RETURNING created_by`
+      `SELECT id FROM auth_password_resets
+       WHERE target_user_id = ? AND token_hash = ? AND used_at IS NULL AND expires_at > ?`
     )
-    .bind(nowIso, user.id, tokenHash, nowIso)
-    .first<{ created_by: string | null }>();
-
-  if (!claimed) {
+    .bind(user.id, tokenHash, new Date().toISOString())
+    .first<{ id: string }>();
+  if (!usable) {
     throw new Error('帳號或重置碼無效、已過期或已被使用。');
   }
 
   const salt = generateRandomHex(16);
   const hash = await hashSecretPbkdf2(cleanedPwd, salt);
+  const nowIso = new Date().toISOString();
+
+  // Every statement carries the same condition, so if the code was used or expired (or the account was disabled)
+  // since the pre-check, none of them changes anything.
+  const codeStillUsable = `EXISTS (
+    SELECT 1 FROM auth_password_resets r JOIN users ru ON ru.id = r.target_user_id
+    WHERE r.id = ? AND r.target_user_id = ? AND r.used_at IS NULL AND r.expires_at > ? AND ru.is_active = 1)`;
+  const codeParams = [usable.id, user.id, nowIso];
 
   // H1: a reset code is created by an admin, who could use it themselves. Make that visible and evicting:
   // - record an audit event (shown to the member on every sign-in for 30 days),
   // - remove the member's passkeys and PIN, so a passkey registered by whoever used the code stops working
   //   and the member notices their own passkey no longer signs them in.
-  await db.batch([
+  // One batch = one transaction: if any statement fails, the code stays usable and nothing else changes.
+  const results = await db.batch<{ id: string }>([
     db
       .prepare(
         `UPDATE users SET password_hash = ?, password_salt = ?, pin_enabled = 0, pin_hash = NULL, pin_salt = NULL,
-           pin_rev = pin_rev + 1, updated_at = ? WHERE id = ?`
+           pin_rev = pin_rev + 1, updated_at = ? WHERE id = ? AND ${codeStillUsable}`
       )
-      .bind(hash, salt, nowIso, user.id),
-    db.prepare('DELETE FROM auth_passkeys WHERE user_id = ?').bind(user.id),
+      .bind(hash, salt, nowIso, user.id, ...codeParams),
+    db.prepare(`DELETE FROM auth_passkeys WHERE user_id = ? AND ${codeStillUsable}`).bind(user.id, ...codeParams),
+    db.prepare(`DELETE FROM auth_sessions WHERE user_id = ? AND ${codeStillUsable}`).bind(user.id, ...codeParams),
     db
       .prepare(
         `INSERT INTO auth_security_events (id, user_id, kind, actor_user_id, created_at)
-         VALUES (?, ?, 'password_reset_with_admin_code', ?, ?)`
+         SELECT ?, c.target_user_id, 'password_reset_with_admin_code', c.created_by, ?
+         FROM auth_password_resets c WHERE c.id = ? AND ${codeStillUsable}`
       )
-      .bind(crypto.randomUUID(), user.id, claimed.created_by, nowIso),
+      .bind(crypto.randomUUID(), nowIso, usable.id, ...codeParams),
+    // Must stay last: marking the code as used makes the condition false for anything after it.
+    db
+      .prepare(`UPDATE auth_password_resets SET used_at = ? WHERE id = ? AND ${codeStillUsable} RETURNING id`)
+      .bind(nowIso, usable.id, ...codeParams),
   ]);
 
-  // Immediately revoke all existing sessions for security
-  await revokeAllUserSessions(db, user.id);
+  if (!results[results.length - 1]?.results?.length) {
+    throw new Error('帳號或重置碼無效、已過期或已被使用。');
+  }
 
   return { userId: user.id, username: user.username };
 }
