@@ -967,7 +967,9 @@ export function showSecurityNotices(
     p.textContent =
       n.kind === 'password_reset_with_admin_code'
         ? `你的主密碼曾於 ${when} 透過管理員${n.actorDisplayName ? `「${n.actorDisplayName}」` : ''}產生的重置碼重設；為了安全，原有的 Passkey 與 PIN 已一併清除。若這不是你本人操作，請立即變更主密碼並與管理員確認。`
-        : `帳號安全事件（${n.kind}）：${when}`;
+        : n.kind === 'mcp_token_created'
+          ? `你的帳號於 ${when} 建立了一個 AI 助理連線（MCP）權杖，持有者可以讀取你授權的帳務資料。若這不是你本人操作，請立即變更主密碼，所有權杖會一併失效。`
+          : `帳號安全事件（${n.kind}）：${when}`;
     body.appendChild(p);
   }
   const ok = document.createElement('button');

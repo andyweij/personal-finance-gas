@@ -1,10 +1,10 @@
-# 資料庫 Schema 設計架構（v2.64.1 / D1 Schema `0041`）
+# 資料庫 Schema 設計架構（v2.64.2 / D1 Schema `0043`）
 
 > **系統架構**：Cloudflare D1（SQLite）雲端主資料庫 ＋ 瀏覽器 IndexedDB 離線優先快取（`LocalFinanceDB`）
 >
-> **最新 Migration**：[`0041_dividend_schedule.sql`](../migrations/0041_dividend_schedule.sql)
+> **最新 Migration**：[`0043_mcp_tokens.sql`](../migrations/0043_mcp_tokens.sql)（`0042` 由 [SDD_local_encryption.md](./SDD_local_encryption.md) 預留，目前沒有這個檔案）
 >
-> **對應版本**：`APP_VERSION = 2.64.1` / `DB_SCHEMA_VERSION = 0041` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
+> **對應版本**：`APP_VERSION = 2.64.2` / `DB_SCHEMA_VERSION = 0043` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
 
 ---
 
@@ -19,7 +19,7 @@
    - 支援離線編輯的業務表統一具備 `version`（伺服器遞增整數版號）、`updated_at`（增量同步游標）、`deleted_at`（Soft Delete Tombstone）。
    - 搭配 `sync_idempotency (user_id, mutation_id)` 保證重複重試不重複寫入。
 4. **零明文安全憑證**：
-   - 密碼與 PIN 皆採 PBKDF2 雜湊加鹽；Session Token、邀請碼與一次性重置碼在資料庫中僅保存 SHA-256 雜湊值。
+   - 密碼與 PIN 皆採 PBKDF2 雜湊加鹽；Session Token、MCP 權杖、邀請碼與一次性重置碼在資料庫中僅保存 SHA-256 雜湊值。
 
 ---
 
@@ -51,7 +51,7 @@ erDiagram
   cashflow_logs ||--o| stock_transactions : "linked_cashflow_id (持股連動流水)"
 ```
 
-### 2.2 驗證、家庭管理與水電分攤領域（9 張表）
+### 2.2 驗證、家庭管理與水電分攤領域（11 張表）
 
 ```mermaid
 erDiagram
@@ -60,6 +60,8 @@ erDiagram
   users ||--o{ auth_challenges : "user_id (一次性 Challenge)"
   users ||--o{ auth_invites : "created_by / used_by"
   users ||--o{ auth_password_resets : "target_user_id / created_by"
+  users ||--o{ mcp_tokens : "user_id (MCP 權杖)"
+  users ||--o{ mcp_usage : "user_id (每日用量)"
   users ||--o{ rent_utility_records : "user_id (水電期別)"
   users ||--|| rent_utility_settings : "1:1 固定房租"
 ```
@@ -68,7 +70,7 @@ erDiagram
 
 ---
 
-## 3. 完整 20 張 D1 資料表規格
+## 3. 完整 22 張 D1 資料表規格
 
 ### A. 核心財務與多帳本（9 張表）
 
@@ -247,7 +249,7 @@ erDiagram
 
 ---
 
-### B. 認證、安全與家庭多租戶（7 張表）
+### B. 認證、安全與家庭多租戶（9 張表）
 
 | 資料表 | 主鍵 | 核心欄位與索引 | 用途 |
 | --- | --- | --- | --- |
@@ -258,6 +260,8 @@ erDiagram
 | `auth_invites` | `id` | `code_hash (UNIQUE)`, `note`, `created_by`, `expires_at`, `used_by`, `used_at`, `revoked_at`, `created_at`（`idx_auth_invites_created`） | 家庭成員一次性邀請碼（`0007`） |
 | `auth_password_resets` | `id` | `target_user_id`（`idx_auth_resets_target`）, `token_hash (UNIQUE)`, `created_by`, `expires_at`, `used_at`, `created_at` | 零知情管理員協助密碼重置碼（`0007`） |
 | `auth_rate_limits` | `ip_key` | `fail_count`, `locked_until`, `updated_at` | 登入失敗次數與暫時鎖定（429 防護） |
+| `mcp_tokens` | `id` | `user_id`（`idx_mcp_tokens_user`）, `token_hash (UNIQUE)`, `token_hint`（末四碼）, `name`, `scopes`（以空白分隔）, `credential_salt`（建立當下的 `users.password_salt`，不符即失效）, `created_at`, `expires_at`, `last_used_at`, `revoked_at` | MCP 個人存取權杖（`0043`，Pkg N）：只存 SHA-256，不經過同步。變更或重設主密碼、停用帳號時在同一個交易撤銷；過期或撤銷超過 30 天由每日排程刪除 |
+| `mcp_usage` | `(day, user_id)` | `rows_read`, `calls` | MCP 每日用量（`0043`，Pkg N）：`day` 為 UTC 日期，只有計數，7 天前的紀錄由每日排程刪除。目前尚未寫入，待 `/api/mcp` 端點實作 |
 | `auth_owner` | `id (CHECK id=1)` | `password_hash`, `password_salt`, `pin_*`, `updated_at` | `0001` 單人版遺留表（保留作升級相容） |
 
 ---
@@ -335,6 +339,7 @@ flowchart LR
 | `0036` | `0036_budgets_projects_subs_perks.sql` | `app_settings` 新增 `category_budgets_json`、`project_budgets_json`；`recurring_items` 新增 `trial_end_date`（免費試用到期日，推播去重鍵 `trial:<recurringId>:<到期日>:-3`／`:-1`）；`asset_items` 新增 `card_perks_json`（信用卡回饋規則）。+0 額外 D1 查詢（v2.39.0–v2.42.0） |
 | `0040` | `0040_tax_insurance_month_close.sql` | `app_settings` 新增 `tax_profile_json`（股利稅務試算設定，Pkg E）、`insurance_policies_json`（保單總覽，Pkg F）與 `month_close_json`（月結對帳紀錄，Pkg G）。向後相容、+0 額外 D1 查詢（v2.56.0–v2.58.0） |
 | `0041` | `0041_dividend_schedule.sql` | 新增 `dividend_schedule`（全市場共用的除權息預告；除息提醒與股票頁「近期除息」使用，Pkg J2）。向後相容的新表（v2.58.0） |
+| `0043` | `0043_mcp_tokens.sql` | 新增 `mcp_tokens`（MCP 個人存取權杖，只存 SHA-256 雜湊與末四碼）與 `mcp_usage`（每日用量計數），Pkg N。向後相容的新表；未遷移時改密碼、重設密碼、停用帳號與每日清理照常運作，`/api/mcp-tokens` 回 `503`。跳過的 `0042` 由 Pkg L3 預留（v2.64.2） |
 
 ---
 

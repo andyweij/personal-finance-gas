@@ -39,6 +39,16 @@ import {
   verifySessionCookie,
   verifyUserPassword,
 } from './auth';
+import {
+  createMcpToken,
+  isCurrentPassword,
+  isMcpEnabled,
+  listMcpTokens,
+  McpTokenError,
+  parseMcpTokenRequest,
+  revokeMcpToken,
+} from './mcp/auth';
+import { isMissingMcpTable } from './mcp/revocation';
 import { isClientVersionAtLeast, PIN_VERIFIER_MIN_CLIENT_VERSION } from '../shared/pinId';
 import {
   ensureAppSettings,
@@ -759,6 +769,68 @@ export function createApp() {
       pinId,
       pinRev: Number(user.pin_rev ?? 0),
     });
+  });
+
+  // Pkg N: MCP personal access tokens (docs/SDD_mcp_server.md §4.7, §4.8). Listing and revoking work even when the
+  // feature is switched off; only creating needs MCP_ENABLED.
+  const mcpTokenError = (c: AppContext, err: unknown, fallback: string) => {
+    if (err instanceof McpTokenError) return c.json({ error: err.message, code: err.code }, err.status);
+    if (isMissingMcpTable(err)) {
+      return c.json({ error: '伺服器尚未完成資料庫更新，請稍後再試。', code: 'MCP_NOT_MIGRATED' }, 503);
+    }
+    return routeErrorResponse(c, err, fallback);
+  };
+
+  app.get('/api/mcp-tokens', requireAuth, async (c) => {
+    try {
+      const tokens = await listMcpTokens(c.env.DB, c.get('authUser').id);
+      return c.json({ ok: true, enabled: isMcpEnabled(c.env), tokens });
+    } catch (err) {
+      return mcpTokenError(c, err, '讀取權杖清單失敗');
+    }
+  });
+
+  app.post('/api/mcp-tokens', requireAuth, async (c) => {
+    // Before anything else: no attempt is counted, no password is checked and nothing is written
+    if (!isMcpEnabled(c.env)) {
+      return c.json({ error: '管理員尚未啟用 AI 助理連線（MCP）。', code: 'MCP_DISABLED' }, 403);
+    }
+    try {
+      const user = c.get('authUser');
+      const parsed = await readJsonBodyLimited(c, 4096, '請求內容過大（上限 4 KB）。');
+      if (!parsed.ok) return parsed.response;
+      const body = (parsed.body && typeof parsed.body === 'object' ? parsed.body : {}) as Record<string, unknown>;
+      const request = parseMcpTokenRequest(body);
+
+      // An unlocked device must not be enough to obtain a long-lived token
+      const rateKey = `mcp_create:${user.id}`;
+      const limit = await checkRateLimit(c.env.DB, rateKey);
+      if (limit.blocked) {
+        return c.json(
+          { error: '嘗試次數過多，請稍後再試。', code: 'RATE_LIMITED', retryAfterSec: limit.retryAfterSec ?? 900 },
+          429
+        );
+      }
+      if (!(await isCurrentPassword(user, typeof body.password === 'string' ? body.password : ''))) {
+        return c.json({ error: '主密碼不正確。', code: 'PASSWORD_INCORRECT' }, 403);
+      }
+      await clearRateLimit(c.env.DB, rateKey);
+
+      const { token, summary } = await createMcpToken(c.env.DB, user, request);
+      return c.json({ ok: true, token, tokenInfo: summary });
+    } catch (err) {
+      return mcpTokenError(c, err, '建立權杖失敗');
+    }
+  });
+
+  app.delete('/api/mcp-tokens/:id', requireAuth, async (c) => {
+    try {
+      const ok = await revokeMcpToken(c.env.DB, c.get('authUser').id, c.req.param('id') || '');
+      if (!ok) return c.json({ error: '找不到這個權杖。' }, 404);
+      return c.json({ ok: true });
+    } catch (err) {
+      return mcpTokenError(c, err, '撤銷權杖失敗');
+    }
   });
 
   // Admin Family Member Management API (metadata only — ZERO financial data access)

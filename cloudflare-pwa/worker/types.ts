@@ -26,6 +26,8 @@ export interface WorkerEnv {
    */
   TWSE_MIS_PROXY_URL?: string;
   TWSE_MIS_PROXY_KEY?: string;
+  /** Pkg N: Worker secret; only the exact value `true` allows creating MCP tokens */
+  MCP_ENABLED?: string;
 }
 
 export interface UserRow {
