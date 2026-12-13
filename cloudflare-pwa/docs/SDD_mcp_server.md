@@ -4,13 +4,13 @@
 > **基準版本**：`origin/main` 的 `e409720`（`v2.64.0`，Pkg M 完成後），`DB_SCHEMA_VERSION = '0041'`
 > **工作包代號**：Pkg N，分四階段，每階段一個 PR：
 > - **N0**：可行性驗證（不發布），確認 SDK、CPU 時間與 Claude 的連線方式；
-> - **N1**：唯讀 MCP：個人存取權杖（token）＋ 6 個查詢工具；
+> - **N1**：唯讀 MCP：個人存取權杖（token）＋ 7 個查詢工具；
 > - **N2**（選用）：記帳草稿：AI 只能建立草稿，使用者在 App 確認後才入帳；
 > - **N3**（選用）：OAuth 登入，取代手動貼 token。
 >
 > 版本號取實作時的下一個 minor 版本。
 > **遷移編號**：`0042` 已由 [SDD_local_encryption.md](./SDD_local_encryption.md)（Pkg L3）預留，本文件以 `0043` 表示，實作時取下一個可用號碼。
-> **狀態**：設計已定案（2026-12-13），待實作。§11 的 5 項已依建議定案。下一步是 N0 可行性驗證。本文件只描述規格，不含程式碼變更。
+> **狀態**：設計已定案（2026-12-13），待實作。同日依三輪審核意見修訂（§13）。下一步是 N0 可行性驗證。本文件只描述規格，不含程式碼變更。
 
 ---
 
@@ -64,7 +64,7 @@ flowchart LR
     C["MCP 用戶端<br/>Claude 等"] -->|"POST /api/mcp<br/>Authorization: Bearer"| M["既有 /api/* middleware<br/>時區、Origin、JSON 檢查"]
     M --> A["requireMcpToken<br/>驗證、scope、限速"]
     A --> P["MCP SDK<br/>協定處理"]
-    P --> T["worker/mcp/tools.ts<br/>6 個工具"]
+    P --> T["worker/mcp/tools.ts<br/>7 個工具"]
     T --> D["worker/mcp/data.ts<br/>單一 D1 batch"]
     T --> S["shared/*.ts<br/>既有計算函式"]
     D --> DB[("D1")]
@@ -77,7 +77,9 @@ flowchart LR
 `wrangler.toml` 的 `run_worker_first` 已包含 `/api/*`，因此：
 
 - 不需要改 `wrangler.toml`，也不需要更新部署用的 `WRANGLER_TOML` secret；
-- 自動套用既有的時區設定、安全標頭、`Cache-Control: no-store`，以及跨站 `Origin` 回 403 的檢查。這也符合 MCP 對 `Origin` 驗證的要求。
+- 自動套用既有的時區設定、安全標頭與 `Cache-Control: no-store`。
+
+既有的跨站檢查**不足以**符合 MCP 規範：它會跳過 `GET`、`HEAD`、`OPTIONS`。因此 `/api/mcp` 要另加專用檢查，見 §3。
 
 ### 2.2 模組
 
@@ -116,7 +118,11 @@ N0 必須確認 SDK 能在 Workers 執行、同時支援 §3 的兩版協定，�
 | 路由標頭 | `Mcp-Method`；`tools/call` 另需 `Mcp-Name` | 無 |
 | 共用方法 | `tools/list`、`tools/call` | 同左，另有 `ping` |
 
-- `GET`、`DELETE /api/mcp` 回 `405`。
+- `/api/mcp` 依下列順序處理，**不分 HTTP 方法**：
+  1. 總開關未啟用：`404`。
+  2. 帶有 `Origin` 且與本站不同源，或無法解析（包含 `null`）：`403`。沒有 `Origin` 的請求（伺服器或命令列工具）照常處理。
+  3. 方法不是 `POST`：`405`，並附上 `Allow: POST`。
+  4. 驗證 token，再交給 SDK。
 - 通知（notification）回 `202`，沒有內容。
 - 請求內容上限 64 KB，沿用 `readJsonBodyLimited`。
 
@@ -156,10 +162,13 @@ claude mcp add --transport http jinliuyu https://<你的網域>/api/mcp --header
 
 | Scope | 內容 | 預設 |
 | --- | --- | --- |
-| `summary:read` | 彙總數字：總覽、分類統計、預算、現金流預測 | 開 |
+| `summary:read` | 彙總數字：總覽、分類統計、預算、未來收支的**期間合計** | 開 |
+| `forecast:read` | 未來收支的逐項明細，以及各帳戶的預估餘額 | **關** |
 | `transactions:read` | 逐筆帳目 | **關** |
 | `portfolio:read` | 逐檔持股 | **關** |
 | `drafts:write` | 建立記帳草稿（N2） | 關 |
+
+`summary:read` 的輸出**不得包含**單筆收支的名稱、日期、金額，也不得包含單一帳戶、保單、股票的名稱或金額。期間內只有一筆收支時，合計仍會等於該筆金額。這是彙總的固有限制，設定頁的說明不應宣稱彙總資料完全無法推回單筆。
 
 `tools/list` 只列出該 token 有權限的工具。`tools/call` 仍會再檢查一次。
 
@@ -174,6 +183,7 @@ CREATE TABLE IF NOT EXISTS mcp_tokens (
   token_hint TEXT NOT NULL,
   name TEXT NOT NULL,
   scopes TEXT NOT NULL,          -- 以空白分隔
+  credential_salt TEXT NOT NULL, -- 建立當下的 users.password_salt，見 §4.5
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
   last_used_at TEXT,
@@ -182,28 +192,99 @@ CREATE TABLE IF NOT EXISTS mcp_tokens (
 CREATE INDEX IF NOT EXISTS idx_mcp_tokens_user ON mcp_tokens (user_id, created_at);
 ```
 
-資料表不存在時（尚未套用遷移），`/api/mcp` 回 `503`，其他功能不受影響。
+資料表不存在時（尚未套用遷移），`/api/mcp` 與 `/api/mcp-tokens` 回 `503`。既有的帳號流程不得受影響，處理方式見 §4.6。
 
 ### 4.5 驗證流程與限速
 
-1. 以雜湊查 `mcp_tokens`，同時 join `users` 取得 `is_active`（1 次查詢）。
-2. 檢查 `revoked_at`、`expires_at`、`is_active`。
+1. 以雜湊查 `mcp_tokens`，同時 join `users` 取得 `is_active` 與 `password_salt`（1 次查詢）。
+2. 檢查 `revoked_at`、`expires_at`、`is_active`，以及 `credential_salt` 是否等於目前的 `password_salt`。任一不符都回 `401`。
 3. 以 `mcp:<token id>` 呼叫 `checkAndRecordFixedWindowRateLimit`，每分鐘 60 次（1 次查詢）。超過回 `429` ＋ `Retry-After`。
 4. `last_used_at` 距今超過 1 小時才更新（最多 1 次查詢）。
 
+**為什麼比對 salt**：每次改密碼或重設密碼都會換 salt。即使撤銷沒有執行（例如回復到不認得 `mcp_tokens` 的舊版 Worker 期間改了密碼），舊 token 也會自動失效。這是額外防線，不取代 §4.6 的撤銷。它**無法**涵蓋「停用後又重新啟用」，該情況見 §10.3。
+
 **不依 IP 封鎖**：claude.ai 的請求來自 Anthropic 共用的 IP 範圍，依 IP 計算失敗次數會誤擋其他使用者。256 bits 的 token 也無法靠猜測取得。
 
-### 4.6 撤銷時機
+### 4.6 建立與撤銷
+
+#### 撤銷時機
 
 | 事件 | 處理 |
 | --- | --- |
-| 使用者在設定頁撤銷 | 該 token 立即失效 |
+| 使用者在設定頁撤銷 | 該 token 失效 |
 | 修改主密碼（`changeUserPassword`） | 撤銷全部 |
-| 以重置碼重設密碼（`resetPasswordWithCode`） | 撤銷全部，放進同一個 batch |
+| 以重置碼重設密碼（`resetPasswordWithCode`） | 撤銷全部 |
 | 管理員停用帳號（`adminUpdateUser`） | 撤銷全部。重新啟用後不會恢復 |
-| 過期或撤銷超過 30 天 | 由 `cleanupExpiredAuthData` 刪除 |
+| 過期或撤銷超過 30 天 | 由每日排程刪除 |
 
-建立 token 時寫入 `auth_security_events`（`kind = 'mcp_token_created'`），讓使用者登入時看到提示。`securityUi.ts` 需補上對應文字。
+**「立即失效」的定義**：撤銷的交易提交後，才開始驗證的請求一律回 `401`。提交前已通過驗證、正在執行的唯讀請求可以完成。驗證必須讀取 D1 主要資料庫，不使用唯讀副本，也不快取驗證結果。
+
+#### 撤銷與帳號狀態變更必須在同一個交易
+
+改密碼與停用帳號目前分開寫入 `users` 和 `auth_sessions`。加入 MCP 後，「更新 `users`」與「撤銷 `mcp_tokens`」必須放進**同一個 `db.batch()`**，避免帳號狀態已變更、token 卻仍有效。重設密碼另有重置碼的問題，見下一節。
+
+**撤銷與 `MCP_ENABLED` 無關**：總開關關閉時，這些流程仍要撤銷 token。否則重新開啟後，舊 token 會恢復可用。
+
+#### 重設密碼：重置碼必須最後才標記為已使用
+
+現行的 `resetPasswordWithCode` 先單獨把重置碼標記為已使用，再執行更新密碼的 batch。若 batch 失敗，密碼沒有變更，重置碼卻已經作廢。加入撤銷會增加失敗的機會，因此必須改成**全部在同一個 batch**：
+
+1. 先以唯讀查詢確認重置碼有效，再計算新密碼的雜湊。這一步只是為了避免對無效的重置碼執行 PBKDF2，不作為最終判斷。
+2. 在一個 `db.batch()` 中依序執行：
+   1. 更新 `users` 的密碼，並清除 PIN；
+   2. 刪除 Passkey；
+   3. 刪除所有登入 session（目前在 batch 之外，一併移入）；
+   4. 撤銷 `mcp_tokens`；
+   5. 寫入 `password_reset_with_admin_code` 安全事件；
+   6. **最後**才標記重置碼已使用，並以 `RETURNING id` 回傳結果。
+3. 每個敘述都帶有同一個條件，確認重置碼此刻仍然有效：
+
+```sql
+EXISTS (
+  SELECT 1 FROM auth_password_resets r
+  JOIN users ru ON ru.id = r.target_user_id
+  WHERE r.target_user_id = ? AND r.token_hash = ?
+    AND r.used_at IS NULL AND r.expires_at > ?
+    AND ru.is_active = 1
+)
+```
+
+- 標記必須放在最後。若放在前面，後續敘述的條件會全部不成立。
+- 最後一個敘述沒有回傳資料列，代表重置碼已失效或被另一個請求搶先使用。此時所有敘述都沒有變更資料，沿用現有的錯誤訊息。
+- 任何一個敘述失敗，整批回復，**原重置碼仍可使用**。
+
+這項修改也修正了現行流程既有的問題，可以先獨立成一個 PR，不必等 N1。
+
+#### 建立時的原子檢查
+
+驗證主密碼需要時間，期間密碼可能被修改，或帳號被停用。因此寫入時必須再確認一次，並用**單一 SQL 敘述**完成：
+
+```sql
+INSERT INTO mcp_tokens (id, user_id, token_hash, token_hint, name, scopes, credential_salt, created_at, expires_at)
+SELECT ?, u.id, ?, ?, ?, ?, u.password_salt, ?, ?
+FROM users u
+WHERE u.id = ?
+  AND u.is_active = 1
+  AND u.password_hash = ?        -- 剛才驗證主密碼時讀到的雜湊
+  AND (SELECT COUNT(*) FROM mcp_tokens t
+       WHERE t.user_id = u.id AND t.revoked_at IS NULL AND t.expires_at > ?) < 5
+RETURNING id;
+```
+
+- `password_hash` 就是憑證版本。每次改密碼都會換 salt，即使新舊密碼相同，雜湊也不同。
+- 沒有回傳資料列時，**不得**把明文 token 交給使用者。重新讀取狀態後，分別回覆「密碼已變更」「帳號已停用」或「已達 5 個上限」。
+- D1 依序執行寫入，因此只有兩種結果：先建立，接著被改密碼的 batch 撤銷；或先改密碼，接著因雜湊不符而無法建立。
+
+建立成功時寫入 `auth_security_events`（`kind = 'mcp_token_created'`），讓使用者登入時看到提示。它與上面的 `INSERT` 放在同一個 batch，並以 `WHERE EXISTS (SELECT 1 FROM mcp_tokens WHERE id = ?)` 限制只有建立成功才寫入。`securityUi.ts` 需補上對應文字。
+
+#### 尚未套用遷移時
+
+batch 中只要有一個敘述用到不存在的資料表，整批都會失敗。若直接加入撤銷敘述，資料庫尚未遷移時會**無法改密碼、重設密碼或停用帳號**。處理方式：
+
+- 先執行包含撤銷的 batch。若錯誤**明確是** `no such table: mcp_tokens`，改用不含撤銷的 batch 重試一次。前一個 batch 已全部回復，可以安全重試；資料表不存在，也就沒有 token 需要撤銷。
+- 其他錯誤一律照原樣拋出，不得略過撤銷。
+- `resetPasswordWithCode` 同樣以不含撤銷的 batch 重試。前一次已全部回復，重置碼仍然有效。
+- 每日清理 `mcp_tokens` 時**獨立執行**，不放進 `cleanupExpiredAuthData` 既有的 batch。資料表不存在時略過，並把這次查詢計入排程的 D1 預算。
 
 ### 4.7 管理 API
 
@@ -211,13 +292,27 @@ CREATE INDEX IF NOT EXISTS idx_mcp_tokens_user ON mcp_tokens (user_id, created_a
 
 | 端點 | 說明 |
 | --- | --- |
-| `GET /api/mcp-tokens` | 功能是否啟用，以及 token 清單（名稱、末四碼、scope、期限、最後使用時間） |
+| `GET /api/mcp-tokens` | `enabled`（功能是否啟用），以及 token 清單（名稱、末四碼、scope、期限、最後使用時間） |
 | `POST /api/mcp-tokens` | `{ name, scopes, expiresInDays, password }` → 明文 token，僅此一次 |
-| `DELETE /api/mcp-tokens/:id` | 撤銷 |
+| `DELETE /api/mcp-tokens/:id` | 撤銷。只能撤銷自己的 token；重複撤銷視為成功 |
+
+總開關關閉時的行為見 §4.8。
 
 ### 4.8 總開關
 
-Worker secret `MCP_ENABLED` 設為 `true` 才啟用。未設定時 `/api/mcp` 回 `404`，設定頁不顯示入口。發生問題時移除 secret 即可關閉，不需要回復版本。
+Worker secret `MCP_ENABLED` 的值**剛好是** `true` 才啟用，其他值或未設定一律視為關閉。發生問題時移除 secret 即可關閉，不需要回復版本。
+
+關閉時只停止「使用」與「建立」，**撤銷必須一直可用**。所有限制都由伺服器執行，不能只靠隱藏介面：
+
+| 項目 | 關閉時 |
+| --- | --- |
+| `/api/mcp` | `404` |
+| `POST /api/mcp-tokens` | `403`，`code: "MCP_DISABLED"`。在驗證主密碼**之前**就拒絕，不計入嘗試次數，也不寫入任何資料 |
+| `GET /api/mcp-tokens` | 正常回傳，`enabled: false` |
+| `DELETE /api/mcp-tokens/:id` | 正常撤銷 |
+| 改密碼、重設密碼、停用帳號時的自動撤銷 | 照常執行（§4.6） |
+| 每日清理 | 照常執行 |
+| 設定頁 | 沒有有效 token 時不顯示入口。仍有有效 token 時保留入口，只提供清單與撤銷，並說明功能已由管理員關閉 |
 
 ---
 
@@ -240,11 +335,22 @@ Worker secret `MCP_ENABLED` 設為 `true` 才啟用。未設定時 `/api/mcp` �
 | --- | --- |
 | 搜尋、分類統計、預算 | 指定日期範圍 |
 | 財務總覽 | `linked_account_id IS NOT NULL` 或屬於指定月份 |
-| 現金流預測 | `linked_account_id IS NOT NULL` 或最近 13 個月 |
+| 未來收支合計、未來收支明細 | 見下方 |
 
-現金流預測還會比對固定收支、分期與保費是否已入帳。若 §9 的一致性測試發現 13 個月不夠，就改為讀取全部帳目，以正確為優先。
+**未來收支不能只讀最近幾個月**，否則較早的付款紀錄會被漏掉，已付的項目又被列為待付。符合以下任一條件的帳目都要讀取：
 
-`buildUpcomingObligations` 比對固定收支與分期時，會把**已刪除**的帳目也算成「已處理」。因此現金流預測要一併讀取範圍內已刪除、且帶有 `recurring_dedup_key` 或分期欄位的帳目，避免使用者刻意刪除的項目又出現在預測中。其他工具只讀未刪除的帳目。
+| 條件 | 用途 |
+| --- | --- |
+| `linked_account_id IS NOT NULL` | 活存與信用卡餘額 |
+| `type = '稅金與大額'` | 攤提是否已繳。攤提週期可以超過 12 個月，舊紀錄又是用名稱比對，因此不設日期下限 |
+| `installment_plan_id IS NOT NULL` | 分期是否已入帳，包含提前入帳 |
+| `recurring_dedup_key` 以 `rec:` 或 `inst:` 開頭 | 固定收支與分期是否已入帳 |
+| `id` 以 `ins-` 開頭 | 保費是否已記錄 |
+| `year_month >= 本月` | 沒有去重鍵的舊固定收支，以及已登錄的未來帳目。不設上限 |
+
+- 這項查詢**不過濾 `deleted_at`**。`buildUpcomingObligations` 會把已刪除的固定收支與分期視為「已處理」，避免使用者刻意刪除的項目又出現；其他計算函式會自行排除已刪除的帳目。其他工具的查詢仍只讀未刪除的帳目。
+- 條件必須與 `shared/` 的核銷邏輯一致。日後新增核銷方式時，要同步更新條件與 §9 的一致性測試。
+- 若一致性測試仍有差異，改為讀取全部帳目，以正確為優先。
 
 日期範圍查詢以 `year_month` 為條件，使用既有索引 `idx_cashflow_user_ym`，不需要新增索引。
 
@@ -277,9 +383,10 @@ Worker secret `MCP_ENABLED` 設為 `true` 才啟用。未設定時 `/api/mcp` �
 | `get_financial_overview` | `summary:read` | `month?` | `computeNetWorthSummary`、`aggregatePeriodMetrics` |
 | `get_spending_breakdown` | `summary:read` | `from_month`、`to_month`、`ledger?`、`group_by`（`category`／`type`／`month`） | `filterCashFlowsByLedgerScope`、`aggregatePeriodMetrics`、`computeTopExpenseCategories`（分類） |
 | `get_budget_status` | `summary:read` | `month?`、`ledger?` | `computeBudgetUsage`、`resolveLedgerBudgetScope`、`computeCategoryBudgetStatuses` |
-| `get_cashflow_forecast` | `summary:read` | `days?`（1–90，預設 30）、`ledger?` | `buildUpcomingObligations`、`computeAllSavingsSummary`、`projectAccountLiquidity` |
+| `get_cashflow_summary` | `summary:read` | `days?`（1–90，預設 30）、`ledger?` | `buildUpcomingObligations` |
+| `get_upcoming_payments` | `forecast:read` | `days?`（1–90，預設 30）、`ledger?`、`limit?`、`cursor?` | `buildUpcomingObligations`、`computeAllSavingsSummary`、`projectAccountLiquidity` |
 | `search_transactions` | `transactions:read` | `query?`、`from?`、`to?`、`types?`、`category?`、`min_amount?`、`max_amount?`、`ledger?`、`include_notes?`、`limit?`、`cursor?` | `searchCashFlowLogs` |
-| `get_portfolio` | `portfolio:read` | 無 | `computeStockPortfolioSummary` |
+| `get_portfolio` | `portfolio:read` | `limit?`、`cursor?` | `computeStockPortfolioSummary` |
 
 ### 6.2 輸出重點
 
@@ -287,20 +394,51 @@ Worker secret `MCP_ENABLED` 設為 `true` 才啟用。未設定時 `/api/mcp` �
   - 指定過去月份時，**只有收支屬於該月**，資產仍是目前的數字，必須以 `warnings` 說明。
 - **`get_spending_breakdown`**：範圍最多 24 個月。比較兩段期間時，由 AI 呼叫兩次。
 - **`get_budget_status`**：預算、已用、剩餘、組成項目、分類子預算。沒有設定預算的帳本回傳 `budget: null`，不當成 0。
-- **`get_cashflow_forecast`**：未來收支清單、各帳戶最低預估餘額與不足金額。帳戶只顯示名稱。預估項目標示 `is_estimate`。
+- **`get_cashflow_summary`**：期間內的預計收入合計、支出合計與淨額。不含筆數、項目名稱、日期、來源分類與帳戶資訊。不計入預估股利，並以 `warnings` 說明。
+- **`get_upcoming_payments`**：未來收支清單、各帳戶最低預估餘額與不足金額。帳戶只顯示名稱。預估項目標示 `is_estimate`。
+  - 個股預估股利會透露持股，因此 token **同時**具有 `portfolio:read` 時才列出；否則不列出，並以 `warnings` 說明。
 - **`search_transactions`**：
-  - 預設查最近 3 個月，單次範圍最多 24 個月；預設 50 筆，上限 100 筆。
-  - 一律回傳**完整符合範圍**的筆數與合計，不受分頁影響，避免 AI 只加總第一頁。
+  - 預設查最近 3 個月，單次範圍最多 24 個月。
+  - 合計是**全部符合條件**的帳目，不受分頁影響。
   - 每筆欄位：日期、類型、分類、項目、台幣金額、原幣金額與幣別、帳本名稱、帳戶名稱。
-  - 有 `include_notes: true` 才回傳備註。查詢文字只比對到備註時，也要說明。
+  - `include_notes` 預設 `false`：備註**不回傳，也不參與比對**。現有的 `searchCashFlowLogs` 一定會比對備註，因此呼叫前要先把每筆的 `note` 換成空字串。筆數、合計、分頁與提示都不得受備註影響。
+  - `include_notes: true` 時才比對並回傳備註。
 - **`get_portfolio`**：每檔的代號、名稱、股數、市值、成本、未實現損益、報價時間，以及投資組合合計。不含自選股。
 
-輸出控制在 20,000 字以內，低於 Claude Code 預設的 25,000 tokens 上限。超過時減少筆數並回傳 `next_cursor`。
+**輸出長度與分頁**
+
+每次輸出控制在 20,000 字以內，低於 Claude Code 預設的 25,000 tokens 上限。**任何工具都不得默默截斷結果。**
+
+清單工具（`search_transactions`、`get_upcoming_payments`、`get_portfolio`）採用相同的分頁規則：
+
+- 預設 50 筆，上限 100 筆。超過長度限制時再減少筆數。
+- 每一頁都附上 `page: { total_count, returned_count, has_more, next_cursor }`。`has_more` 為 `true` 時，文字結果開頭也要寫明「這是部分結果，共 N 筆，請用 `next_cursor` 取得其餘項目」。
+- 合計一律是完整結果的合計，每頁相同。`get_upcoming_payments` 的各帳戶餘額也以完整清單計算，只在第一頁回傳。
+- `cursor` 記錄最後一筆的**完整排序鍵**、查詢條件的雜湊、`as_of` 日期，以及第一頁的 `change_seq`（與資料在同一個 batch 讀取）。
+  - 查詢條件不同、日期已跨日或 `change_seq` 已變動時，回傳 `isError: true`，請 AI 從第一頁重新查詢，避免混用不同時間的資料。
+  - `cursor` 格式錯誤時同樣回傳錯誤。它只影響排序位置，使用者身分仍只來自 token。
+- 每個工具的排序鍵都必須**唯一**，下一頁從嚴格大於上一頁最後一筆的位置開始：
+
+  | 工具 | 排序鍵（依序） |
+  | --- | --- |
+  | `search_transactions` | 日期（新到舊）、`created_at`（新到舊）、`id`。與 `searchCashFlowLogs` 現有排序相同 |
+  | `get_upcoming_payments` | 日期、實體種類、`sourceId`、`isEstimate` |
+  | `get_portfolio` | `sortOrder`、`createdAt`、`id` |
+
+  `get_upcoming_payments` 不能只用日期與 `sourceId`，也不能直接用 `sourceKind`：
+
+  - **實體種類**：固定收支與分期的 `sourceKind` 都是 `recurring`，而兩者的 id 各自獨立，可能相同。因此要依 `installment` 欄位分成 `recurring_item` 與 `installment_plan`，其餘種類沿用 `sourceKind`。
+  - **`isEstimate`**：同一張信用卡的「已出帳未繳」與「預估下期帳單」可能落在同一天（例如每月 30 日結帳、31 日繳款，遇到 11 月 30 日），種類與 id 都相同，只能靠這個欄位區分。
+  - **期別**：同一個來源的不同期一定在不同日期，因此日期已能代表期別，不需要修改 `UpcomingObligation`。日後若新增同一天可能有多期的來源，必須把期別加進排序鍵。
+  - `buildUpcomingObligations` 現有的排序（日期、收支方向、金額）會有同值的情況，因此工具要在取得結果後依上表重新排序。
+- 產生分頁前要檢查整份清單的排序鍵沒有重複。若有重複，回傳 `isError: true` 並記錄 log（只記工具名稱與重複筆數），不得回傳可能漏列的結果。
+
+其他彙總工具不分頁。超過長度限制時回傳 `isError: true`，請 AI 縮小範圍。
 
 ### 6.3 永不回傳的欄位
 
 - 銀行代碼與帳號（`bankCode`、`bankAccountNo`）、信用額度。
-- 保單號碼與保單明細。現金流預測中的保費項目只顯示名稱、日期與金額。
+- 保單號碼與保單明細。`get_upcoming_payments` 中的保費項目只顯示名稱、日期與金額。
 - Memo 內容、代墊對象姓名、其他成員的名稱與 id。
 - 使用者名稱、session、Passkey、PIN、Gemini 金鑰等所有帳號資料。
 
@@ -328,9 +466,11 @@ Worker secret `MCP_ENABLED` 設為 `true` 才啟用。未設定時 `/api/mcp` �
 位置：「設定 → 連接 AI 助理（MCP）」。經典版與簡潔版共用，並登記到 `featureEntries.ts`。
 
 1. 說明文字：「連接後，你授權的帳務資料會傳送給你使用的 AI 服務。App 上鎖時，連線仍然有效。」
-2. 建立：名稱、三個權限開關、期限、主密碼。
+2. 建立：名稱、四個權限開關（彙總、未來收支明細、逐筆帳目、持股）、期限、主密碼。
 3. 建立後顯示一次 token，提供複製 token 與複製 Claude Code 指令。
 4. 清單：名稱、末四碼、權限、到期日、最後使用時間、撤銷。
+
+總開關關閉時的顯示方式見 §4.8。
 
 此功能需要連線。離線時停用按鈕並說明原因。
 
@@ -359,18 +499,46 @@ Worker secret `MCP_ENABLED` 設為 `true` 才啟用。未設定時 `/api/mcp` �
 - [ ] 缺少、錯誤、過期、已撤銷的 token，以及停用帳號，都回 `401`。
 - [ ] cookie 不能呼叫 `/api/mcp`；token 不能呼叫 `/api/sync` 等其他 API。
 - [ ] scope 不足時看不到工具，直接呼叫也會被拒絕。
-- [ ] 修改密碼、重設密碼、停用帳號後，既有 token 立即失效。
+- [ ] 修改密碼、重設密碼、停用帳號後，既有 token 立即失效（定義見 §4.6）。
+- [ ] 建立流程驗證密碼後、寫入前，插入「改密碼」或「停用帳號」：不會產生有效 token，也不回傳明文。
+- [ ] 已有 4 個 token 時同時送出兩個建立請求，只有一個成功。
+- [ ] 撤銷敘述失敗時（資料表不存在除外），密碼與帳號狀態也不會變更。
+- [ ] 重設密碼的任一敘述失敗時，密碼、PIN、Passkey、session 與安全事件都不變，且**原重置碼可以再次使用**。
+- [ ] 同一個重置碼同時送出兩次，只有一次成功，失敗的一次不改變任何資料。
+- [ ] 直接在資料庫更換密碼與 salt、不撤銷 token（模擬舊版 Worker），token 仍會失效。
+- [ ] `MCP_ENABLED` 關閉時改密碼或停用帳號，重新開啟後舊 token 仍無效。
+- [ ] `MCP_ENABLED` 未設定、為空字串、`false` 或 `TRUE` 時，以正確的主密碼呼叫 `POST /api/mcp-tokens` 仍回 `403`，`mcp_tokens` 與嘗試次數都沒有變更；`GET` 與 `DELETE` 正常運作。
+- [ ] 關閉期間手動撤銷的 token，重新開啟後仍無效。
+- [ ] 尚未套用 MCP 遷移時，改密碼、重設密碼、停用帳號與每日清理都正常運作。
 - [ ] 資料庫與 log 中找不到明文 token。
 
 **隔離與隱私**
 - [ ] 兩個使用者使用相同的帳本 id 與名稱，結果互不混入。
 - [ ] 在所有 §6.3 的欄位放入特殊字串，呼叫全部工具後，輸出都不含該字串。
+- [ ] 只有 `summary:read` 時，在帳目、固定收支、分期、保單、股票與帳戶名稱放入特殊字串，所有輸出都不含該字串。帳本與分類名稱除外。
+- [ ] `include_notes=false` 時，搜尋只存在於備註的字串，筆數與合計為 0；修改備註不會改變任何輸出。
+- [ ] 沒有 `portfolio:read` 時，`get_upcoming_payments` 不含股票名稱與個股股利。
 - [ ] 加入他人帳本時，結果不含其帳目，且附有 `warnings`。
 
 **正確性**
-- [ ] 同一份測試資料，各工具的結果與「完整快照＋`shared/` 函式」的結果相同。資料須包含外幣活存、信用卡、分期、貸款、攤提、股票交易，以及早於 13 個月的連動帳目。
+- [ ] **比對基準**：以「完整快照」為資料來源，呼叫相同的 `shared/` 函式，並套用與工具**相同的輸出規則**。規則須在測試中獨立寫明，不得直接呼叫工具內的篩選程式，否則兩邊會一起出錯：
+
+  | 工具 | 基準要套用的規則 |
+  | --- | --- |
+  | 全部 | 只含我擁有的帳本；相同的帳本範圍、日期與 `as_of` |
+  | `get_cashflow_summary` | 一律不含預估股利，不論 token 是否有 `portfolio:read` |
+  | `get_upcoming_payments`，**沒有** `portfolio:read` | 不含預估股利 |
+  | `get_upcoming_payments`，**有** `portfolio:read` | 包含預估股利。各帳戶最低餘額不計入股利，與 App 相同 |
+  | `search_transactions`，`include_notes=false` | 先清空備註再搜尋 |
+
+- [ ] 測試資料必須包含期間內的預估股利，並分別驗收有、無 `portfolio:read` 兩種情境：收支清單不同，但各帳戶最低餘額相同。
+- [ ] 測試資料也須包含外幣活存、信用卡、分期、貸款、攤提、股票交易，以及很早以前的連動帳目。
+- [ ] 未來收支的測試資料須包含：25 個月的攤提與較早的未連動付款、提前數月入帳的分期與保費、已刪除的固定收支，以及已登錄的未來帳目。結果與以全部帳目計算的基準相同。
 - [ ] 台灣時間 00:00–08:00 呼叫時，「今天」與「本月」正確。
-- [ ] 搜尋結果超過一頁時，合計仍是全部符合的帳目。
+- [ ] 三個清單工具各以超過一頁的資料測試：逐頁取得的項目合併後，與完整結果相同，沒有重複或遺漏，且每頁合計一致。
+- [ ] 三個清單工具都以 `limit=1` 逐頁讀完。`get_upcoming_payments` 的資料須包含：id 相同且同日的固定收支與分期、同一張信用卡同日的已出帳與預估帳單，以及多筆同日同金額的項目。
+- [ ] 換頁之間新增一筆帳目、改變查詢條件或跨日，都回傳錯誤並要求重新查詢。
+- [ ] 項目文字很長時，會減少筆數並標示 `has_more`，不會默默截斷。
 
 **唯讀與預算**
 - [ ] 呼叫所有工具前後，財務資料表與 `user_sync_state.change_seq` 完全相同。
@@ -378,7 +546,8 @@ Worker secret `MCP_ENABLED` 設為 `true` 才啟用。未設定時 `/api/mcp` �
 
 **協定**
 - [ ] 兩版協定都能完成「連線 → 列出工具 → 呼叫工具」。
-- [ ] `GET`、`DELETE` 回 `405`；跨站 `Origin` 回 `403`。
+- [ ] 對 `GET`、`HEAD`、`OPTIONS`、`DELETE`、`POST` 帶入跨站 `Origin` 或 `null`，都回 `403`。
+- [ ] 同源或沒有 `Origin` 的 `GET`、`DELETE` 回 `405`。
 - [ ] 以 MCP Inspector 與 Claude Code 各實際連線一次。
 
 ---
@@ -390,23 +559,41 @@ Worker secret `MCP_ENABLED` 設為 `true` 才啟用。未設定時 `/api/mcp` �
 | 項目 | 通過條件 | 未通過時 |
 | --- | --- | --- |
 | SDK | 可在 Workers 執行，支援兩版協定 | 自行實作必要的方法 |
-| CPU 時間 | 以 5,000 與 20,000 筆帳目實測，`get_financial_overview` 的 p95 ≤ 10 ms | 改用只選必要欄位的查詢，再不行則需要付費方案 |
+| CPU 時間 | 下列三種情境，各以 5,000 與 20,000 筆帳目實測，p95 都 ≤ 10 ms：<br/>① `get_financial_overview`<br/>② `search_transactions`：24 個月、全部命中、回傳 50 筆<br/>③ `get_upcoming_payments`：90 天 | 先改用只選必要欄位的查詢，搜尋改由 SQL 篩選與加總（須通過一致性測試）。再不行則縮小範圍上限，或需要付費方案 |
+| D1 用量 | 記錄每種情境的讀取與寫入列數，估算每日可用次數，並與免費方案的每日 500 萬列讀取、10 萬列寫入比較 | 調整查詢、索引或限速 |
+| 超限行為 | 記錄超過 CPU 上限時用戶端實際收到的回應 | 在工具說明與設定頁補上縮小範圍的提示 |
+| `Origin` 檢查 | 跨站 `GET` 回 `403`，同源或沒有 `Origin` 的 `GET` 回 `405` | 修正 §3 的檢查順序 |
 | claude.ai 固定標頭 | 能以 Bearer token 連線並呼叫工具 | N1 只支援 Claude Code，並提前評估 N3 |
 
-CPU 時間必須在部署後的測試環境測量，本機 `wrangler dev` 的數字不能代表正式環境。測試只用假資料。
+N0 的三種情境使用可拋棄的原型，不需要先完成全部工具。CPU 時間必須在部署後的測試環境測量，本機 `wrangler dev` 的數字不能代表正式環境。測試只用假資料。
 
 ### 10.2 N1 步驟
 
 1. Migration、`DB_SCHEMA_VERSION`、`docs/DATABASE_SCHEMA.md`。
-2. `worker/mcp/auth.ts`、管理 API、撤銷流程與測試。
-3. `worker/mcp/data.ts`、6 個工具與一致性測試。
+2. `resetPasswordWithCode` 改為單一交易（§4.6，可先獨立成一個 PR）；`worker/mcp/auth.ts`、管理 API、撤銷流程與測試。
+3. `worker/mcp/data.ts`、7 個工具與一致性測試。
 4. `/api/mcp` 端點與協定測試。
 5. 設定頁、使用說明、`README.md`、`wrangler.toml.example` 的 `MCP_ENABLED` 說明。
 6. 部署時先不設定 `MCP_ENABLED`。確認既有功能正常後再啟用，並用自己的帳號試用。
 
 ### 10.3 回復
 
-移除 `MCP_ENABLED` 即可停用。`mcp_tokens` 是獨立資料表，舊版程式不會讀取，回復 Worker 版本不需要還原資料庫。
+**優先使用總開關**：移除 `MCP_ENABLED` 即可停用，不需要回復 Worker 版本。支援 MCP 的版本在關閉期間仍會正常撤銷 token。
+
+**回復到不支援 MCP 的舊版時**，`mcp_tokens` 是獨立資料表，不需要還原資料庫。但舊版在改密碼或停用帳號時不會撤銷 token，因此必須依下列順序處理：
+
+1. 回復前先移除 `MCP_ENABLED`。
+2. 回復 Worker 版本。
+3. 日後重新部署支援 MCP 的版本時，**先保持關閉**，並確認 `POST /api/mcp-tokens` 回 `403`，避免在撤銷完成前產生新的 token。
+4. 撤銷所有既有 token：
+
+   ```bash
+   npx wrangler d1 execute finance-db --remote --command "UPDATE mcp_tokens SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE revoked_at IS NULL"
+   ```
+
+5. 確認沒有剩餘的有效 token（`SELECT COUNT(*) FROM mcp_tokens WHERE revoked_at IS NULL` 為 0），再設定 `MCP_ENABLED`，並通知使用者重新建立 token。
+
+只要曾經部署過不支援 MCP 撤銷的版本，不論時間長短，第 4 步都**不可省略**。§4.5 的 salt 比對只能擋下改過密碼的帳號，擋不住「停用後又重新啟用」的帳號。這段流程也要寫進 `README.md` 的回復說明。
 
 ---
 
@@ -416,7 +603,7 @@ CPU 時間必須在部署後的測試環境測量，本機 `wrangler dev` 的數
 | --- | --- | --- | --- |
 | 1 | N1 用 token 還是直接做 OAuth？ | **token** | 使用者少、範圍小，不需要 KV 與同意畫面。之後仍可加上 OAuth |
 | 2 | 是否開放給所有成員？ | **總開關由管理員設定，開啟後每位成員自行決定** | 與現有 AI 功能一致 |
-| 3 | 逐筆帳目是否預設授權？ | **否** | 彙總已能回答大部分問題，逐筆資料較敏感 |
+| 3 | 逐筆資料是否預設授權？ | **否**。逐筆帳目、未來收支明細與持股都要另外授權 | 彙總已能回答大部分問題，逐筆資料較敏感 |
 | 4 | 是否包含他人分享的帳本？ | **否，以 `warnings` 提醒** | 對方沒有同意。若要支援，應由帳本擁有者授權 |
 | 5 | 是否實作 N2？ | **N1 使用一段時間後再決定** | 先確認真的會在 App 外使用，再承擔寫入的複雜度 |
 
@@ -431,3 +618,36 @@ CPU 時間必須在部署後的測試環境測量，本機 `wrangler dev` 的數
 - [Claude Code 的 MCP 設定](https://code.claude.com/docs/en/mcp)
 - [Cloudflare MCP 傳輸](https://developers.cloudflare.com/agents/model-context-protocol/transport/)、[workers-oauth-provider](https://github.com/cloudflare/workers-oauth-provider)
 - [Workers 限制](https://developers.cloudflare.com/workers/platform/limits/)、[D1 限制](https://developers.cloudflare.com/d1/platform/limits/)
+
+---
+
+## 13. 審核紀錄
+
+### 13.1 第一輪（2026-12-13，針對 PR #125）
+
+| 級別 | 發現 | 修訂 |
+| --- | --- | --- |
+| P1 | 預設的 `summary:read` 會回傳逐項未來收支與單一帳戶餘額 | 新增 `forecast:read`，拆成 `get_cashflow_summary` 與 `get_upcoming_payments`（§4.3、§6） |
+| P1 | 關閉備註後，仍可從命中筆數推知備註內容 | 備註不參與比對（§6.2） |
+| P1 | 只讀 13 個月會把已付的攤提再次列入預測。修訂時另發現，提前超過 13 個月入帳的分期也有相同問題 | 改依核銷條件讀取，不設日期下限（§5.2） |
+| P1 | 建立與撤銷 token 沒有併發、部分失敗與尚未遷移時的保證 | 同一交易撤銷、單一敘述建立、明確的退回方式（§4.6） |
+| P2 | N0 只量財務總覽 | 加測大量命中的搜尋與 90 天預測，並記錄 D1 用量與超限行為（§10.1） |
+| P2 | 共用 middleware 不檢查 `GET` 等方法的 `Origin` | `/api/mcp` 先檢查 `Origin`，再判斷方法（§3） |
+
+### 13.2 第二輪（2026-12-13，針對 PR #126 的 `a05bb79`）
+
+| 級別 | 發現 | 修訂 |
+| --- | --- | --- |
+| P1 | 重設密碼的 batch 失敗時，重置碼已經作廢 | 所有變更放進同一個交易，重置碼最後才標記（§4.6） |
+| P1 | 回復到舊版 Worker 期間，帳號變更不會撤銷 token | 重新啟用前必須撤銷全部 token（§10.3），另以 salt 比對作為額外防線（§4.5） |
+| P2 | 部分工具回傳 `next_cursor`，卻沒有 `cursor` 參數 | 三個清單工具統一分頁規則，明確標示部分結果（§6.2） |
+| P2 | 一致性測試的基準沒有套用相同的授權與股利規則 | 逐一列出基準規則，分別驗收有無 `portfolio:read`（§9） |
+
+### 13.3 第三輪（2026-12-13，針對 PR #126 的 `39b4349`）
+
+前兩輪的 P1 都已解決，可以進行 N0。
+
+| 級別 | 發現 | 修訂 |
+| --- | --- | --- |
+| P2 | 未來收支只依日期與 id 排序時，換頁可能漏列或重複。修訂時另發現，同一張信用卡同日的已出帳與預估帳單也會重複 | 明訂各工具的唯一排序鍵，並以 `limit=1` 驗收（§6.2、§9） |
+| P2 | 總開關關閉時，管理 API 的行為沒有定義 | 由伺服器拒絕建立，保留查看與撤銷，並納入回復流程（§4.8、§10.3） |
