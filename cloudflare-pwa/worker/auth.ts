@@ -12,6 +12,7 @@ import type {
 import { isoBase64URL } from '@simplewebauthn/server/helpers';
 import type { AdminUserSummary, AuthUser, InviteSummary } from '../shared/types';
 import { computePinId } from '../shared/pinId';
+import { batchRevokingMcpTokens } from './mcp/revocation';
 import type { InviteRow, PasskeyRow, UserRow } from './types';
 
 export { computePinId };
@@ -535,20 +536,17 @@ export async function changeUserPassword(
   const hash = await hashSecretPbkdf2(cleanedNew, salt);
   const nowIso = new Date().toISOString();
 
-  await db
-    .prepare('UPDATE users SET password_hash = ?, password_salt = ?, updated_at = ? WHERE id = ?')
-    .bind(hash, salt, nowIso, userId)
-    .run();
-
-  // Revoke other devices' sessions while keeping current session alive
-  if (currentTokenHash) {
-    await db
-      .prepare('DELETE FROM auth_sessions WHERE user_id = ? AND token_hash != ?')
-      .bind(userId, currentTokenHash)
-      .run();
-  } else {
-    await revokeAllUserSessions(db, userId);
-  }
+  // Pkg N: one transaction, so the password cannot change while an MCP token or another session stays valid
+  await batchRevokingMcpTokens(db, userId, nowIso, (mcpRevocation) => [
+    db
+      .prepare('UPDATE users SET password_hash = ?, password_salt = ?, updated_at = ? WHERE id = ?')
+      .bind(hash, salt, nowIso, userId),
+    // Revoke other devices' sessions while keeping current session alive
+    currentTokenHash
+      ? db.prepare('DELETE FROM auth_sessions WHERE user_id = ? AND token_hash != ?').bind(userId, currentTokenHash)
+      : db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').bind(userId),
+    ...mcpRevocation,
+  ]);
 }
 
 /* ==================== One-Time Invite Codes ==================== */
@@ -757,7 +755,7 @@ export async function resetPasswordWithCode(
   // - remove the member's passkeys and PIN, so a passkey registered by whoever used the code stops working
   //   and the member notices their own passkey no longer signs them in.
   // One batch = one transaction: if any statement fails, the code stays usable and nothing else changes.
-  const results = await db.batch<{ id: string }>([
+  const build = (mcpRevocation: D1PreparedStatement[]) => [
     db
       .prepare(
         `UPDATE users SET password_hash = ?, password_salt = ?, pin_enabled = 0, pin_hash = NULL, pin_salt = NULL,
@@ -766,6 +764,7 @@ export async function resetPasswordWithCode(
       .bind(hash, salt, nowIso, user.id, ...codeParams),
     db.prepare(`DELETE FROM auth_passkeys WHERE user_id = ? AND ${codeStillUsable}`).bind(user.id, ...codeParams),
     db.prepare(`DELETE FROM auth_sessions WHERE user_id = ? AND ${codeStillUsable}`).bind(user.id, ...codeParams),
+    ...mcpRevocation,
     db
       .prepare(
         `INSERT INTO auth_security_events (id, user_id, kind, actor_user_id, created_at)
@@ -777,7 +776,11 @@ export async function resetPasswordWithCode(
     db
       .prepare(`UPDATE auth_password_resets SET used_at = ? WHERE id = ? AND ${codeStillUsable} RETURNING id`)
       .bind(nowIso, usable.id, ...codeParams),
-  ]);
+  ];
+  const results = await batchRevokingMcpTokens<{ id: string }>(db, user.id, nowIso, build, {
+    sql: codeStillUsable,
+    params: codeParams,
+  });
 
   if (!results[results.length - 1]?.results?.length) {
     throw new Error('帳號或重置碼無效、已過期或已被使用。');
@@ -849,13 +852,18 @@ export async function adminUpdateUser(
     patch.showUtilityTab !== undefined ? (patch.showUtilityTab ? 1 : 0) : target.show_utility_tab;
   const nowIso = new Date().toISOString();
 
-  await db
+  const updateUser = db
     .prepare('UPDATE users SET is_active = ?, show_utility_tab = ?, updated_at = ? WHERE id = ?')
-    .bind(nextActive, nextUtility, nowIso, targetUserId)
-    .run();
-
+    .bind(nextActive, nextUtility, nowIso, targetUserId);
   if (nextActive === 0) {
-    await revokeAllUserSessions(db, targetUserId);
+    // Pkg N: one transaction. Re-enabling the account does not bring its MCP tokens back
+    await batchRevokingMcpTokens(db, targetUserId, nowIso, (mcpRevocation) => [
+      updateUser,
+      db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').bind(targetUserId),
+      ...mcpRevocation,
+    ]);
+  } else {
+    await updateUser.run();
   }
 
   return {

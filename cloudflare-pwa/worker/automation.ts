@@ -4,6 +4,7 @@ import { getDatePartsInTimeZone, previousYearMonth } from '../shared/dates';
 import { countD1Queries } from './d1Budget';
 import { createBudgetedFetch, refreshMarketData, type FetchLike, type TwseMisProxyConfig } from './market';
 import { cleanupExpiredAuthData } from './auth';
+import { cleanupMcpData } from './mcp/auth';
 import { syncDividendSchedule } from './dividendSchedule';
 import {
   computeAssetEffectiveTwdValue,
@@ -969,6 +970,12 @@ export async function runScheduledAutomation(
     await step('auth-cleanup', async () => {
       if (shouldStop(2)) return 'skipped: budget';
       await cleanupExpiredAuthData(db);
+    });
+    // Pkg N: its own step, so a missing table cannot undo the cleanup above. It can wait a day, so it never uses the
+    // queries reserved for the month-end snapshots
+    await step('mcp-cleanup', async () => {
+      if (shouldStop(1 + snapshotReserve)) return 'skipped: budget';
+      return cleanupMcpData(db, now);
     });
   }
 
