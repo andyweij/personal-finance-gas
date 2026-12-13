@@ -10,7 +10,7 @@
 >
 > 版本號取實作時的下一個 minor 版本。
 > **遷移編號**：`0042` 已由 [SDD_local_encryption.md](./SDD_local_encryption.md)（Pkg L3）預留，本文件以 `0043` 表示，實作時取下一個可用號碼。
-> **狀態**：設計已定案（2026-12-13），待實作。同日依三輪審核意見修訂（§13）。下一步是 N0 可行性驗證。本文件只描述規格，不含程式碼變更。
+> **狀態**：設計已定案（2026-12-13），待實作。同日依三輪審核意見（§13）與 N0 本機驗證結果（§14）修訂。N0 的部署測試尚未進行，通過後才開始 N1。本文件只描述規格，不含程式碼變更。
 
 ---
 
@@ -34,7 +34,7 @@
 - 不開放 `/api/sync`、匯入、匯出、刪除、管理員與帳號安全功能。
 - 不自建 agent 或對話介面，對話由 MCP 用戶端負責。
 - 不提供投資建議。工具只回傳事實與既有的計算結果。
-- 不讀取**別人分享給我的**共同帳本（理由見 §5.4）。
+- 不讀取**別人分享給我的**共同帳本（理由見 §5.5）。
 
 ### 0.4 為什麼是 MCP，不是 Skill 或獨立 agent
 
@@ -48,11 +48,11 @@
 
 ## 1. 硬性準則
 
-1. **唯讀**：N1 的工具不得修改財務資料。允許的寫入只有 token 的最後使用時間與限速計數。
+1. **唯讀**：N1 的工具不得修改財務資料。允許的寫入只有 token 的最後使用時間、限速計數與每日用量（§4.5）。
 2. **使用者隔離**：`user_id` 只能來自驗證過的 token，工具參數不接受任何使用者識別碼。每個 SQL 都必須有 `user_id = ?`。
 3. **欄位白名單**：工具逐欄組出回傳物件，禁止直接回傳資料列或 `...row`。新增資料庫欄位時，預設不會外流。
-4. **免費方案預算**：單次呼叫的 D1 查詢數 ≤ 6（上限 50）。CPU 時間目標 ≤ 10 ms，即 Workers 免費方案的上限。
-5. **重用計算**：金額一律由 `shared/` 的既有函式算出，不在 SQL 或工具內另寫一套規則。
+4. **免費方案預算**：單次呼叫的 D1 查詢數 ≤ 6（上限 50）。CPU 時間目標 ≤ 10 ms，即 Workers 免費方案的上限。D1 每日讀取額度由整個 Cloudflare 帳號共用，MCP 不得影響 App 正常使用（§4.5）。
+5. **重用計算**：金額規則一律由 `shared/` 的既有函式負責。SQL 只能依 §5.2 **合併加總**對計算結果沒有差別的帳目，不得在 SQL 或工具內另寫餘額、核銷、換匯或預算規則。唯一例外是 `search_transactions` 的篩選與合計（§5.3），並須與 `searchCashFlowLogs` 逐案比對。
 6. **不記錄內容**：log 只含工具名稱、耗時、筆數與結果狀態，不含參數、金額與 token。
 
 ---
@@ -101,13 +101,25 @@ flowchart LR
 | Cloudflare `agents` 的 `createMcpHandler` | 支援不需要 Durable Objects 的無狀態服務，但套件很大、peer dependencies 很多 |
 | 自行實作 | 依賴最少，但規格更新時要自己跟進 |
 
-N0 必須確認 SDK 能在 Workers 執行、同時支援 §3 的兩版協定，且 bundle 與 CPU 時間可接受。若不符合，退回自行實作。只需要處理少數幾個方法，範圍可控。
+N0 本機驗證已確認 2.4.0 可在 workerd 執行，並支援 §3 的兩版協定（§14）。部署後的 CPU 時間仍待測量；若不符合，退回自行實作。只需要處理少數幾個方法，範圍可控。
+
+使用 `createMcpHandler` 時，每個請求建立新的 server，並固定以下設定：
+
+| 設定 | 值 | 原因 |
+| --- | --- | --- |
+| `legacy` | `'stateless'` | 支援 `2025-11-25`，不使用 session |
+| `responseMode` | `'json'` | 新版協定一律回單一 JSON |
+| `maxSubscriptions` | `0` | 停用 `subscriptions/listen`。否則它會一直占住請求，`responseMode: 'json'` 也擋不住 |
+| `maxRequestBodySize` | `65536` | 超過時回 `413` |
+
+SDK 鎖定確切版本。升級時須重跑 §9 的協定測試。
 
 ---
 
 ## 3. 協定
 
-- 傳輸：Streamable HTTP，**無狀態**，只回 `application/json`，不使用 SSE，不發 session id。
+- 傳輸：Streamable HTTP，**無狀態**，不發 session id，也不提供長時間連線。
+- 回應格式：`2026-07-28` 一律為 `application/json`。`2025-11-25` 由 SDK 以 `text/event-stream` 回應，送出結果後立即結束，符合該版規格。
 - 目前的規格版本是 `2026-07-28`，它移除了 `initialize` 與 session，改為每次請求自帶版本資訊。
 - Claude 的連接器文件仍引用 `2025-11-25` 的授權規格，因此**兩版都要支援**：
 
@@ -124,7 +136,8 @@ N0 必須確認 SDK 能在 Workers 執行、同時支援 §3 的兩版協定，�
   3. 方法不是 `POST`：`405`，並附上 `Allow: POST`。
   4. 驗證 token，再交給 SDK。
 - 通知（notification）回 `202`，沒有內容。
-- 請求內容上限 64 KB，沿用 `readJsonBodyLimited`。
+- 請求內容上限 64 KB，由 SDK 的 `maxRequestBodySize` 檢查。
+- 不支援訂閱。`subscriptions/listen` 須立即回錯誤。
 
 錯誤分三類：
 
@@ -190,16 +203,40 @@ CREATE TABLE IF NOT EXISTS mcp_tokens (
   revoked_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_tokens_user ON mcp_tokens (user_id, created_at);
+
+-- 每日用量，見 §4.5。只有計數，不含任何財務資料
+CREATE TABLE IF NOT EXISTS mcp_usage (
+  day TEXT NOT NULL,             -- UTC 日期，與 D1 額度的重設時間一致
+  user_id TEXT NOT NULL,
+  rows_read INTEGER NOT NULL DEFAULT 0,
+  calls INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, user_id)
+);
 ```
 
 資料表不存在時（尚未套用遷移），`/api/mcp` 與 `/api/mcp-tokens` 回 `503`。既有的帳號流程不得受影響，處理方式見 §4.6。
 
 ### 4.5 驗證流程與限速
 
-1. 以雜湊查 `mcp_tokens`，同時 join `users` 取得 `is_active` 與 `password_salt`（1 次查詢）。
+1. 以雜湊查 `mcp_tokens`，同時 join `users` 取得 `is_active`、`password_salt`，以及今日的用量（合計與個人）（1 次查詢）。
 2. 檢查 `revoked_at`、`expires_at`、`is_active`，以及 `credential_salt` 是否等於目前的 `password_salt`。任一不符都回 `401`。
 3. 以 `mcp:<token id>` 呼叫 `checkAndRecordFixedWindowRateLimit`，每分鐘 60 次（1 次查詢）。超過回 `429` ＋ `Retry-After`。
 4. `last_used_at` 距今超過 1 小時才更新（最多 1 次查詢）。
+5. 呼叫工具前檢查每日用量；已達上限就不讀取帳目。
+6. 工具執行後，把 D1 回報的 `meta.rows_read` 加總寫入 `mcp_usage`（1 次查詢）。工具失敗時也要計入已讀取的列數。
+
+**每日用量上限**：D1 免費方案每日 500 萬列的讀取額度由整個帳號共用。用完後，**App 也會無法讀取資料**，因此只靠每分鐘 60 次的限速並不夠。
+
+| 上限 | 預設值 |
+| --- | --- |
+| 全部使用者合計 | 每日 200 萬列 |
+| 每位使用者 | 每日 100 萬列 |
+
+- 依**讀取列數**計算，不依呼叫次數，因為每次呼叫的用量與帳目筆數成正比。依 §14 的本機數字，20,000 筆帳目時，每位使用者每日約可呼叫 16–29 次；5,000 筆時約為 4 倍。N0 部署測試後再決定最終數值。
+- 達到上限時回傳 `isError: true`，說明「今日查詢量已達上限，台灣時間早上 8 點重設」。不使用 `429`，避免用戶端自動重試。
+- 同時進行的呼叫可能讓用量略微超過上限，這可以接受，因為上限遠低於帳號額度。
+- 寫入 `mcp_usage` 失敗時仍回傳結果，並記錄 log。
+- 每日清理時刪除 7 天前的紀錄，規則與 `mcp_tokens` 相同（§4.6）。
 
 **為什麼比對 salt**：每次改密碼或重設密碼都會換 salt。即使撤銷沒有執行（例如回復到不認得 `mcp_tokens` 的舊版 Worker 期間改了密碼），舊 token 也會自動失效。這是額外防線，不取代 §4.6 的撤銷。它**無法**涵蓋「停用後又重新啟用」，該情況見 §10.3。
 
@@ -326,6 +363,7 @@ Worker secret `MCP_ENABLED` 的值**剛好是** `true` 才啟用，其他值或�
 - 沿用 `worker/sync.ts` 的 `map*Row`。`mapLedgerRow` 目前未匯出，需改為 `export`。
 - `app_settings` 不存在時（從未同步的新帳號），回傳「尚無資料」，不建立資料列。
 - 資料表可能尚未遷移的情況，比照 `isMissingOptionalTableError` 處理。
+- 只選計算需要的欄位，不使用 `SELECT *`。
 
 ### 5.2 帳目範圍
 
@@ -333,7 +371,8 @@ Worker secret `MCP_ENABLED` 的值**剛好是** `true` 才啟用，其他值或�
 
 | 用途 | `cashflow_logs` 條件 |
 | --- | --- |
-| 搜尋、分類統計、預算 | 指定日期範圍 |
+| 搜尋 | 指定日期範圍，由 SQL 篩選（§5.3） |
+| 分類統計、預算 | 指定日期範圍 |
 | 財務總覽 | `linked_account_id IS NOT NULL` 或屬於指定月份 |
 | 未來收支合計、未來收支明細 | 見下方 |
 
@@ -350,15 +389,54 @@ Worker secret `MCP_ENABLED` 的值**剛好是** `true` 才啟用，其他值或�
 
 - 這項查詢**不過濾 `deleted_at`**。`buildUpcomingObligations` 會把已刪除的固定收支與分期視為「已處理」，避免使用者刻意刪除的項目又出現；其他計算函式會自行排除已刪除的帳目。其他工具的查詢仍只讀未刪除的帳目。
 - 條件必須與 `shared/` 的核銷邏輯一致。日後新增核銷方式時，要同步更新條件與 §9 的一致性測試。
-- 若一致性測試仍有差異，改為讀取全部帳目，以正確為優先。
 
-日期範圍查詢以 `year_month` 為條件，使用既有索引 `idx_cashflow_user_ym`，不需要新增索引。
+**合併加總，減少 CPU 時間**
 
-### 5.3 日期
+N0 本機驗證顯示，20,000 筆帳目全部讀出再計算，會明顯超過 10 ms。大部分帳目只影響帳戶餘額，因此先由 SQL 合併，再交給既有函式：
+
+| 用途 | 合併條件 |
+| --- | --- |
+| 總覽、未來收支 | 同一日期、類型、幣別、連動帳戶、帳本 |
+| 分類統計、預算 | 同一月份、類型、分類、帳本；`稅金與大額` 保留原始帳目 |
+
+合併時加總 `amount` 與 `twd_amount`，並給一個不會與真實帳目重複的 id。以下帳目**必須保留原始資料**，不得合併：
+
+| 帳目 | 原因 |
+| --- | --- |
+| 上表列出的核銷條件（`linked_account_id` 除外） | 需要逐筆比對去重鍵、分期期數、名稱與 id |
+| 總覽指定月份的帳目 | 收支彙總需要分類與攤提歸屬 |
+| 日期等於該帳戶 `balance_anchor_date` | 對帳當天要比較建立時間，才知道是否已計入餘額 |
+| `twd_amount` 不是整數 | 信用卡餘額逐筆四捨五入，先加總會差 1 元以上 |
+| `stock_transactions.linked_cashflow_id` 指向的帳目 | 預估股利用它找入帳帳戶 |
+
+查詢寫法：
+
+- 以一個查詢完成，把 `CASE WHEN <須保留原始資料> THEN id END` 放進 `GROUP BY`，需要保留的帳目就會各自成為一組。
+- 若拆成兩個查詢，「其餘帳目」的條件要寫 `(<條件>) IS NOT TRUE`，不能寫 `NOT (<條件>)`。欄位為 `NULL` 時，後者會漏掉帳目。
+- **禁止關聯子查詢**。對帳日與股利帳目要用不參照外層的 `IN (SELECT … WHERE user_id = ?1)`。N0 以關聯子查詢實測時，一次呼叫就讀取約 700 萬列，超過整個帳號的每日額度，而結果與 CPU 時間都看不出異常。
+- 若一致性測試仍有差異，把有差異的帳目加入「保留原始資料」的條件，以正確為優先。
+
+分類統計與預算的日期範圍查詢以 `year_month` 為條件，使用既有索引 `idx_cashflow_user_ym`，不需要新增索引。
+
+### 5.3 搜尋
+
+`search_transactions` 由 SQL 篩選，分成兩個敘述，與其他資料放在同一個 batch：
+
+- **分頁**：依 §6.2 的排序鍵取 `limit + 1` 筆。
+- **合計**：`COUNT(*)` 與 `SUM(CASE WHEN type … THEN twd_amount END)`，不使用 `GROUP BY`，可減少一半的讀取列數。
+
+關鍵字規則與 `searchCashFlowLogs` 相同：以空白分隔，每個詞都要命中，不分大小寫。
+
+- 用 `instr(lower(欄位), ?) > 0` 比對項目、分類、類型與日期。不用 `LIKE`，避免 `%`、`_` 被當成萬用字元。`include_notes: true` 時才加上備註。
+- 帳戶與帳本名稱先在 JavaScript 比對，再把符合的 id 以 `json_each(?)` 傳入，不受 D1 參數數量限制。
+- SQLite 的 `lower()` 只處理英文字母。關鍵字含有其他有大小寫之分的文字時（例如 `É`、全形英文），改為只讀取比對所需的欄位，再用 `searchCashFlowLogs` 計算。中文沒有大小寫，不受影響。
+- 關鍵字最多 10 個詞、100 個字。
+
+### 5.4 日期
 
 「今天」一律用 `todayInTimeZone()` 取得，並明確傳給計算函式。例如 `computeNetWorthSummary` 的 `asOfDate` 預設值是執行環境的本地日期，在 Worker 上可能差一天。
 
-### 5.4 共同帳本
+### 5.5 共同帳本
 
 - **我擁有的帳本**：包含，即使已分享給其他人。
 - **別人分享給我的帳本**：N1 不包含。對方沒有同意把資料交給第三方 AI，而且讀取需要另一組成員權限檢查。
@@ -385,7 +463,7 @@ Worker secret `MCP_ENABLED` 的值**剛好是** `true` 才啟用，其他值或�
 | `get_budget_status` | `summary:read` | `month?`、`ledger?` | `computeBudgetUsage`、`resolveLedgerBudgetScope`、`computeCategoryBudgetStatuses` |
 | `get_cashflow_summary` | `summary:read` | `days?`（1–90，預設 30）、`ledger?` | `buildUpcomingObligations` |
 | `get_upcoming_payments` | `forecast:read` | `days?`（1–90，預設 30）、`ledger?`、`limit?`、`cursor?` | `buildUpcomingObligations`、`computeAllSavingsSummary`、`projectAccountLiquidity` |
-| `search_transactions` | `transactions:read` | `query?`、`from?`、`to?`、`types?`、`category?`、`min_amount?`、`max_amount?`、`ledger?`、`include_notes?`、`limit?`、`cursor?` | `searchCashFlowLogs` |
+| `search_transactions` | `transactions:read` | `query?`、`from?`、`to?`、`types?`、`category?`、`min_amount?`、`max_amount?`、`ledger?`、`include_notes?`、`limit?`、`cursor?` | 由 SQL 執行（§5.3），規則以 `searchCashFlowLogs` 為準 |
 | `get_portfolio` | `portfolio:read` | `limit?`、`cursor?` | `computeStockPortfolioSummary` |
 
 ### 6.2 輸出重點
@@ -401,7 +479,7 @@ Worker secret `MCP_ENABLED` 的值**剛好是** `true` 才啟用，其他值或�
   - 預設查最近 3 個月，單次範圍最多 24 個月。
   - 合計是**全部符合條件**的帳目，不受分頁影響。
   - 每筆欄位：日期、類型、分類、項目、台幣金額、原幣金額與幣別、帳本名稱、帳戶名稱。
-  - `include_notes` 預設 `false`：備註**不回傳，也不參與比對**。現有的 `searchCashFlowLogs` 一定會比對備註，因此呼叫前要先把每筆的 `note` 換成空字串。筆數、合計、分頁與提示都不得受備註影響。
+  - `include_notes` 預設 `false`：備註**不回傳，也不參與比對**，SQL 不得使用 `note` 欄位。退回使用 `searchCashFlowLogs` 時（§5.3），它一定會比對備註，因此要先把每筆的 `note` 換成空字串。筆數、合計、分頁與提示都不得受備註影響。
   - `include_notes: true` 時才比對並回傳備註。
 - **`get_portfolio`**：每檔的代號、名稱、股數、市值、成本、未實現損益、報價時間，以及投資組合合計。不含自選股。
 
@@ -421,7 +499,7 @@ Worker secret `MCP_ENABLED` 的值**剛好是** `true` 才啟用，其他值或�
 
   | 工具 | 排序鍵（依序） |
   | --- | --- |
-  | `search_transactions` | 日期（新到舊）、`created_at`（新到舊）、`id`。與 `searchCashFlowLogs` 現有排序相同 |
+  | `search_transactions` | 日期（新到舊）、`created_at`（新到舊）、`id`（新到舊，依 SQLite 的字元順序）。日期與建立時間都相同時，先後可能與 App 不同，不影響分頁 |
   | `get_upcoming_payments` | 日期、實體種類、`sourceId`、`isEstimate` |
   | `get_portfolio` | `sortOrder`、`createdAt`、`id` |
 
@@ -534,6 +612,9 @@ Worker secret `MCP_ENABLED` 的值**剛好是** `true` 才啟用，其他值或�
 - [ ] 測試資料必須包含期間內的預估股利，並分別驗收有、無 `portfolio:read` 兩種情境：收支清單不同，但各帳戶最低餘額相同。
 - [ ] 測試資料也須包含外幣活存、信用卡、分期、貸款、攤提、股票交易，以及很早以前的連動帳目。
 - [ ] 未來收支的測試資料須包含：25 個月的攤提與較早的未連動付款、提前數月入帳的分期與保費、已刪除的固定收支，以及已登錄的未來帳目。結果與以全部帳目計算的基準相同。
+- [ ] **合併加總**：以隨機產生的多組帳目，比對 §5.2 的讀法與全部讀出的結果，總覽、未來收支與彙總完全相同。資料須包含對帳日當天前後的帳目、兩筆以上同日的小數金額、外幣、已刪除帳目與股利入帳。
+- [ ] 上述測試須有對照組：分別移除「對帳日」「非整數」「股利帳目」條件，或改用 `NOT (<條件>)`，測試都必須失敗。
+- [ ] 搜尋的 SQL 結果與 `searchCashFlowLogs` 比對，筆數、項目與合計相同。關鍵字須包含中文、英文大小寫、`%`、`_`、日期片段、帳戶名稱、多個詞、`É` 與全形英文。
 - [ ] 台灣時間 00:00–08:00 呼叫時，「今天」與「本月」正確。
 - [ ] 三個清單工具各以超過一頁的資料測試：逐頁取得的項目合併後，與完整結果相同，沒有重複或遺漏，且每頁合計一致。
 - [ ] 三個清單工具都以 `limit=1` 逐頁讀完。`get_upcoming_payments` 的資料須包含：id 相同且同日的固定收支與分期、同一張信用卡同日的已出帳與預估帳單，以及多筆同日同金額的項目。
@@ -543,9 +624,14 @@ Worker secret `MCP_ENABLED` 的值**剛好是** `true` 才啟用，其他值或�
 **唯讀與預算**
 - [ ] 呼叫所有工具前後，財務資料表與 `user_sync_state.change_seq` 完全相同。
 - [ ] 以 `countD1Queries` 確認每次呼叫 ≤ 6 次查詢。
+- [ ] 以 `EXPLAIN QUERY PLAN` 檢查所有 MCP 查詢，結果不得出現 `CORRELATED`。
+- [ ] 在本機 D1 執行環境以 20,000 筆帳目檢查 `meta.rows_read`，單次呼叫不得超過帳目筆數的 4 倍。
+- [ ] 個人或合計用量達到上限時，不讀取帳目並回傳說明；換日（UTC）後恢復。工具失敗時仍計入用量。
 
 **協定**
-- [ ] 兩版協定都能完成「連線 → 列出工具 → 呼叫工具」。
+- [ ] 兩版協定都能完成「連線 → 列出工具 → 呼叫工具」，且每個回應都會結束。
+- [ ] `subscriptions/listen` 在 1 秒內回錯誤，不會占住連線。
+- [ ] 超過 64 KB 的請求回 `413`，格式錯誤的 JSON 回 `400`。
 - [ ] 對 `GET`、`HEAD`、`OPTIONS`、`DELETE`、`POST` 帶入跨站 `Origin` 或 `null`，都回 `403`。
 - [ ] 同源或沒有 `Origin` 的 `GET`、`DELETE` 回 `405`。
 - [ ] 以 MCP Inspector 與 Claude Code 各實際連線一次。
@@ -556,16 +642,24 @@ Worker secret `MCP_ENABLED` 的值**剛好是** `true` 才啟用，其他值或�
 
 ### 10.1 N0 驗證項目（通過才開始 N1）
 
+本機驗證已完成（§14）。下表標示「待部署」的項目要在部署後的測試環境完成。
+
 | 項目 | 通過條件 | 未通過時 |
 | --- | --- | --- |
-| SDK | 可在 Workers 執行，支援兩版協定 | 自行實作必要的方法 |
-| CPU 時間 | 下列三種情境，各以 5,000 與 20,000 筆帳目實測，p95 都 ≤ 10 ms：<br/>① `get_financial_overview`<br/>② `search_transactions`：24 個月、全部命中、回傳 50 筆<br/>③ `get_upcoming_payments`：90 天 | 先改用只選必要欄位的查詢，搜尋改由 SQL 篩選與加總（須通過一致性測試）。再不行則縮小範圍上限，或需要付費方案 |
-| D1 用量 | 記錄每種情境的讀取與寫入列數，估算每日可用次數，並與免費方案的每日 500 萬列讀取、10 萬列寫入比較 | 調整查詢、索引或限速 |
-| 超限行為 | 記錄超過 CPU 上限時用戶端實際收到的回應 | 在工具說明與設定頁補上縮小範圍的提示 |
-| `Origin` 檢查 | 跨站 `GET` 回 `403`，同源或沒有 `Origin` 的 `GET` 回 `405` | 修正 §3 的檢查順序 |
-| claude.ai 固定標頭 | 能以 Bearer token 連線並呼叫工具 | N1 只支援 Claude Code，並提前評估 N3 |
+| SDK（本機通過） | 可在 Workers 執行，支援兩版協定 | 自行實作必要的方法 |
+| CPU 時間（**待部署**） | 採用 §5.2、§5.3 的讀法。下列三種情境，各以 5,000 與 20,000 筆帳目實測，p95 都 ≤ 10 ms：<br/>① `get_financial_overview`<br/>② `search_transactions`：24 個月、全部命中、回傳 50 筆<br/>③ `get_upcoming_payments`：90 天 | 縮小範圍上限，或需要付費方案 |
+| D1 用量（**待部署**） | 記錄每種情境的讀取與寫入列數，估算每日可用次數，並與免費方案的每日 500 萬列讀取、10 萬列寫入比較 | 調整查詢、索引或 §4.5 的每日上限 |
+| 超限行為（**待部署**） | 記錄超過 CPU 上限時用戶端實際收到的回應 | 在工具說明與設定頁補上縮小範圍的提示 |
+| `Origin` 檢查（本機通過） | 跨站 `GET` 回 `403`，同源或沒有 `Origin` 的 `GET` 回 `405` | 修正 §3 的檢查順序 |
+| claude.ai 固定標頭（**待部署**） | 能以 Bearer token 連線並呼叫工具 | N1 只支援 Claude Code，並提前評估 N3 |
 
-N0 的三種情境使用可拋棄的原型，不需要先完成全部工具。CPU 時間必須在部署後的測試環境測量，本機 `wrangler dev` 的數字不能代表正式環境。測試只用假資料。
+N0 的三種情境使用可拋棄的原型，不需要先完成全部工具。CPU 時間必須在部署後的測試環境測量，本機 `wrangler dev` 的數字不能代表正式環境。分開記錄新 isolate 的第一個請求與後續請求，因為載入程式本身也會用到 CPU。測試只用假資料。
+
+**部署測試不得影響正式環境**：Workers 與 D1 的每日額度以帳號計算，不同的 Worker 與資料庫仍共用額度。
+
+- 優先使用**另一個 Cloudflare 帳號**。
+- 若使用同一個帳號：一筆帳目連同索引約寫入 7 列，一次灌入 25,000 筆約為 17.5 萬列，會超過每日 10 萬列，**正式版當天可能無法寫入**。因此只灌 5,000 筆（約 3.5 萬列），並控制量測次數，讓總讀取量低於 200 萬列。20,000 筆的情境須改用另一個帳號。
+- 使用獨立的設定檔、Worker 與 D1，測完後刪除。部署前須由使用者確認。
 
 ### 10.2 N1 步驟
 
@@ -651,3 +745,56 @@ N0 的三種情境使用可拋棄的原型，不需要先完成全部工具。CP
 | --- | --- | --- |
 | P2 | 未來收支只依日期與 id 排序時，換頁可能漏列或重複。修訂時另發現，同一張信用卡同日的已出帳與預估帳單也會重複 | 明訂各工具的唯一排序鍵，並以 `limit=1` 驗收（§6.2、§9） |
 | P2 | 總開關關閉時，管理 API 的行為沒有定義 | 由伺服器拒絕建立，保留查看與撤銷，並納入回復流程（§4.8、§10.3） |
+
+---
+
+## 14. N0 本機驗證結果（2026-12-13）
+
+以可拋棄的原型、假資料與 `wrangler dev` 測試，沒有部署，也沒有接觸正式資料。原型不合併進本專案。SDK 為 `@modelcontextprotocol/server` 2.4.0。
+
+### 14.1 協定與安全（通過）
+
+- 官方用戶端以舊版、自動協商、鎖定新版三種方式連線，都能列出並呼叫三個原型工具。
+- `GET`、`HEAD`、`OPTIONS`、`DELETE`、`PUT`、`POST` 帶跨站或 `null` 的 `Origin` 都回 `403`，且先於 token 檢查。沒有 `Origin` 的非 `POST` 請求回 `405`。
+- 沒有 token、token 錯誤或只帶 cookie 都回 `401`。
+
+### 14.2 讀取與計算的 CPU 時間
+
+20,000 筆帳目，在開發機的 Node 24 測量，不含 SQL 執行與 SDK。數字只能互相比較，**不能當作通過依據**。
+
+| 情境 | 全部讀出 p50／p95 | §5 的讀法 p50／p95 |
+| --- | --- | --- |
+| 總覽 | 17.1／20.7 ms | 2.4／2.9 ms |
+| 未來收支 90 天（兩個帳本） | 30.9／42.2 ms | 4.2／5.1 ms |
+| 搜尋 24 個月（全部命中） | 17.2／26.7 ms | 低於 0.1 ms |
+
+新 isolate 的第一個請求另外約需 27–30 ms（只列出工具），是部署測試要確認的主要風險。
+
+### 14.3 正確性
+
+以 300 組隨機帳目比對，§5.2 的讀法與全部讀出的結果完全相同（總覽、未來收支、彙總）。3,300 次搜尋中，2,400 次由 SQL 執行，命中項目與支出合計全部相同；其餘 900 次的關鍵字屬於 §5.3 的退回情況，未由 SQL 執行。四個刻意寫錯的對照組都會產生差異，代表測試抓得到這些錯誤。
+
+### 14.4 D1 讀取列數
+
+20,000 筆帳目，本機 D1 的 `meta.rows_read`：
+
+| 查詢 | 讀取列數 |
+| --- | --- |
+| 全部讀出 | 20,001 |
+| 總覽（單一查詢） | 34,392 |
+| 未來收支（單一查詢） | 37,731 |
+| 搜尋（分頁＋合計） | 約 60,000 |
+| 未來收支，使用關聯子查詢（錯誤寫法） | 約 6,990,000 |
+
+合併加總以較多的讀取列數換取較少的 CPU 時間，因此需要 §4.5 的每日上限。
+
+### 14.5 依結果所做的修訂
+
+| 發現 | 修訂 |
+| --- | --- |
+| 全部讀出再計算，CPU 時間過高 | 由 SQL 合併加總與搜尋（§5.2、§5.3） |
+| `subscriptions/listen` 會占住請求 | `maxSubscriptions: 0`（§2.3、§3） |
+| 舊版協定以 `text/event-stream` 回應 | 修正回應格式的敘述（§3） |
+| 讀取額度與 App 共用 | 新增每日用量上限（§4.4、§4.5） |
+| 關聯子查詢會讀取數百萬列 | 禁止使用，並加入查詢計畫檢查（§5.2、§9） |
+| 灌入測試資料可能用完正式環境的寫入額度 | 訂定部署測試的限制（§10.1） |
