@@ -84,7 +84,12 @@ export function renderMemoInline(raw: string): string {
 const LIST_RE = /^(\s*)([-*]\s+|\d+\.\s+|\d+、\s*)(.*)$/;
 const TASK_RE = /^\[([ xX])\]\s+(.*)$/;
 const HEADING_RE = /^(#{1,3})\s+(.+?)\s*$/;
-const HR_RE = /^\s*(?:-{3,}|\*{3,})\s*$/;
+/** `---`、`***`、`___`，中間可以有空白（`- - -`） */
+export const MEMO_HR_RE = /^\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/;
+const HR_RE = MEMO_HR_RE;
+/** 表格列：去掉縮排後以 `|` 開頭 */
+const TABLE_ROW_RE = /^\s*\|/;
+const TABLE_SEP_CELL_RE = /^:?-+:?$/;
 const QUOTE_RE = /^\s*>\s?(.*)$/;
 
 function indentOf(ws: string): number {
@@ -102,6 +107,7 @@ export function renderMemoMarkdown(src: string, opts: MemoRenderOptions = {}): s
   const toggled = opts.toggledFolds ?? new Set<number>();
   const interactive = opts.interactiveTasks !== false;
   const lines = src.replace(/\r\n?/g, '\n').split('\n');
+  let skipUntil = 0; // 表格一次吃掉多行
   const out: string[] = [];
   const sections: number[] = []; // 目前開著的折疊區塊層級（2 或 3）
   const lists: OpenList[] = [];
@@ -129,6 +135,7 @@ export function renderMemoMarkdown(src: string, opts: MemoRenderOptions = {}): s
   };
 
   lines.forEach((line, lineIndex) => {
+    if (lineIndex < skipUntil) return;
     const heading = line.match(HEADING_RE);
     if (heading) {
       closeBlocks();
@@ -156,7 +163,16 @@ export function renderMemoMarkdown(src: string, opts: MemoRenderOptions = {}): s
 
     if (HR_RE.test(line)) {
       closeBlocks();
-      out.push('<hr>');
+      // 折疊區塊內的分隔線往左延伸，抵銷內容縮排，畫成完整的一條
+      out.push(sections.length ? `<hr class="md-hr-d${sections.length}">` : '<hr>');
+      return;
+    }
+
+    if (TABLE_ROW_RE.test(line)) {
+      closeBlocks();
+      const end = tableEnd(lines, lineIndex);
+      out.push(renderTable(lines, lineIndex, end, interactive));
+      skipUntil = end;
       return;
     }
 
@@ -222,6 +238,307 @@ export function renderMemoMarkdown(src: string, opts: MemoRenderOptions = {}): s
   return out.join('');
 }
 
+
+// ---------------------------------------------------------------- 表格（v2.66.0）
+
+/** 從 start 開始連續的表格列，回傳結束行（不含） */
+function tableEnd(lines: readonly string[], start: number): number {
+  let end = start;
+  while (end < lines.length && TABLE_ROW_RE.test(lines[end])) end++;
+  return end;
+}
+
+/** 把一列拆成儲存格原文（已去頭尾空白，`\|` 保留原樣） */
+export function splitTableRow(line: string): string[] {
+  let s = line.trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+  const cells: string[] = [];
+  let cur = '';
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '\\' && s[i + 1] === '|') {
+      cur += '\\|';
+      i++;
+    } else if (s[i] === '|') {
+      cells.push(cur.trim());
+      cur = '';
+    } else {
+      cur += s[i];
+    }
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+function isTableSeparator(line: string): boolean {
+  const cells = splitTableRow(line);
+  return cells.length > 0 && cells.every((c) => TABLE_SEP_CELL_RE.test(c));
+}
+
+function tableColumnCount(lines: readonly string[], start: number, end: number): number {
+  let cols = 1;
+  for (let i = start; i < end; i++) {
+    if (!isTableSeparator(lines[i])) cols = Math.max(cols, splitTableRow(lines[i]).length);
+  }
+  return cols;
+}
+
+function formatTableRow(indent: string, cells: readonly string[]): string {
+  return `${indent}| ${cells.join(' | ')} |`;
+}
+
+function renderTable(lines: readonly string[], start: number, end: number, interactive: boolean): string {
+  const cols = tableColumnCount(lines, start, end);
+  const hasHeader = end - start >= 2 && isTableSeparator(lines[start + 1]) && !isTableSeparator(lines[start]);
+  const aligns: string[] = Array(cols).fill('');
+  if (hasHeader) {
+    splitTableRow(lines[start + 1]).forEach((c, i) => {
+      if (i >= cols) return;
+      const left = c.startsWith(':');
+      const right = c.endsWith(':');
+      aligns[i] = left && right ? 'center' : right ? 'right' : left ? 'left' : '';
+    });
+  }
+  const rowHtml = (lineIndex: number, tag: 'th' | 'td') => {
+    const cells = splitTableRow(lines[lineIndex]);
+    let html = '<tr>';
+    for (let c = 0; c < cols; c++) {
+      const text = (cells[c] ?? '').replace(/\\\|/g, '|');
+      const align = aligns[c] ? ` class="md-al-${aligns[c]}"` : '';
+      html += `<${tag}${align} data-cell="${lineIndex}:${c}">${renderMemoInline(text)}</${tag}>`;
+    }
+    return html + '</tr>';
+  };
+  let body = '';
+  let head = '';
+  for (let i = start; i < end; i++) {
+    if (hasHeader && i === start) head = `<thead>${rowHtml(i, 'th')}</thead>`;
+    else if (isTableSeparator(lines[i])) continue;
+    else body += rowHtml(i, 'td');
+  }
+  const table = `<div class="md-table-scroll"><table class="md-table">${head}${body ? `<tbody>${body}</tbody>` : ''}</table></div>`;
+  if (!interactive) return `<div class="md-table-wrap">${table}</div>`;
+  return (
+    `<div class="md-table-wrap" data-table-line="${start}">${table}` +
+    `<button type="button" class="md-table-add md-table-add-col" data-table-add="col" data-table-line="${start}" aria-label="新增一欄" title="新增一欄">+</button>` +
+    `<button type="button" class="md-table-add md-table-add-row" data-table-add="row" data-table-line="${start}" aria-label="新增一列" title="新增一列">+</button>` +
+    '</div>'
+  );
+}
+
+/** 找出從 startLine 開始的表格；那一行不是表格開頭時回傳 null */
+function tableAt(lines: readonly string[], startLine: number): { end: number; cols: number; indent: string } | null {
+  if (!TABLE_ROW_RE.test(lines[startLine] ?? '')) return null;
+  if (startLine > 0 && TABLE_ROW_RE.test(lines[startLine - 1])) return null;
+  const end = tableEnd(lines, startLine);
+  return { end, cols: tableColumnCount(lines, startLine, end), indent: lines[startLine].match(/^\s*/)![0] };
+}
+
+/** 預覽中表格下方的「+」：在 startLine 開始的表格最後加一列空白列 */
+export function addTableRow(src: string, startLine: number): string {
+  const lines = src.split('\n');
+  const t = tableAt(lines, startLine);
+  if (!t) return src;
+  lines.splice(t.end, 0, formatTableRow(t.indent, Array(t.cols).fill('')));
+  return lines.join('\n');
+}
+
+/** 預覽中表格右側的「+」：每一列最後加一個空白欄（分隔列補 `---`），並把欄數補齊 */
+export function addTableColumn(src: string, startLine: number): string {
+  const lines = src.split('\n');
+  const t = tableAt(lines, startLine);
+  if (!t) return src;
+  for (let i = startLine; i < t.end; i++) {
+    const sep = isTableSeparator(lines[i]);
+    const cells = splitTableRow(lines[i]);
+    while (cells.length < t.cols) cells.push(sep ? '---' : '');
+    cells.push(sep ? '---' : '');
+    lines[i] = formatTableRow(t.indent, cells);
+  }
+  return lines.join('\n');
+}
+
+/** 點預覽中的儲存格時，編輯器的游標位置：第 lineIndex 行第 col 格內容的結尾 */
+export function tableCellCaret(src: string, lineIndex: number, col: number): number {
+  const lines = src.split('\n');
+  if (lineIndex < 0 || lineIndex >= lines.length) return src.length;
+  let offset = 0;
+  for (let i = 0; i < lineIndex; i++) offset += lines[i].length + 1;
+  const line = lines[lineIndex];
+  const pipes: number[] = [];
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === '\\' && line[i + 1] === '|') i++;
+    else if (line[i] === '|') pipes.push(i);
+  }
+  const startsWithPipe = pipes[0] === line.match(/^\s*/)![0].length;
+  const open = startsWithPipe ? pipes[col] : col === 0 ? -1 : pipes[col - 1];
+  if (open === undefined) return offset + line.trimEnd().length;
+  const close = pipes.find((p) => p > open) ?? line.length;
+  const content = line.slice(open + 1, close);
+  return offset + open + 1 + content.trimEnd().length + (content.trim() ? 0 : Math.min(1, content.length));
+}
+
+/** 快捷列插入的表格範本；回傳插入後的內容與選取「項目」的範圍 */
+export function insertTableTemplate(value: string, caret: number): TextEdit & { selEnd: number } {
+  const template = '| 項目 | 內容 |\n| --- | --- |\n|  |  |';
+  const lineStart = value.lastIndexOf('\n', caret - 1) + 1;
+  const lineEndIdx = value.indexOf('\n', caret);
+  const lineEnd = lineEndIdx === -1 ? value.length : lineEndIdx;
+  // 空行直接換成範本；有字的行不切開，範本放在下一行
+  const before = value.slice(lineStart, lineEnd).trim() ? value.slice(0, lineEnd) + '\n' : value.slice(0, lineStart);
+  const after = value.slice(lineEnd);
+  const next = before + template + after;
+  return { value: next, caret: before.length + 2, selEnd: before.length + 4 };
+}
+
+/** 快捷列插入分隔線：獨立一行的 `---`，游標移到下一行 */
+export function insertHorizontalRule(value: string, caret: number): TextEdit {
+  const lineStart = value.lastIndexOf('\n', caret - 1) + 1;
+  const lineEndIdx = value.indexOf('\n', caret);
+  const lineEnd = lineEndIdx === -1 ? value.length : lineEndIdx;
+  const emptyLine = !value.slice(lineStart, lineEnd).trim();
+  if (emptyLine) {
+    const next = value.slice(0, lineStart) + '---\n' + value.slice(lineEnd === value.length ? lineEnd : lineEnd + 1);
+    return { value: next, caret: lineStart + 4 };
+  }
+  const next = value.slice(0, lineEnd) + '\n---\n' + value.slice(lineEnd === value.length ? lineEnd : lineEnd + 1);
+  return { value: next, caret: lineEnd + 5 };
+}
+
+/**
+ * 在表格列的行尾按 Enter：補上一列同欄數的空白列，游標移到第一格；
+ * 在全部空白的列按 Enter：清掉這列、結束表格。不是表格列或游標不在行尾時回傳 null。
+ */
+function continueTableOnEnter(value: string, caret: number): TextEdit | null {
+  const lineStart = value.lastIndexOf('\n', caret - 1) + 1;
+  const lineEndIdx = value.indexOf('\n', caret);
+  const lineEnd = lineEndIdx === -1 ? value.length : lineEndIdx;
+  const line = value.slice(lineStart, lineEnd);
+  if (!TABLE_ROW_RE.test(line) || value.slice(caret, lineEnd).trim()) return null;
+  const lines = value.split('\n');
+  const lineIndex = value.slice(0, lineStart).split('\n').length - 1;
+  let start = lineIndex;
+  while (start > 0 && TABLE_ROW_RE.test(lines[start - 1])) start--;
+  const end = tableEnd(lines, start);
+  if (!isTableSeparator(line) && splitTableRow(line).every((c) => !c) && end - start > 1) {
+    return { value: value.slice(0, lineStart) + value.slice(lineEnd), caret: lineStart };
+  }
+  const indent = line.match(/^\s*/)![0];
+  const row = '\n' + formatTableRow(indent, Array(tableColumnCount(lines, start, end)).fill(''));
+  const insertAt = lineEnd;
+  return { value: value.slice(0, insertAt) + row + value.slice(insertAt), caret: insertAt + 1 + indent.length + 2 };
+}
+
+
+// ---------------------------------------------------------------- 上移／下移（v2.66.0）
+
+const ITEM_MARKER_RE = /^(\s*)([-*]\s+|\d+\.\s+|\d+、\s*)/;
+
+function widthOf(ws: string): number {
+  return ws.replace(/\t/g, '  ').length;
+}
+
+/** 清單項目的範圍：這一行加上後面縮排更深的子項目與延續行（不含空行） */
+function itemBlockEnd(lines: readonly string[], start: number): number {
+  const w = widthOf(lines[start].match(/^\s*/)![0]);
+  let end = start + 1;
+  while (end < lines.length && lines[end].trim() && widthOf(lines[end].match(/^\s*/)![0]) > w) end++;
+  return end;
+}
+
+/** 同一層的上一個項目開頭；中間只能隔著它的子項目，碰到空行或更淺的行就沒有 */
+function prevSiblingStart(lines: readonly string[], start: number): number {
+  const w = widthOf(lines[start].match(/^\s*/)![0]);
+  for (let i = start - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (!line.trim()) return -1;
+    const lw = widthOf(line.match(/^\s*/)![0]);
+    if (lw > w) continue;
+    if (lw === w && ITEM_MARKER_RE.test(line) && !MEMO_HR_RE.test(line)) return i;
+    return -1;
+  }
+  return -1;
+}
+
+function lineOffset(lines: readonly string[], index: number): number {
+  let o = 0;
+  for (let i = 0; i < index; i++) o += lines[i].length + 1;
+  return o;
+}
+
+/**
+ * 把游標所在的項目和上一個（或下一個）同層項目互換位置，子項目一起移動。
+ * 編號清單的編號留在原位（1. B、2. A），只交換內容。
+ * 不是清單時：表格列與相鄰表格列互換（不跨過 `| --- |`），其他文字整行互換。
+ * 沒有可以互換的對象時回傳 null。
+ */
+export function moveMemoItem(value: string, caret: number, direction: 'up' | 'down'): TextEdit | null {
+  const lines = value.split('\n');
+  const lineIndex = value.slice(0, caret).split('\n').length - 1;
+  const line = lines[lineIndex];
+  const colInLine = caret - lineOffset(lines, lineIndex);
+
+  let upperStart: number;
+  let lowerStart: number;
+  let lowerEnd: number;
+  let movingIsLower: boolean;
+
+  if (ITEM_MARKER_RE.test(line) && !MEMO_HR_RE.test(line)) {
+    // 游標在子項目的延續行時，以那個子項目為準
+    if (direction === 'up') {
+      const prev = prevSiblingStart(lines, lineIndex);
+      if (prev === -1) return null;
+      upperStart = prev;
+      lowerStart = lineIndex;
+      movingIsLower = true;
+    } else {
+      const next = itemBlockEnd(lines, lineIndex);
+      if (next >= lines.length || prevSiblingStart(lines, next) !== lineIndex) return null;
+      upperStart = lineIndex;
+      lowerStart = next;
+      movingIsLower = false;
+    }
+    lowerEnd = itemBlockEnd(lines, lowerStart);
+  } else {
+    if (!line.trim()) return null;
+    const other = direction === 'up' ? lineIndex - 1 : lineIndex + 1;
+    if (other < 0 || other >= lines.length || !lines[other].trim()) return null;
+    if (TABLE_ROW_RE.test(line) || TABLE_ROW_RE.test(lines[other])) {
+      if (!TABLE_ROW_RE.test(line) || !TABLE_ROW_RE.test(lines[other])) return null;
+      if (isTableSeparator(line) || isTableSeparator(lines[other])) return null;
+    }
+    if (ITEM_MARKER_RE.test(lines[other]) && !MEMO_HR_RE.test(lines[other])) return null;
+    upperStart = Math.min(lineIndex, other);
+    lowerStart = upperStart + 1;
+    lowerEnd = lowerStart + 1;
+    movingIsLower = direction === 'up';
+  }
+
+  const upper = lines.slice(upperStart, lowerStart);
+  const lower = lines.slice(lowerStart, lowerEnd);
+  const upperMarker = upper[0].match(ITEM_MARKER_RE)?.[0];
+  const lowerMarker = lower[0].match(ITEM_MARKER_RE)?.[0];
+  // 編號留在原位：新的上方項目用原本上方的前綴，反之亦然
+  if (upperMarker !== undefined && lowerMarker !== undefined) {
+    lower[0] = upperMarker + lower[0].slice(lowerMarker.length);
+    upper[0] = lowerMarker + upper[0].slice(upperMarker.length);
+  }
+  const next = [...lines.slice(0, upperStart), ...lower, ...upper, ...lines.slice(lowerEnd)];
+
+  // 游標跟著被移動的項目
+  const movingBlock = movingIsLower ? lower : upper;
+  const oldStart = movingIsLower ? lowerStart : upperStart;
+  const newStart = movingIsLower ? upperStart : upperStart + lower.length;
+  const rel = lineIndex - oldStart;
+  const markerDelta =
+    rel === 0 && upperMarker !== undefined && lowerMarker !== undefined
+      ? (movingIsLower ? upperMarker.length - lowerMarker.length : lowerMarker.length - upperMarker.length)
+      : 0;
+  const newLine = movingBlock[rel];
+  const col = Math.max(0, Math.min(newLine.length, colInLine + markerDelta));
+  return { value: next.join('\n'), caret: lineOffset(next, newStart + rel) + col };
+}
+
 /** 切換第 lineIndex 行的待辦勾選；那一行不是待辦時原樣回傳 */
 export function toggleTaskAt(src: string, lineIndex: number): string {
   const lines = src.split('\n');
@@ -241,10 +558,14 @@ export interface TextEdit {
 /**
  * 在清單行按 Enter：自動補上下一個前綴（數字遞增、待辦變成未勾選）；
  * 在只有前綴的空項目按 Enter：移除前綴、結束清單。不是清單行時回傳 null（照一般換行）。
+ * v2.66.0：表格列也會延續（見 continueTableOnEnter）。
  */
 export function continueListOnEnter(value: string, caret: number): TextEdit | null {
+  const table = continueTableOnEnter(value, caret);
+  if (table) return table;
   const lineStart = value.lastIndexOf('\n', caret - 1) + 1;
   const before = value.slice(lineStart, caret);
+  if (MEMO_HR_RE.test(before)) return null;
   const m = before.match(/^(\s*)(?:([-*])\s+|(\d+)\.\s+|(\d+)、\s*)(\[[ xX]\]\s+)?(.*)$/);
   if (!m) return null;
   const [, indent, bullet, dotNum, commaNum, task, content] = m;
