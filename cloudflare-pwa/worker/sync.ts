@@ -373,7 +373,7 @@ export async function ensureDefaultLedger(db: D1Database, userId: string): Promi
   ]);
 }
 
-function mapLedgerRow(r: Record<string, unknown>): Ledger {
+export function mapLedgerRow(r: Record<string, unknown>): Ledger {
   return {
     id: String(r.id),
     name: String(r.name || DEFAULT_LEDGER_NAME),
