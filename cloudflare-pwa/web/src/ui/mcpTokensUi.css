@@ -1,0 +1,19 @@
+/* v2.65.0 (Pkg N): 連接 AI 助理（MCP），隨按需載入的模組一起載入，不進首屏 CSS */
+.mcp-modal { display: flex; flex-direction: column; gap: 14px; }
+.mcp-box { padding: 12px 13px; border-radius: 12px; background: var(--surface-alt); }
+.mcp-text { font-size: 13px; line-height: 1.6; }
+.mcp-warn { background: var(--warning-soft); color: var(--text); }
+.mcp-title { font-size: 14px; font-weight: 700; margin-bottom: 8px; }
+.mcp-list { display: flex; flex-direction: column; gap: 8px; }
+.mcp-token-head { display: flex; align-items: center; gap: 8px; }
+.mcp-token-name { flex: 1; min-width: 0; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+.mcp-token-rows { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 8px 0 0; font-size: 12.5px; }
+.mcp-token-rows dt { color: var(--text-secondary); }
+.mcp-token-rows dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.mcp-scope { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 0.5px solid var(--sep); }
+.mcp-scope-label { font-size: 13.5px; font-weight: 600; }
+.mcp-scope-detail { font-size: 12px; line-height: 1.5; margin-top: 2px; }
+.mcp-copy { display: flex; align-items: flex-start; gap: 8px; padding: 10px 0; border-top: 0.5px solid var(--sep); }
+.mcp-copy-info { flex: 1; min-width: 0; }
+.mcp-copy-info code { display: block; margin-top: 3px; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.mcp-old summary { font-size: 13px; cursor: pointer; padding: 6px 0; }

@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.64.3';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.65.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0043';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0043';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.65.0：新增「連接 AI 助理（MCP）」（Pkg N）：可讓 Claude Code、claude.ai 等 AI 助理查詢你的帳務，只能讀取、不能修改。經典版與簡潔版都在「設定」視窗的「AI 記帳」下方；建立權杖時可選擇開放彙總、未來收支明細、逐筆帳目與持股（預設只開放彙總）及 30／90／365 天期限，並需輸入主密碼。權杖只顯示一次，可隨時撤銷，變更主密碼時也會全部撤銷。需由管理員在伺服器開放（MCP_ENABLED）後才會出現，沒有開放時畫面不變。使用指南新增連接步驟。不需要資料庫遷移。',
+
   'v2.64.3：為日後的「連接 AI 助理（MCP）」完成伺服器端的唯讀查詢（Pkg N）：財務總覽、支出分析、預算、未來收支、搜尋帳目與投資組合。此功能尚未開放，畫面與操作不變，也沒有任何資料會傳送給 AI 服務。不需要資料庫遷移。',
 
   'v2.64.2：為日後的「連接 AI 助理（MCP）」預先建立伺服器端的權杖管理（Pkg N）。此功能尚未開放，畫面與操作不變，也沒有任何資料會傳送給 AI 服務。另外，變更主密碼與停用成員帳號時，會和登出其他裝置一起完成；任何一步失敗就全部不變。需執行資料庫遷移 0043（跳過預留的 0042）。',

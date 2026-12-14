@@ -33,6 +33,7 @@
 - **股利二代健保與綜所稅試算（v2.56.0）**：100% 本機離線彙整年度已發放國內與海外股利，依財政部／健保署公告年度稅制估算二代健保補充保費並比較合併計稅（8.5% 抵減）與分開計稅（28%），附美股預扣稅與海外所得 100 萬門檻提醒；試算僅供參考。
 - **保單繳費與到期總覽（v2.59.0）**：登記保單後自動推算每期繳費日、已繳期數與滿期日，提供年繳保費日曆與依被保險人分組的保單卡片；一鍵記錄當期保費（同一期只記一次）、保費列入未來 30 天現金流，並於繳費前推播提醒（不含金額）。保單號碼只存後 4 碼。
 - **月結對帳精靈（v2.60.0）**：每月 25 日到次月 5 日引導完成 6 個步驟：待確認項目、活存與信用卡對帳（差額可補記為流水帳或直接校準，皆須點選才執行）、更新超過 25 天的手動資產、本月回顧，最後在對帳變更確認同步後更新淨資產快照（已跨月時不會寫錯月份）。每步可略過、中途可保留進度，月結紀錄保留 24 個月。
+- **連接 AI 助理（MCP，v2.65.0，預設關閉）**：讓 Claude Code、claude.ai 等 AI 助理以唯讀方式查詢總覽、支出分析、預算、未來收支、帳目與持股。每個帳號自行建立有期限的權杖並選擇開放的資料，可隨時撤銷（規格見 [docs/SDD_mcp_server.md](./docs/SDD_mcp_server.md)）。
 - **無痛資料遷移與自主備份**：支援直接匯入原本 Google Sheets 匯出的 `CashFlow_Log` CSV，以及一鍵下載/還原完整 JSON 備份與 UTF-8 BOM CSV。
 - **整合 5F & 6F 房租水電自動分攤（預設僅管理員開啟，可於設定自由開關）**：內建 `11409` 起點表底與 `11411～11509` 歷史抄表紀錄（歸屬首位管理員，新成員預設空白且隱藏分頁），支援滿 10,000/100,000 度歸零換算、一鍵複製 6F/5F LINE 對帳明細、匯出 CSV、0ms 離線抄表與背景同步，以及一鍵將水電帳單／代收水電費寫入個人現金流。
 
@@ -110,6 +111,23 @@ npm run deploy
 ### 6.（選用）台股即時報價轉接
 證交所即時行情會拒絕來自 Cloudflare Workers 的請求，沒設定時台股報價改用 Yahoo Finance（約延遲 20 分鐘）。
 若要即時報價，請依 [`docs/TWSE_MIS_PROXY.md`](docs/TWSE_MIS_PROXY.md) 部署 Google Apps Script 轉接，並設定 `TWSE_MIS_PROXY_URL`、`TWSE_MIS_PROXY_KEY` 兩個 secret。
+
+
+### 7.（選用）連接 AI 助理（MCP）
+讓家庭成員用自己的 AI 助理查詢自己的帳務，只能讀取。預設關閉，開放後財務資料會傳送給使用者選擇的 AI 服務。
+
+```bash
+# 開放：出現提示時輸入 true（只有剛好是 true 才算開啟）
+npx wrangler secret put MCP_ENABLED
+
+# 關閉：AI 助理立即無法查詢，使用者仍可撤銷權杖
+npx wrangler secret delete MCP_ENABLED
+```
+
+開放後，每個人在 App 的「設定 → 連接 AI 助理（MCP）→ 管理連線」建立自己的權杖，再依畫面上的指令或網址連接；詳細步驟在 App 的使用指南。
+
+- 每個權杖每分鐘最多 60 次要求。每天的讀取量上限為每人 100 萬列、全部合計 200 萬列（D1 免費方案每天 500 萬列，與 App 共用），台灣時間早上 8 點重設。
+- 變更或重設主密碼、停用帳號時，該帳號的權杖會全部撤銷。
 
 ---
 
@@ -190,6 +208,17 @@ npm run rollback
 
 > **為什麼資料庫升級後仍能安全回滾程式？**
 > 本專案所有 D1 Migration（如 `0008`、`0009`）皆採**純向後相容的新增欄位設計**（`ADD COLUMN ... NOT NULL DEFAULT ...`），不會刪除或破壞既有欄位，因此舊版 Worker 直接讀取已升級的 D1 資料庫也能正常運作。
+
+> **曾開放「連接 AI 助理（MCP）」時要多做的步驟**
+> `v2.64.2` 之前的版本在變更密碼或停用帳號時不會撤銷 MCP 權杖。只要曾回滾到這些版本，不論多久，都要依序處理：
+>
+> 1. 回滾前先執行 `npx wrangler secret delete MCP_ENABLED`。
+> 2. 回滾。日後重新部署新版時，先不要設定 `MCP_ENABLED`。
+> 3. 撤銷所有既有權杖：
+>    `npx wrangler d1 execute finance-db --remote --command "UPDATE mcp_tokens SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE revoked_at IS NULL"`
+> 4. 確認沒有剩餘的有效權杖，結果應為 0：
+>    `npx wrangler d1 execute finance-db --remote --command "SELECT COUNT(*) FROM mcp_tokens WHERE revoked_at IS NULL"`
+> 5. 重新設定 `MCP_ENABLED`，並請使用者重新建立權杖。
 
 ### 2. 部署前建議備份 D1（或 App 內下載 JSON）
 重大更新前建議先匯出一份 SQL 備份檔（或於 App 右上角「安全設定 → 下載完整 JSON 備份」）：

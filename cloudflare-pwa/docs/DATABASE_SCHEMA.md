@@ -1,10 +1,10 @@
-# 資料庫 Schema 設計架構（v2.64.3 / D1 Schema `0043`）
+# 資料庫 Schema 設計架構（v2.65.0 / D1 Schema `0043`）
 
 > **系統架構**：Cloudflare D1（SQLite）雲端主資料庫 ＋ 瀏覽器 IndexedDB 離線優先快取（`LocalFinanceDB`）
 >
 > **最新 Migration**：[`0043_mcp_tokens.sql`](../migrations/0043_mcp_tokens.sql)（`0042` 由 [SDD_local_encryption.md](./SDD_local_encryption.md) 預留，目前沒有這個檔案）
 >
-> **對應版本**：`APP_VERSION = 2.64.3` / `DB_SCHEMA_VERSION = 0043` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
+> **對應版本**：`APP_VERSION = 2.65.0` / `DB_SCHEMA_VERSION = 0043` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
 
 ---
 

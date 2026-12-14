@@ -460,6 +460,14 @@ export const FEATURE_ENTRIES = [
     classic: { elementId: 'securityBtn' },
     simple: { kind: 'element', tab: 'more', elementId: 'moreUiVariantSeg' },
   },
+  {
+    // v2.65.0 (Pkg N): 兩個版本都在「設定」視窗裡（AI 記帳下方），伺服器沒開放時不顯示。
+    // 簡潔版從「更多 → 帳號、安全、配色與備份」進入
+    id: 'mcp_tokens',
+    label: '連接 AI 助理（MCP）',
+    classic: { elementId: 'securityBtn' },
+    simple: { kind: 'element', tab: 'more', elementId: 'moreEntries' },
+  },
 ] as const satisfies readonly FeatureEntry[];
 
 type Entry = (typeof FEATURE_ENTRIES)[number];
