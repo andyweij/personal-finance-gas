@@ -48,6 +48,7 @@ import {
   parseMcpTokenRequest,
   revokeMcpToken,
 } from './mcp/auth';
+import { handleMcpRequest } from './mcp/endpoint';
 import { isMissingMcpTable } from './mcp/revocation';
 import { isClientVersionAtLeast, PIN_VERIFIER_MIN_CLIENT_VERSION } from '../shared/pinId';
 import {
@@ -93,6 +94,7 @@ import {
   type GoogleSheetCsvKind,
 } from '../shared/csv';
 import type { SyncRequest } from '../shared/types';
+import { readBodyWithLimit } from './requestBody';
 import type { UserRow, WorkerEnv } from './types';
 import {
   deletePushSubscription,
@@ -197,31 +199,6 @@ function getOriginAndRpId(c: AppContext): { origin: string; rpID: string; isHttp
   };
 }
 
-/** Reads a request body as UTF-8 text, or returns null as soon as it exceeds maxBytes. */
-async function readBodyWithLimit(req: Request, maxBytes: number): Promise<string | null> {
-  if (!req.body) return '';
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel().catch(() => undefined);
-      return null;
-    }
-    chunks.push(value);
-  }
-  const buf = new Uint8Array(total);
-  let offset = 0;
-  for (const ch of chunks) {
-    buf.set(ch, offset);
-    offset += ch.byteLength;
-  }
-  return new TextDecoder().decode(buf);
-}
-
 /**
  * M13 (v1.8.13): import endpoints read their JSON body with the same streaming byte cap as /api/sync.
  * Returns the parsed body, or a ready-made 413 / 400 response.
@@ -293,6 +270,10 @@ export function createApp() {
     c.header('Referrer-Policy', 'no-referrer');
     c.header('Cache-Control', 'no-store');
   });
+
+  // Pkg N: registered before the CSRF guard because it checks Origin itself, for every method and only after the
+  // MCP_ENABLED switch (docs/SDD_mcp_server.md §3). It authenticates with a Bearer token and ignores cookies.
+  app.all('/api/mcp', (c) => handleMcpRequest(c.req.raw, c.env));
 
   // M10: CSRF guard for every state-changing API call. Browsers always send Origin / Sec-Fetch-Site on
   // cross-site POSTs; reject those, and require a JSON body so a plain HTML form cannot reach the API.

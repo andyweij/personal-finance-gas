@@ -56,7 +56,12 @@ export interface VerifiedMcpToken {
   userId: string;
   scopes: McpScope[];
   lastUsedAt: string | null;
+  /** D1 rows the MCP tools have read today (UTC), by this user and by everyone */
+  usage: { user: number; total: number };
 }
+
+/** D1 resets its allowance at 00:00 UTC, so usage is counted per UTC day. */
+const utcDay = () => new Date().toISOString().slice(0, 10);
 
 /**
  * Checks the value of an `Authorization` header (§4.5 steps 1–2, one query). Returns null for every invalid token
@@ -73,11 +78,13 @@ export async function verifyMcpToken(
   const row = await db
     .prepare(
       `SELECT t.id, t.user_id, t.scopes, t.credential_salt, t.expires_at, t.last_used_at, t.revoked_at,
-              u.is_active, u.password_salt
+              u.is_active, u.password_salt, mine.rows_read AS user_rows,
+              (SELECT SUM(rows_read) FROM mcp_usage WHERE day = ?2) AS total_rows
        FROM mcp_tokens t JOIN users u ON u.id = t.user_id
-       WHERE t.token_hash = ?`
+       LEFT JOIN mcp_usage mine ON mine.day = ?2 AND mine.user_id = t.user_id
+       WHERE t.token_hash = ?1`
     )
-    .bind(await sha256Hex(token))
+    .bind(await sha256Hex(token), utcDay())
     .first<{
       id: string;
       user_id: string;
@@ -88,6 +95,8 @@ export async function verifyMcpToken(
       revoked_at: string | null;
       is_active: number;
       password_salt: string;
+      user_rows: number | null;
+      total_rows: number | null;
     }>();
   if (!row) return null;
   if (row.revoked_at !== null || row.expires_at <= new Date().toISOString() || row.is_active !== 1) return null;
@@ -95,7 +104,45 @@ export async function verifyMcpToken(
   // an older Worker that does not know this table
   if (row.credential_salt !== row.password_salt) return null;
 
-  return { tokenId: row.id, userId: row.user_id, scopes: parseScopes(row.scopes), lastUsedAt: row.last_used_at };
+  return {
+    tokenId: row.id,
+    userId: row.user_id,
+    scopes: parseScopes(row.scopes),
+    lastUsedAt: row.last_used_at,
+    usage: { user: Number(row.user_rows ?? 0), total: Number(row.total_rows ?? 0) },
+  };
+}
+
+/* ==================== Usage (§4.5) ==================== */
+
+/**
+ * D1's free plan allows 5 million rows per day for the whole account. When they are used up the app itself cannot
+ * read its data, so the MCP tools stop well before that.
+ */
+export const MCP_DAILY_ROWS_TOTAL = 2_000_000;
+export const MCP_DAILY_ROWS_PER_USER = 1_000_000;
+
+export function isOverDailyUsage(usage: VerifiedMcpToken['usage']): boolean {
+  return usage.user >= MCP_DAILY_ROWS_PER_USER || usage.total >= MCP_DAILY_ROWS_TOTAL;
+}
+
+export async function recordMcpUsage(db: D1Database, userId: string, rowsRead: number): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO mcp_usage (day, user_id, rows_read, calls) VALUES (?, ?, ?, 1)
+       ON CONFLICT (day, user_id) DO UPDATE SET rows_read = rows_read + excluded.rows_read, calls = calls + 1`
+    )
+    .bind(utcDay(), userId, Math.max(0, Math.round(rowsRead)))
+    .run();
+}
+
+const LAST_USED_INTERVAL_MS = 60 * 60 * 1000;
+
+/** At most one write per hour and token. */
+export async function touchMcpToken(db: D1Database, token: VerifiedMcpToken): Promise<void> {
+  const now = new Date();
+  if (token.lastUsedAt !== null && now.getTime() - Date.parse(token.lastUsedAt) < LAST_USED_INTERVAL_MS) return;
+  await db.prepare('UPDATE mcp_tokens SET last_used_at = ? WHERE id = ?').bind(now.toISOString(), token.tokenId).run();
 }
 
 /* ==================== Management ==================== */

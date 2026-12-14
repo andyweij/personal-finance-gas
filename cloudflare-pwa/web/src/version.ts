@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.64.2';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.64.3';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0043';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0043';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.64.3：為日後的「連接 AI 助理（MCP）」完成伺服器端的唯讀查詢（Pkg N）：財務總覽、支出分析、預算、未來收支、搜尋帳目與投資組合。此功能尚未開放，畫面與操作不變，也沒有任何資料會傳送給 AI 服務。不需要資料庫遷移。',
+
   'v2.64.2：為日後的「連接 AI 助理（MCP）」預先建立伺服器端的權杖管理（Pkg N）。此功能尚未開放，畫面與操作不變，也沒有任何資料會傳送給 AI 服務。另外，變更主密碼與停用成員帳號時，會和登出其他裝置一起完成；任何一步失敗就全部不變。需執行資料庫遷移 0043（跳過預留的 0042）。',
 
   'v2.64.1：修正以管理員重置碼重設密碼時，若伺服器中途發生錯誤，密碼沒有變更但重置碼已作廢的問題。現在更新密碼、清除 PIN 與 Passkey、登出所有裝置、留下安全通知與核銷重置碼會一起完成；任何一步失敗就全部不變，原重置碼在有效期限內可以再試一次。不需要資料庫遷移。',
