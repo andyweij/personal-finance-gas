@@ -33,6 +33,7 @@ import { canUseLegacyPin, type SyncEngine } from '../sync/syncEngine';
 import type { LocalMeta } from '../db/localDb';
 import { openFamilyAdminModal } from './adminUi';
 import { openHelpGuideModal } from './helpGuideEntry';
+import { buildMcpSettingsSlot } from './mcpTokensEntry';
 import {
   closeModal,
   downloadTextFile,
@@ -1708,6 +1709,8 @@ export function openSecurityModal(ctx: UiContext): void {
   // v2.52.0 (Pkg D): 異常與漲價留意規則開關（只套用在這台裝置）
   body.appendChild(buildInsightSettingsSlot(ctx));
   body.appendChild(buildAiSettingsCard());
+  // v2.65.0 (Pkg N): 連接 AI 助理（MCP）；伺服器沒開放且沒有有效權杖時不顯示
+  body.appendChild(buildMcpSettingsSlot(ctx));
 
   const appearanceRegion = document.createElement('section');
   appearanceRegion.className = 'theme-studio';

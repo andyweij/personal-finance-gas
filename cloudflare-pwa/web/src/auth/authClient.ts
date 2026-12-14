@@ -34,7 +34,7 @@ export function setAuthExpectedUser(userId: string | null | undefined): void {
   tabExpectedUserId = userId || null;
 }
 
-function authedHeaders(extra: Record<string, string> = {}): Record<string, string> {
+export function authedHeaders(extra: Record<string, string> = {}): Record<string, string> {
   return tabExpectedUserId ? { ...extra, 'x-expected-user': tabExpectedUserId } : extra;
 }
 

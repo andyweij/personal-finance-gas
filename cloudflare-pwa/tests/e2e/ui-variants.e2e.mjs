@@ -2437,6 +2437,121 @@ try {
   await checkAssetsDedup('classic');
   await checkAssetsDedup('simple');
   await checkAssetsDedup('simple', { editable: 1 });
+
+  // v2.65.0 (Pkg N §8.1): 連接 AI 助理（MCP）設定——建立、只顯示一次、撤銷、關閉與離線
+  async function checkMcpTokens(variant) {
+    const TOKEN = `pfm_${'Ab1-'.repeat(10)}xyz`;
+    const server = { enabled: true, tokens: [], posts: [], deletes: [], reject: true };
+    const { context, page, errors } = await openApp(browser, variant, { permissions: ['clipboard-read', 'clipboard-write'] });
+    try {
+      await page.route('**/api/auth/status', (route) => route.fulfill({ json: {
+        initialized: true, authenticated: true, pinEnabled: false, pinId: null, pinRev: 0, passkeyCount: 0, passkeys: [], securityNotices: [],
+        user: { id: 'mcp-user', username: 'mcp', displayName: 'MCP 測試', role: 'member', showUtilityTab: false },
+      } }));
+      await page.route('**/api/mcp-tokens**', (route) => {
+        const req = route.request();
+        if (req.method() === 'POST') {
+          const body = req.postDataJSON();
+          server.posts.push(body);
+          if (server.reject) return route.fulfill({ status: 403, json: { error: '主密碼不正確。', code: 'INVALID_PASSWORD' } });
+          const info = {
+            id: 't1', name: body.name, hint: TOKEN.slice(-4), scopes: body.scopes, createdAt: new Date().toISOString(),
+            expiresAt: new Date(Date.now() + body.expiresInDays * 864e5).toISOString(), lastUsedAt: null, status: 'active',
+          };
+          server.tokens.push(info);
+          return route.fulfill({ json: { ok: true, token: TOKEN, tokenInfo: info } });
+        }
+        if (req.method() === 'DELETE') {
+          server.deletes.push(new URL(req.url()).pathname);
+          server.tokens.forEach((t) => { t.status = 'revoked'; });
+          return route.fulfill({ json: { ok: true } });
+        }
+        return route.fulfill({ json: { ok: true, enabled: server.enabled, tokens: server.tokens } });
+      });
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.addStyleTag({ content: '#authScreen,#lockScreen,.loading-bar{display:none!important}' });
+      const openSettings = async () => {
+        await closeOverlays(page);
+        if (variant === 'classic') await page.click('#securityBtn');
+        else {
+          await page.click('#simpleMoreBtn');
+          await clickMoreRow(page, 'settings');
+        }
+        await page.waitForTimeout(300);
+      };
+      const tokenInPage = () => page.evaluate((t) => document.documentElement.outerHTML.includes(t) || JSON.stringify({ ...localStorage, ...sessionStorage }).includes(t), TOKEN);
+
+      await openSettings();
+      await page.click('#openMcpTokensBtn');
+      await page.click('#mcpCreateBtn');
+      const scopes = () => page.locator('.mcp-scope input').evaluateAll((n) => n.map((i) => i.checked));
+      check(`${variant}: MCP form opens only the summary scope by default`, JSON.stringify(await scopes()) === '[true,false,false,false]');
+      await page.fill('#mcpName', '我的 Claude');
+      await page.fill('#mcpPassword', 'wrong-password');
+      await page.locator('.mcp-scope .slider').first().click();
+      await page.locator('.mcp-form button[type="submit"]').click();
+      check(`${variant}: MCP form needs at least one scope`, server.posts.length === 0 && (await page.textContent('.mcp-form [role="alert"]')).includes('至少'));
+      await page.locator('.mcp-scope .slider').first().click();
+      await page.locator('.mcp-scope .slider').nth(2).click();
+      await page.locator('.mcp-form button[type="submit"]').click();
+      await page.waitForFunction(() => document.querySelector('.mcp-form [role="alert"]')?.textContent.includes('主密碼不正確'));
+      check(`${variant}: MCP wrong password keeps the form but clears the password`,
+        await page.inputValue('#mcpName') === '我的 Claude' && await page.inputValue('#mcpPassword') === '');
+      server.reject = false;
+      await page.fill('#mcpPassword', 'test-password');
+      await page.locator('.mcp-form button[type="submit"]').click();
+      await page.locator('#mcpCreated').waitFor({ state: 'visible' });
+      const sent = server.posts.at(-1);
+      check(`${variant}: MCP create sends the chosen scopes and expiry`,
+        JSON.stringify(sent.scopes) === '["summary:read","transactions:read"]' && sent.expiresInDays === 90, JSON.stringify(sent.scopes));
+      await page.getByRole('button', { name: '複製指令' }).click();
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      check(`${variant}: MCP copies the Claude Code command`,
+        copied === `claude mcp add --transport http jinliuyu ${base}/api/mcp --header "Authorization: Bearer ${TOKEN}"`);
+      check(`${variant}: MCP window fits the screen`, await page.evaluate(() => {
+        const sheet = document.getElementById('modalSheet');
+        return sheet.scrollWidth <= sheet.clientWidth + 1;
+      }));
+      await page.click('#closeModalBtn');
+      await page.waitForTimeout(100);
+      check(`${variant}: MCP token is gone after closing the window`, !(await tokenInPage()));
+
+      await openSettings();
+      await page.click('#openMcpTokensBtn');
+      await page.locator('[data-mcp-token="active"]').waitFor({ state: 'visible' });
+      const card = await page.textContent('[data-mcp-token="active"]');
+      check(`${variant}: MCP list shows name, hint and scopes only`,
+        card.includes('我的 Claude') && card.includes(TOKEN.slice(-4)) && card.includes('彙總、逐筆帳目') && !(await tokenInPage()), card);
+
+      // 管理員關閉功能：仍可撤銷，不能建立；沒有有效權杖後入口消失（§4.8）
+      server.enabled = false;
+      await openSettings();
+      await page.waitForFunction(() => document.getElementById('mcpSettingsSlot')?.textContent.includes('管理員已關閉'));
+      await page.click('#openMcpTokensBtn');
+      await page.locator('[data-mcp-token="active"]').waitFor({ state: 'visible' });
+      check(`${variant}: MCP switched off hides create`, await page.locator('#mcpCreateBtn').count() === 0);
+      page.once('dialog', (d) => void d.accept());
+      await page.getByRole('button', { name: '撤銷「我的 Claude」' }).click();
+      await page.waitForFunction(() => !document.querySelector('[data-mcp-token="active"]') && document.querySelector('[data-mcp-token="revoked"]'));
+      check(`${variant}: MCP revoke calls the server`, server.deletes.join() === '/api/mcp-tokens/t1', server.deletes.join());
+      await openSettings();
+      check(`${variant}: MCP entry is hidden when off and nothing is left to revoke`, await page.locator('#openMcpTokensBtn').count() === 0);
+
+      server.enabled = true;
+      await openSettings();
+      await page.locator('#openMcpTokensBtn').waitFor({ state: 'visible' });
+      await context.setOffline(true);
+      await openSettings();
+      check(`${variant}: MCP entry is disabled with a reason while offline`,
+        await page.locator('#openMcpTokensBtn').isDisabled() && (await page.textContent('#mcpSettingsSlot')).includes('需要網路'));
+      await context.setOffline(false);
+      check(`${variant}: MCP settings have no page errors`, errors.length === 0, errors.join(' | '));
+    } finally {
+      await context.close();
+    }
+  }
+  await checkMcpTokens('classic');
+  await checkMcpTokens('simple');
 } finally {
   await browser.close();
   server.close();

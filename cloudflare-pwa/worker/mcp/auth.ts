@@ -3,16 +3,21 @@
  * The plaintext token exists only in the response that creates it; D1 stores its SHA-256.
  */
 import { constantTimeEqual, getUserById, hashSecretPbkdf2, sha256Hex } from '../auth';
+import {
+  MCP_DEFAULT_TTL_DAYS,
+  MCP_MAX_ACTIVE_TOKENS,
+  MCP_SCOPES,
+  MCP_TOKEN_NAME_MAX,
+  MCP_TOKEN_TTL_DAYS,
+  type McpScope,
+  type McpTokenSummary,
+} from '../../shared/mcpTokens';
 import type { UserRow, WorkerEnv } from '../types';
 import { isMissingMcpTable } from './revocation';
 
-export const MCP_SCOPES = ['summary:read', 'forecast:read', 'transactions:read', 'portfolio:read'] as const;
-export type McpScope = (typeof MCP_SCOPES)[number];
+export { MCP_MAX_ACTIVE_TOKENS, MCP_SCOPES, MCP_TOKEN_TTL_DAYS };
+export type { McpScope, McpTokenSummary };
 
-export const MCP_TOKEN_TTL_DAYS = [30, 90, 365] as const;
-const DEFAULT_TTL_DAYS = 90;
-export const MCP_MAX_ACTIVE_TOKENS = 5;
-const MAX_NAME_LENGTH = 40;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const TOKEN_PREFIX = 'pfm_';
@@ -147,17 +152,6 @@ export async function touchMcpToken(db: D1Database, token: VerifiedMcpToken): Pr
 
 /* ==================== Management ==================== */
 
-export interface McpTokenSummary {
-  id: string;
-  name: string;
-  hint: string;
-  scopes: McpScope[];
-  createdAt: string;
-  expiresAt: string;
-  lastUsedAt: string | null;
-  status: 'active' | 'expired' | 'revoked';
-}
-
 export interface McpTokenRequest {
   name: string;
   scopes: McpScope[];
@@ -167,14 +161,14 @@ export interface McpTokenRequest {
 /** Validates everything except the password, so a malformed request never costs an attempt or a PBKDF2 run. */
 export function parseMcpTokenRequest(body: Record<string, unknown>): McpTokenRequest {
   const name = typeof body.name === 'string' ? body.name.trim() : '';
-  if (!name || name.length > MAX_NAME_LENGTH) {
-    throw new McpTokenError(`請輸入名稱（最多 ${MAX_NAME_LENGTH} 個字）。`, 'INVALID_NAME', 400);
+  if (!name || name.length > MCP_TOKEN_NAME_MAX) {
+    throw new McpTokenError(`請輸入名稱（最多 ${MCP_TOKEN_NAME_MAX} 個字）。`, 'INVALID_NAME', 400);
   }
   const requested: unknown[] = Array.isArray(body.scopes) ? body.scopes : [];
   if (requested.length === 0 || requested.some((s) => !(MCP_SCOPES as readonly unknown[]).includes(s))) {
     throw new McpTokenError('請至少選擇一項有效的權限。', 'INVALID_SCOPES', 400);
   }
-  const expiresInDays = body.expiresInDays ?? DEFAULT_TTL_DAYS;
+  const expiresInDays = body.expiresInDays ?? MCP_DEFAULT_TTL_DAYS;
   if (!(MCP_TOKEN_TTL_DAYS as readonly unknown[]).includes(expiresInDays)) {
     throw new McpTokenError(`有效期只能是 ${MCP_TOKEN_TTL_DAYS.join('、')} 天。`, 'INVALID_EXPIRY', 400);
   }
