@@ -3754,7 +3754,10 @@ body.memo-sheet-open { overflow: hidden; }
 .md .md-task input { width: 17px; height: 17px; margin: 4px 0 0; flex: none; accent-color: var(--primary); }
 .md .md-task.done span { text-decoration: line-through; color: var(--text-secondary); }
 .md blockquote { margin: 0 0 8px; padding: 4px 12px; border-left: 3px solid var(--sep); color: var(--text-secondary); }
-.md hr { border: none; border-top: 0.5px solid var(--sep); margin: 12px 0; }
+.md hr { border: none; border-top: 1px solid var(--text-muted); opacity: 0.55; margin: 14px 0; }
+/* 折疊區塊內容縮排 18px／層，分隔線往左延伸成完整的一條 */
+.md hr.md-hr-d1 { margin-left: -18px; }
+.md hr.md-hr-d2 { margin-left: -36px; }
 .md code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.9em; background: var(--fill); padding: 1px 5px; border-radius: 5px; }
 .md a { color: var(--primary); }
 .md details { margin: 2px 0 6px; }
@@ -3765,6 +3768,20 @@ body.memo-sheet-open { overflow: hidden; }
 .md .md-h2 { font-size: 16px; }
 .md .md-h3 { font-size: 15px; }
 .md .md-fold-body { padding-left: 18px; }
+
+/* v2.66.0 Memo 表格：右側「+」加欄、下方「+」加列 */
+.md .md-table-wrap { display: grid; grid-template-columns: minmax(0, max-content) auto; width: fit-content; max-width: 100%; margin: 0 0 10px; }
+.md .md-table-scroll { overflow-x: auto; min-width: 0; -webkit-overflow-scrolling: touch; }
+.md .md-table { border-collapse: collapse; font-size: 14px; line-height: 1.5; }
+.md .md-table th, .md .md-table td { border: 1px solid var(--sep); padding: 5px 10px; min-width: 56px; height: 1.5em; text-align: left; vertical-align: top; overflow-wrap: normal; word-break: keep-all; }
+.md .md-table th { background: var(--fill); font-weight: 700; }
+.md .md-table .md-al-center { text-align: center; }
+.md .md-table .md-al-right { text-align: right; font-variant-numeric: tabular-nums; }
+.md .md-table-wrap[data-table-line] td, .md .md-table-wrap[data-table-line] th { cursor: text; }
+.md .md-table-add { border: 1px dashed var(--sep); background: transparent; color: var(--text-muted); font: inherit; font-size: 16px; font-weight: 700; line-height: 1; padding: 0; cursor: pointer; border-radius: 6px; }
+.md .md-table-add:hover, .md .md-table-add:focus-visible { color: var(--primary); border-color: var(--primary); background: var(--fill); }
+.md .md-table-add-col { grid-column: 2; grid-row: 1; width: 26px; margin-left: 4px; }
+.md .md-table-add-row { grid-column: 1; grid-row: 2; height: 26px; margin-top: 4px; }
 
 /* v2.9.0 共同帳本 Memo */
 .memo-ledger-filter { margin: 0 0 8px; flex-wrap: wrap; }

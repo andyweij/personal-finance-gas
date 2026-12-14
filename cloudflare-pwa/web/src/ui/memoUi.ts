@@ -11,7 +11,18 @@ import {
   memoCopyText,
   memoDisplayTitle,
 } from '../../../shared/memo';
-import { continueListOnEnter, indentLines, renderMemoMarkdown, toggleTaskAt } from '../../../shared/memoMarkdown';
+import {
+  addTableColumn,
+  addTableRow,
+  continueListOnEnter,
+  indentLines,
+  insertHorizontalRule,
+  insertTableTemplate,
+  moveMemoItem,
+  renderMemoMarkdown,
+  tableCellCaret,
+  toggleTaskAt,
+} from '../../../shared/memoMarkdown';
 import { DEFAULT_LEDGER_ID } from '../../../shared/constants';
 import type { CashFlowLog, Ledger, Memo, MemoColor } from '../../../shared/types';
 import { copyTextToClipboard, downloadTextFile, el, escapeHtml, fmtMoney, showToast } from './helpers';
@@ -502,9 +513,23 @@ function toolbarAction(action: string): void {
       return linePrefix('1. ');
     case 'task':
       return linePrefix('- [ ] ');
+    case 'hr': {
+      const r = insertHorizontalRule(value, a);
+      return applyEdit(ta, r.value, r.caret);
+    }
+    case 'table': {
+      const r = insertTableTemplate(value, a);
+      return applyEdit(ta, r.value, r.caret, r.selEnd);
+    }
     case 'bold': {
       const sel = value.slice(a, b) || '粗體';
       return applyEdit(ta, `${value.slice(0, a)}**${sel}**${value.slice(b)}`, a + 2, a + 2 + sel.length);
+    }
+    case 'up':
+    case 'down': {
+      const r = moveMemoItem(value, a, action);
+      if (r) applyEdit(ta, r.value, r.caret);
+      return;
     }
     case 'indent':
     case 'outdent': {
@@ -651,6 +676,10 @@ function bindSheetOnce(): void {
         e.preventDefault();
         applyEdit(body, r.value, r.caret);
       }
+    } else if (e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      // v2.66.0: Alt + ↑／↓ 和上一個／下一個項目互換
+      e.preventDefault();
+      toolbarAction(e.key === 'ArrowUp' ? 'up' : 'down');
     } else if (e.key === 'Tab') {
       e.preventDefault();
       toolbarAction(e.shiftKey ? 'outdent' : 'indent');
@@ -684,6 +713,34 @@ function bindSheetOnce(): void {
     scheduleSave(TASK_SAVE_DELAY_MS, true);
   });
   view.addEventListener('click', (e) => {
+    const target = e.target as HTMLElement;
+    // v2.66.0: 表格右側「+」加一欄、下方「+」加一列；點儲存格直接進入編輯並把游標放在那一格
+    const add = target.closest<HTMLButtonElement>('button[data-table-add]');
+    if (add) {
+      if (!sheet || sheet.readOnly) return;
+      const start = Number(add.dataset.tableLine);
+      const kind = add.dataset.tableAdd;
+      sheet.draft.body = kind === 'col' ? addTableColumn(sheet.draft.body, start) : addTableRow(sheet.draft.body, start);
+      sheet.taskLines = null;
+      renderSheet();
+      updateCounter();
+      scheduleSave();
+      // 重新渲染後把焦點放回同一顆按鈕，連按幾下也不用重新找位置
+      view.querySelector<HTMLButtonElement>(`button[data-table-add="${kind}"][data-table-line="${start}"]`)?.focus();
+      return;
+    }
+    const cell = target.closest<HTMLElement>('[data-cell]');
+    if (cell && !target.closest('a') && sheet && !sheet.readOnly) {
+      const [line, col] = cell.dataset.cell!.split(':').map(Number);
+      const caret = tableCellCaret(sheet.draft.body, line, col);
+      sheet.editing = true;
+      sheet.pickerOpen = false;
+      renderSheet();
+      const ta = el<HTMLTextAreaElement>('memoBodyInput');
+      ta.focus();
+      ta.setSelectionRange(caret, caret);
+      return;
+    }
     const summary = (e.target as HTMLElement).closest('summary');
     const details = summary?.parentElement;
     if (!summary || !details || !sheet || (e.target as HTMLElement).closest('a')) return;

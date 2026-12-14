@@ -3,13 +3,20 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  addTableColumn,
+  addTableRow,
   continueListOnEnter,
+  insertHorizontalRule,
+  insertTableTemplate,
+  moveMemoItem,
+  tableCellCaret,
   indentLines,
   renderMemoInline,
   renderMemoMarkdown,
   safeMemoUrl,
   toggleTaskAt,
 } from '../shared/memoMarkdown';
+import { memoDisplayTitle, memoPreviewLines } from '../shared/memo';
 
 const md = (s: string, opts = {}) => renderMemoMarkdown(s, opts);
 
@@ -124,5 +131,152 @@ describe('Memo 編輯輔助', () => {
   it('縮排與取消縮排', () => {
     expect(indentLines('- a\n- b', 0, 0, false)).toEqual({ value: '  - a\n- b', caret: 2, selEnd: 2 });
     expect(indentLines('  - a\n  - b', 0, 9, true).value).toBe('- a\n- b');
+  });
+});
+
+describe('v2.66.0 分隔線', () => {
+  it('接受 ---、***、___ 與中間有空白的寫法；折疊區塊內的分隔線帶層級 class', () => {
+    expect(md('a\n___\nb')).toBe('<p>a</p><hr><p>b</p>');
+    expect(md('- - -')).toBe('<hr>');
+    expect(md('## A\nx\n---\n### B\n***')).toContain('<hr class="md-hr-d1">');
+    expect(md('## A\n### B\n***')).toContain('<hr class="md-hr-d2">');
+  });
+
+  it('分隔線不會被清單延續，也不會當成標題或摘要', () => {
+    expect(continueListOnEnter('- - -', 5)).toBeNull();
+    expect(memoDisplayTitle({ title: '', body: '---\n內容' })).toBe('內容');
+  });
+
+  it('快捷列插入獨立一行的 ---', () => {
+    expect(insertHorizontalRule('abc', 3)).toEqual({ value: 'abc\n---\n', caret: 8 });
+    expect(insertHorizontalRule('abc\n\nxyz', 4)).toEqual({ value: 'abc\n---\nxyz', caret: 8 });
+  });
+});
+
+describe('v2.66.0 表格', () => {
+  const src = '| 品項 | 金額 |\n| :--- | ---: |\n| 住宿 | 24,000 |';
+
+  it('有分隔列時第一列是表頭，對齊方式、儲存格行號與加欄／加列按鈕', () => {
+    const html = md(src);
+    expect(html).toContain('<thead><tr><th class="md-al-left" data-cell="0:0">品項</th><th class="md-al-right" data-cell="0:1">金額</th></tr></thead>');
+    expect(html).toContain('<td class="md-al-right" data-cell="2:1">24,000</td>');
+    expect(html).toContain('data-table-add="col" data-table-line="0"');
+    expect(html).toContain('data-table-add="row" data-table-line="0"');
+  });
+
+  it('唯讀時沒有「+」；沒有分隔列時全部是內容列；欄數不足補空格', () => {
+    const ro = md(src, { interactiveTasks: false });
+    expect(ro).not.toContain('data-table-add');
+    const html = md('| a | b |\n| c |');
+    expect(html).not.toContain('<thead>');
+    expect(html).toContain('<td data-cell="1:1"></td>');
+  });
+
+  it('儲存格內套用行內語法並跳脫 HTML，\\| 是文字', () => {
+    const html = md('| **粗** | <img onerror=x> | a\\|b |');
+    expect(html).toContain('<strong>粗</strong>');
+    expect(html).toContain('&lt;img onerror=x&gt;');
+    expect(html).not.toContain('<img');
+    expect(html).toContain('>a|b<');
+  });
+
+  it('表格前後的段落與清單正確結束', () => {
+    expect(md('前言\n| a |\n後記')).toMatch(/^<p>前言<\/p><div class="md-table-wrap".*<\/div><p>後記<\/p>$/);
+    expect(md('- x\n| a |')).toMatch(/^<ul><li>x<\/li><\/ul><div class="md-table-wrap"/);
+  });
+
+  it('addTableRow 在表格最後加空白列；addTableColumn 每列補一欄、分隔列補 ---', () => {
+    const body = `前言\n${src}\n後記`;
+    expect(addTableRow(body, 1)).toBe(`前言\n${src}\n|  |  |\n後記`);
+    expect(addTableColumn(body, 1)).toBe('前言\n| 品項 | 金額 |  |\n| :--- | ---: | --- |\n| 住宿 | 24,000 |  |\n後記');
+    expect(addTableColumn('| a | b |\n| c |', 0)).toBe('| a | b |  |\n| c |  |  |');
+    // 行號不是表格開頭（內容已變動）時不改
+    expect(addTableRow(body, 2)).toBe(body);
+    expect(addTableRow(body, 0)).toBe(body);
+  });
+
+  it('tableCellCaret 指向儲存格內容結尾，空白格在 "| " 之後', () => {
+    const body = '標題\n| 品項 | 金額 |\n|  |  |';
+    expect(body.slice(0, tableCellCaret(body, 1, 1))).toBe('標題\n| 品項 | 金額');
+    expect(body.slice(0, tableCellCaret(body, 2, 1))).toBe('標題\n| 品項 | 金額 |\n|  | ');
+    expect(tableCellCaret(body, 1, 5)).toBe('標題\n| 品項 | 金額 |'.length);
+  });
+
+  it('快捷列插入範本並選取「項目」', () => {
+    const r = insertTableTemplate('abc', 3);
+    expect(r.value).toBe('abc\n| 項目 | 內容 |\n| --- | --- |\n|  |  |');
+    expect(r.value.slice(r.caret, r.selEnd)).toBe('項目');
+    expect(insertTableTemplate('', 0).value).toBe('| 項目 | 內容 |\n| --- | --- |\n|  |  |');
+    // 游標在一行中間也不會把那行切開
+    expect(insertTableTemplate('abc\nxyz', 1).value).toBe('abc\n| 項目 | 內容 |\n| --- | --- |\n|  |  |\nxyz');
+    expect(insertTableTemplate('abc\n\nxyz', 4).value).toBe('abc\n| 項目 | 內容 |\n| --- | --- |\n|  |  |\nxyz');
+  });
+
+  it('表格列行尾按 Enter 補一列；空白列按 Enter 結束表格', () => {
+    const v = '| a | b |\n| --- | --- |\n| 1 | 2 |';
+    const r = continueListOnEnter(v, v.length)!;
+    expect(r.value).toBe(`${v}\n|  |  |`);
+    expect(r.value.slice(0, r.caret)).toBe(`${v}\n| `);
+    const end = continueListOnEnter(r.value, r.value.length)!;
+    expect(end.value).toBe(`${v}\n`);
+    // 游標不在行尾時照一般換行
+    expect(continueListOnEnter(v, 3)).toBeNull();
+  });
+
+  it('列表摘要與標題把表格列變成文字、略過分隔列', () => {
+    const lines = memoPreviewLines({ title: 'T', body: src }, 3);
+    expect(lines).toEqual([
+      { kind: 'text', text: '品項 · 金額' },
+      { kind: 'text', text: '住宿 · 24,000' },
+    ]);
+    expect(memoDisplayTitle({ title: '', body: src })).toBe('品項 · 金額');
+  });
+});
+
+describe('v2.66.0 項目上移／下移', () => {
+  const up = (v: string, line: number) => {
+    const caret = v.split('\n').slice(0, line).join('\n').length + (line ? 1 : 0) + 3;
+    return moveMemoItem(v, caret, 'up');
+  };
+
+  it('編號清單只換內容，編號留在原位', () => {
+    expect(up('1. A\n2. B\n3. C', 1)!.value).toBe('1. B\n2. A\n3. C');
+    expect(moveMemoItem('1. A\n2. B\n3. C', 1, 'down')!.value).toBe('1. B\n2. A\n3. C');
+    expect(up('1、甲\n2、乙', 1)!.value).toBe('1、乙\n2、甲');
+  });
+
+  it('項目符號與待辦', () => {
+    expect(up('* 1\n* 2', 1)!.value).toBe('* 2\n* 1');
+    expect(up('- [x] a\n- [ ] b', 1)!.value).toBe('- [ ] b\n- [x] a');
+  });
+
+  it('游標跟著被移動的項目', () => {
+    const v = '1. A\n2. B';
+    const r = moveMemoItem(v, v.length, 'up')!;
+    expect(r.value.slice(0, r.caret)).toBe('1. B');
+    const d = moveMemoItem(v, 4, 'down')!;
+    expect(d.value.slice(0, d.caret)).toBe('1. B\n2. A');
+  });
+
+  it('子項目跟著父項目移動；只和同一層互換', () => {
+    const v = '- A\n  - a1\n- B\n  - b1';
+    expect(up(v, 2)!.value).toBe('- B\n  - b1\n- A\n  - a1');
+    expect(moveMemoItem(v, 0, 'down')!.value).toBe('- B\n  - b1\n- A\n  - a1');
+    // 子項目在第一個時不能往上跳出父項目
+    expect(up(v, 1)).toBeNull();
+    expect(up('- A\n  - a1\n  - a2', 2)!.value).toBe('- A\n  - a2\n  - a1');
+  });
+
+  it('碰到空行、清單第一項或最後一項時不動', () => {
+    expect(up('- A\n\n- B', 2)).toBeNull();
+    expect(moveMemoItem('- A\n- B', 0, 'up')).toBeNull();
+    expect(moveMemoItem('- A\n- B', 5, 'down')).toBeNull();
+  });
+
+  it('表格列互換，但不跨過分隔列；一般文字整行互換', () => {
+    const t = '| h |\n| --- |\n| 1 |\n| 2 |';
+    expect(moveMemoItem(t, t.length, 'up')!.value).toBe('| h |\n| --- |\n| 2 |\n| 1 |');
+    expect(moveMemoItem(t, t.indexOf('| 1'), 'up')).toBeNull();
+    expect(moveMemoItem('甲\n乙', 3, 'up')!.value).toBe('乙\n甲');
   });
 });

@@ -1843,6 +1843,33 @@ try {
     await page.waitForTimeout(200);
     check('memo: 📋 in the sheet header copies the memo', (await page.evaluate(() => window.__copied.length)) === 2
       && (await page.evaluate(() => window.__copied.at(-1))) === copiedFromCard);
+    // v2.66.0: Alt+↑ 互換項目、快捷列插入表格與分隔線、預覽中表格右側／下方「+」、點儲存格進入編輯
+    await page.click('#memoEditBtn');
+    await page.waitForTimeout(200);
+    await page.focus('#memoBodyInput');
+    await page.evaluate(() => { const ta = document.getElementById('memoBodyInput'); ta.setSelectionRange(ta.value.length, ta.value.length); });
+    await page.keyboard.press('Alt+ArrowUp');
+    check('memo: Alt+↑ swaps the item with the one above', (await page.inputValue('#memoBodyInput')) === '- [ ] 雞蛋\n- [x] 牛奶');
+    await page.click('#memoToolbar [data-md="down"]');
+    check('memo: ↓ swaps it back', (await page.inputValue('#memoBodyInput')) === '- [x] 牛奶\n- [ ] 雞蛋');
+    await page.click('#memoToolbar [data-md="table"]');
+    await page.keyboard.type('品項');
+    await page.evaluate(() => { const ta = document.getElementById('memoBodyInput'); ta.setSelectionRange(ta.value.length, ta.value.length); });
+    await page.click('#memoToolbar [data-md="hr"]');
+    check('memo: toolbar inserts a table and a divider', (await page.inputValue('#memoBodyInput'))
+      === '- [x] 牛奶\n- [ ] 雞蛋\n| 品項 | 內容 |\n| --- | --- |\n|  |  |\n---\n');
+    await page.click('#memoEditBtn');
+    await page.waitForTimeout(200);
+    check('memo: view renders the table and divider', (await page.$$eval('#memoView .md-table th', (n) => n.length)) === 2
+      && (await page.$$eval('#memoView hr', (n) => n.length)) === 1);
+    await page.click('#memoView [data-table-add="col"]');
+    await page.click('#memoView [data-table-add="row"]');
+    check('memo: ＋ adds a column and a row', (await page.$$eval('#memoView .md-table th', (n) => n.length)) === 3
+      && (await page.$$eval('#memoView .md-table tbody tr', (n) => n.length)) === 2);
+    await page.click('#memoView .md-table tbody tr:last-child td:first-child');
+    await page.waitForTimeout(200);
+    await page.keyboard.type('牙膏');
+    check('memo: tapping a cell edits that cell', (await page.inputValue('#memoBodyInput')).includes('| 牙膏 |  |  |'));
     await page.click('#memoBackBtn');
     await page.waitForTimeout(400);
 

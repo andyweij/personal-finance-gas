@@ -3,6 +3,7 @@
  * 規格見 docs/SDD_memos.md。
  */
 import type { Memo, MemoColor } from './types';
+import { MEMO_HR_RE, splitTableRow } from './memoMarkdown';
 
 export const MEMO_TITLE_MAX = 80;
 export const MEMO_BODY_MAX = 20_000;
@@ -113,6 +114,12 @@ export function buildCashflowMemoIndex(memos: readonly Memo[] | undefined): Map<
 
 /** 去掉 Markdown 記號的一行文字 */
 export function stripMemoInline(line: string): string {
+  if (MEMO_HR_RE.test(line)) return '';
+  // v2.66.0: 表格列只留儲存格文字；分隔列（| --- |）變成空字串
+  if (/^\s*\|/.test(line)) {
+    const cells = splitTableRow(line).filter((c) => c && !/^:?-+:?$/.test(c));
+    return cells.map((c) => stripMemoInline(c.replace(/\\\|/g, '|'))).filter(Boolean).join(' · ');
+  }
   return line
     .replace(/^\s*#{1,6}\s+/, '')
     .replace(/\s+>\s*$/, '')
@@ -158,7 +165,7 @@ export function memoPreviewLines(memo: Pick<Memo, 'title' | 'body'>, max = 3): M
   const lines = memo.body.split('\n');
   for (let i = 0; i < lines.length && out.length < max; i++) {
     const raw = lines[i];
-    if (!raw.trim() || /^\s*(?:-{3,}|\*{3,})\s*$/.test(raw)) continue;
+    if (!raw.trim() || MEMO_HR_RE.test(raw)) continue;
     const task = raw.match(/^\s*[-*]\s+\[([ xX])\]\s+(.*)$/);
     if (task) {
       out.push({ kind: 'task', text: stripMemoInline(task[2]), done: task[1] !== ' ', lineIndex: i });
