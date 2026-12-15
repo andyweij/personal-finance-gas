@@ -277,6 +277,16 @@ export type MemoColor = '' | 'yellow' | 'green' | 'blue' | 'pink' | 'gray';
 - **自動儲存**：停止輸入 800ms 後寫入 IndexedDB 與同步佇列；離開頁面時立即存。不需要「儲存」按鈕。
 - 標題欄位可留空。
 
+### 6.3.1 檢視畫面直接編輯（`v2.68.0`）
+目標是平常不用進「編輯」也不用懂 Markdown。底層仍存 Markdown，所以同步、衝突合併、XSS 規則都不變。
+- 渲染：`renderMemoMarkdown(..., { editableItems: true })`（非唯讀時）。清單項目帶 `data-line`，文字包在 `.md-li-text`；待辦的勾選框（`.md-task-box`）和文字分開，**點勾選框是勾選，點文字是編輯**。表格儲存格沿用 `data-cell`。
+- 點項目文字或儲存格 → 就地換成單行 `<input>`（字級 16px，避免 iOS 放大），內容是那一項的 Markdown 原文（不含 `- `、`1. `、`[ ]` 前綴）。用一般 input 是為了中文輸入法穩定（不用 `contenteditable`）。
+- 清單：Enter 存檔並在這一項（含子項目）後面新增同層項目（`insertListItemAfter`，編號 +1、待辦未勾選），新項目直接進入輸入；空白項目 Enter → 刪掉並結束；空白項目倒退鍵 → 刪掉並編輯上一項；Esc 取消（新增的空白項目一併刪掉）。
+- 表格：Enter 到下一列同一欄、Tab／Shift+Tab 到下一格／上一格（`adjacentTableCell`，略過分隔列）；超出表格就結束。`|` 自動跳脫（`setTableCellText`）。
+- 失焦、切換到編輯模式、離開 Memo 時自動存檔。每次寫入是一步復原（§5.7）。
+- 從輸入框直接點別的項目時，blur 會先重新渲染畫面，點擊位置用 `elementFromPoint` 找回新畫面上的元素。
+- 唯讀（viewer）不渲染 `data-line`，也不能就地編輯。
+
 ### 6.4 衝突處理
 memo 內文很長，現有「逐欄差異」視窗不好用，memo 衝突時改用專屬選項：
 1. **保留兩份**（預設）：自己的版本另存為新 memo「（衝突副本）原標題」，伺服器版本保留不動。
@@ -362,6 +372,7 @@ memo 內文很長，現有「逐欄差異」視窗不好用，memo 衝突時改�
 | 測試檔 | 內容 |
 | :--- | :--- |
 | `tests/memo-history.test.ts` | `v2.67.0` 復原／重做的步驟、打字合併、上限與清空重做；`parseMemoNumber` |
+| `tests/memo-markdown.test.ts`（`v2.68.0`） | `editableItems` 輸出、清單項目與儲存格的讀寫、新增下一項、下一格 |
 | `tests/memo-markdown.test.ts` | 每個語法的輸出、折疊範圍與預設收合、巢狀清單、`1、` 中文頓號、XSS 案例（§5.2）、`toggleTaskAt` 只改目標行、清單延續；`v2.66.0` 分隔線、表格（加欄／加列、儲存格游標、Enter 延續、摘要）、項目上移／下移 |
 | `tests/memos-sync.test.ts` | upsert／delete／樂觀鎖衝突、20KB 上限、連結 id 正規化（去重、最多 20）、未遷移 D1 的 `optionalTable` 行為、匯出入、反查 `memosForCashflow` |
 | `tests/shared-memos.test.ts` | 共同帳本 memo 同步與編輯者名稱、editor 可寫、viewer 被拒、連結限同帳本、成員無法碰觸擁有者私人 memo、撤銷後清除快取、`mergeTaskToggles`、兩台裝置的自動合併與「保留兩份」 |

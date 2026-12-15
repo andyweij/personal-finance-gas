@@ -14,6 +14,11 @@ export interface MemoRenderOptions {
   toggledFolds?: ReadonlySet<number>;
   /** 待辦勾選框是否可以點（唯讀檢視時傳 false） */
   interactiveTasks?: boolean;
+  /**
+   * v2.68.0: 檢視畫面可以直接編輯清單項目（Memo 頁、非唯讀時傳 true）。
+   * 每個項目帶 `data-line`，文字包在 `.md-li-text`；待辦的勾選框和文字分開，點文字是編輯、點勾選框是勾選。
+   */
+  editableItems?: boolean;
 }
 
 const MAX_LIST_DEPTH = 4;
@@ -106,6 +111,7 @@ interface OpenList {
 export function renderMemoMarkdown(src: string, opts: MemoRenderOptions = {}): string {
   const toggled = opts.toggledFolds ?? new Set<number>();
   const interactive = opts.interactiveTasks !== false;
+  const editable = opts.editableItems === true;
   const lines = src.replace(/\r\n?/g, '\n').split('\n');
   let skipUntil = 0; // 表格一次吃掉多行
   const out: string[] = [];
@@ -195,6 +201,20 @@ export function renderMemoMarkdown(src: string, opts: MemoRenderOptions = {}): s
         lists.push({ tag, depth });
       }
       const task = !ordered ? list[3].match(TASK_RE) : null;
+      if (editable) {
+        const attr = ` data-line="${lineIndex}"`;
+        if (task) {
+          const done = task[1] !== ' ';
+          out.push(
+            `<li class="md-task${done ? ' done' : ''}"${attr}><div class="md-task-row"><label class="md-task-box">` +
+              `<input type="checkbox" data-task-line="${lineIndex}"${done ? ' checked' : ''}${interactive ? '' : ' disabled'}` +
+              ` aria-label="${escapeMemoHtml(task[2])}"></label><span class="md-li-text">${renderMemoInline(task[2])}</span></div>`
+          );
+        } else {
+          out.push(`<li${attr}><span class="md-li-text">${renderMemoInline(list[3])}</span>`);
+        }
+        return;
+      }
       if (task) {
         const done = task[1] !== ' ';
         out.push(
@@ -537,6 +557,111 @@ export function moveMemoItem(value: string, caret: number, direction: 'up' | 'do
   const newLine = movingBlock[rel];
   const col = Math.max(0, Math.min(newLine.length, colInLine + markerDelta));
   return { value: next.join('\n'), caret: lineOffset(next, newStart + rel) + col };
+}
+
+
+// ---------------------------------------------------------------- 檢視畫面直接編輯（v2.68.0）
+
+/** 清單項目行：前綴（縮排＋符號＋待辦框）與內容 */
+const ITEM_PARTS_RE = /^(\s*(?:[-*]\s+|\d+\.\s+|\d+、\s*)(?:\[[ xX]\]\s+)?)(.*)$/;
+
+function itemParts(line: string | undefined): { prefix: string; text: string } | null {
+  if (line === undefined || MEMO_HR_RE.test(line)) return null;
+  const m = line.match(ITEM_PARTS_RE);
+  return m ? { prefix: m[1], text: m[2] } : null;
+}
+
+function singleLine(text: string): string {
+  return text.replace(/\r?\n/g, ' ');
+}
+
+/** 第 line 行清單項目的文字（不含前綴）；不是清單項目時回傳 null */
+export function getListItemText(src: string, line: number): string | null {
+  return itemParts(src.split('\n')[line])?.text ?? null;
+}
+
+/** 改第 line 行清單項目的文字，前綴（符號、編號、勾選狀態）不變 */
+export function setListItemText(src: string, line: number, text: string): string {
+  const lines = src.split('\n');
+  const parts = itemParts(lines[line]);
+  if (!parts) return src;
+  lines[line] = parts.prefix + singleLine(text);
+  return lines.join('\n');
+}
+
+/**
+ * 在第 line 行的項目（含子項目）後面插入同一層的新項目：項目符號相同、編號 +1、待辦變成未勾選。
+ * 回傳新內容與新項目的行號；不是清單項目時回傳 null。
+ */
+export function insertListItemAfter(src: string, line: number, text = ''): { value: string; line: number } | null {
+  const lines = src.split('\n');
+  const parts = itemParts(lines[line]);
+  if (!parts) return null;
+  const m = parts.prefix.match(/^(\s*)(?:([-*])\s+|(\d+)\.\s+|(\d+)、\s*)(\[[ xX]\]\s+)?$/)!;
+  const [, indent, bullet, dotNum, commaNum, task] = m;
+  const marker = bullet ? `${bullet} ` : dotNum !== undefined ? `${parseInt(dotNum, 10) + 1}. ` : `${parseInt(commaNum, 10) + 1}、`;
+  const at = itemBlockEnd(lines, line);
+  lines.splice(at, 0, `${indent}${marker}${task ? '[ ] ' : ''}${singleLine(text)}`);
+  return { value: lines.join('\n'), line: at };
+}
+
+/** 刪掉第 line 行（檢視畫面清空項目後按 Enter 或倒退鍵） */
+export function removeMemoLine(src: string, line: number): string {
+  const lines = src.split('\n');
+  if (line < 0 || line >= lines.length) return src;
+  lines.splice(line, 1);
+  return lines.join('\n');
+}
+
+/** 第 line 行第 col 格的文字（`\|` 還原成 `|`）；不是表格列時回傳 null */
+export function getTableCellText(src: string, line: number, col: number): string | null {
+  const row = src.split('\n')[line];
+  if (row === undefined || !TABLE_ROW_RE.test(row) || isTableSeparator(row)) return null;
+  return (splitTableRow(row)[col] ?? '').replace(/\\\|/g, '|');
+}
+
+/** 改第 line 行第 col 格的文字；`|` 自動跳脫成 `\|`，欄數不足時補齊 */
+export function setTableCellText(src: string, line: number, col: number, text: string): string {
+  const lines = src.split('\n');
+  const row = lines[line];
+  if (row === undefined || !TABLE_ROW_RE.test(row) || isTableSeparator(row) || col < 0) return src;
+  let start = line;
+  while (start > 0 && TABLE_ROW_RE.test(lines[start - 1])) start--;
+  const cols = Math.max(col + 1, tableColumnCount(lines, start, tableEnd(lines, start)));
+  const cells = splitTableRow(row);
+  while (cells.length < cols) cells.push('');
+  cells[col] = singleLine(text).trim().replace(/\\?\|/g, '\\|');
+  lines[line] = formatTableRow(row.match(/^\s*/)![0], cells);
+  return lines.join('\n');
+}
+
+/**
+ * 表格裡的下一格：'next' 往右（到行尾換下一列第一格）、'prev' 往左、'down' 同一欄的下一列。
+ * 略過分隔列；超出表格時回傳 null。
+ */
+export function adjacentTableCell(
+  src: string,
+  line: number,
+  col: number,
+  dir: 'next' | 'prev' | 'down'
+): { line: number; col: number } | null {
+  const lines = src.split('\n');
+  if (!TABLE_ROW_RE.test(lines[line] ?? '')) return null;
+  let start = line;
+  while (start > 0 && TABLE_ROW_RE.test(lines[start - 1])) start--;
+  const end = tableEnd(lines, start);
+  const cols = tableColumnCount(lines, start, end);
+  const rows: number[] = [];
+  for (let i = start; i < end; i++) if (!isTableSeparator(lines[i])) rows.push(i);
+  const r = rows.indexOf(line);
+  if (r === -1) return null;
+  if (dir === 'down') return r + 1 < rows.length ? { line: rows[r + 1], col } : null;
+  if (dir === 'next') {
+    if (col + 1 < cols) return { line, col: col + 1 };
+    return r + 1 < rows.length ? { line: rows[r + 1], col: 0 } : null;
+  }
+  if (col > 0) return { line, col: col - 1 };
+  return r > 0 ? { line: rows[r - 1], col: cols - 1 } : null;
 }
 
 /** 切換第 lineIndex 行的待辦勾選；那一行不是待辦時原樣回傳 */

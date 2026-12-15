@@ -3,6 +3,13 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  adjacentTableCell,
+  getListItemText,
+  getTableCellText,
+  insertListItemAfter,
+  removeMemoLine,
+  setListItemText,
+  setTableCellText,
   addTableColumn,
   addTableRow,
   continueListOnEnter,
@@ -278,5 +285,54 @@ describe('v2.66.0 項目上移／下移', () => {
     expect(moveMemoItem(t, t.length, 'up')!.value).toBe('| h |\n| --- |\n| 2 |\n| 1 |');
     expect(moveMemoItem(t, t.indexOf('| 1'), 'up')).toBeNull();
     expect(moveMemoItem('甲\n乙', 3, 'up')!.value).toBe('乙\n甲');
+  });
+});
+
+describe('v2.68.0 檢視畫面直接編輯', () => {
+  it('editableItems：項目帶 data-line、文字包在 .md-li-text；待辦勾選框和文字分開', () => {
+    const html = md('- a\n- [x] b', { editableItems: true });
+    expect(html).toContain('<li data-line="0"><span class="md-li-text">a</span>');
+    expect(html).toContain('<li class="md-task done" data-line="1"><div class="md-task-row"><label class="md-task-box"><input type="checkbox" data-task-line="1" checked aria-label="b"></label><span class="md-li-text">b</span></div>');
+    // 沒開時輸出不變
+    expect(md('- a')).toBe('<ul><li>a</li></ul>');
+  });
+
+  it('讀寫清單項目文字，前綴與勾選狀態不變', () => {
+    const src = '前言\n  1. 一\n- [x] 完成';
+    expect(getListItemText(src, 1)).toBe('一');
+    expect(getListItemText(src, 0)).toBeNull();
+    expect(getListItemText('- - -', 0)).toBeNull();
+    expect(setListItemText(src, 1, '壹\n貳')).toBe('前言\n  1. 壹 貳\n- [x] 完成');
+    expect(setListItemText(src, 2, '改')).toBe('前言\n  1. 一\n- [x] 改');
+    expect(setListItemText(src, 0, 'x')).toBe(src);
+  });
+
+  it('新增下一項：放在子項目之後，編號 +1、待辦未勾選', () => {
+    expect(insertListItemAfter('1. A\n2. B', 0)).toEqual({ value: '1. A\n2. \n2. B', line: 1 });
+    expect(insertListItemAfter('- [x] A\n  - a1\n- B', 0, '新')).toEqual({ value: '- [x] A\n  - a1\n- [ ] 新\n- B', line: 2 });
+    expect(insertListItemAfter('3、甲', 0)!.value).toBe('3、甲\n4、');
+    expect(insertListItemAfter('文字', 0)).toBeNull();
+    expect(removeMemoLine('a\nb\nc', 1)).toBe('a\nc');
+  });
+
+  it('讀寫儲存格：| 自動跳脫、欄數補齊，分隔列不能改', () => {
+    const t = '| a | b |\n| --- | --- |\n| 1 |';
+    expect(getTableCellText(t, 0, 1)).toBe('b');
+    expect(getTableCellText(t, 1, 0)).toBeNull();
+    expect(getTableCellText('| a\\|b |', 0, 0)).toBe('a|b');
+    expect(setTableCellText(t, 2, 1, 'x|y')).toBe('| a | b |\n| --- | --- |\n| 1 | x\\|y |');
+    expect(setTableCellText(t, 1, 0, 'x')).toBe(t);
+    // 寫回去再讀出來一樣
+    expect(getTableCellText(setTableCellText(t, 2, 0, 'p|q'), 2, 0)).toBe('p|q');
+  });
+
+  it('下一格：往右換列、往左、往下，略過分隔列', () => {
+    const t = '| a | b |\n| --- | --- |\n| 1 | 2 |';
+    expect(adjacentTableCell(t, 0, 0, 'next')).toEqual({ line: 0, col: 1 });
+    expect(adjacentTableCell(t, 0, 1, 'next')).toEqual({ line: 2, col: 0 });
+    expect(adjacentTableCell(t, 2, 1, 'next')).toBeNull();
+    expect(adjacentTableCell(t, 2, 0, 'prev')).toEqual({ line: 0, col: 1 });
+    expect(adjacentTableCell(t, 0, 1, 'down')).toEqual({ line: 2, col: 1 });
+    expect(adjacentTableCell(t, 2, 1, 'down')).toBeNull();
   });
 });
