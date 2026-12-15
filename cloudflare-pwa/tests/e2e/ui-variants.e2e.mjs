@@ -1858,6 +1858,25 @@ try {
     await page.click('#memoToolbar [data-md="hr"]');
     check('memo: toolbar inserts a table and a divider', (await page.inputValue('#memoBodyInput'))
       === '- [x] 牛奶\n- [ ] 雞蛋\n| 品項 | 內容 |\n| --- | --- |\n|  |  |\n---\n');
+    // v2.69.0: 選取文字後貼上網址自動變成連結；🔗 把選取文字包起來、選取網址位置；復原回到原狀
+    await page.evaluate(() => { const ta = document.getElementById('memoBodyInput'); ta.setSelectionRange(2, 2); });
+    const bodyBeforeLink = await page.inputValue('#memoBodyInput');
+    await page.evaluate(() => {
+      const ta = document.getElementById('memoBodyInput');
+      ta.setSelectionRange(6, 8); // 牛奶
+      const data = new DataTransfer();
+      data.setData('text/plain', 'https://example.com/milk');
+      ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    check('memo: pasting a URL over selected text makes a link', (await page.inputValue('#memoBodyInput')).startsWith('- [x] [牛奶](https://example.com/milk)\n'));
+    await page.click('#memoUndoTool');
+    await page.evaluate(() => { const ta = document.getElementById('memoBodyInput'); ta.setSelectionRange(15, 17); }); // 雞蛋
+    await page.click('#memoToolbar [data-md="link"]');
+    const linkSel = await page.evaluate(() => { const ta = document.getElementById('memoBodyInput'); return ta.value.slice(ta.selectionStart, ta.selectionEnd); });
+    check('memo: 🔗 wraps the selection and selects the URL', (await page.inputValue('#memoBodyInput')).includes('- [ ] [雞蛋](https://)\n') && linkSel === 'https://');
+    await page.click('#memoUndoTool');
+    check('memo: link edits can be undone', (await page.inputValue('#memoBodyInput')) === bodyBeforeLink);
+    await page.evaluate(() => { const ta = document.getElementById('memoBodyInput'); ta.setSelectionRange(ta.value.length, ta.value.length); });
     await page.click('#memoEditBtn');
     await page.waitForTimeout(200);
     check('memo: view renders the table and divider', (await page.$$eval('#memoView .md-table th', (n) => n.length)) === 2
