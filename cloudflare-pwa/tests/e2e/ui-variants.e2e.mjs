@@ -1870,6 +1870,29 @@ try {
     await page.waitForTimeout(200);
     await page.keyboard.type('牙膏');
     check('memo: tapping a cell edits that cell', (await page.inputValue('#memoBodyInput')).includes('| 牙膏 |  |  |'));
+    // v2.67.0: 復原／重做（Ctrl+Z、快捷列 ↷）、🧮 計算機帶入游標位置、檢視模式「+」後標題列的 ↶
+    await page.keyboard.press('Control+z');
+    check('memo: Ctrl+Z undoes the typing', !(await page.inputValue('#memoBodyInput')).includes('牙膏'));
+    await page.click('#memoRedoTool');
+    check('memo: ↷ redoes it', (await page.inputValue('#memoBodyInput')).includes('| 牙膏 |  |  |'));
+    await page.evaluate(() => { const ta = document.getElementById('memoBodyInput'); ta.setSelectionRange(ta.value.length, ta.value.length); });
+    await page.click('#memoToolbar [data-md="calc"]');
+    await page.waitForTimeout(200);
+    check('memo: 🧮 opens the calculator targeting the memo', (await page.evaluate(() => document.getElementById('calcBackdrop')?.classList.contains('open')))
+      && (await page.textContent('#calcApplyBtn')) === '帶入「Memo」');
+    await page.keyboard.type('1200*2');
+    await page.click('#calcApplyBtn');
+    await page.waitForTimeout(200);
+    check('memo: calculator result is inserted at the caret', (await page.inputValue('#memoBodyInput')).endsWith('---\n2,400'));
+    await page.keyboard.press('Control+z');
+    check('memo: inserting the result can be undone', (await page.inputValue('#memoBodyInput')).endsWith('---\n'));
+    await page.click('#memoEditBtn');
+    await page.waitForTimeout(200);
+    const rowsBefore = await page.$$eval('#memoView .md-table tbody tr', (n) => n.length);
+    check('memo: ↶ shows in the header in view mode when there is something to undo', await isVisible(page, 'memoUndoBtn'));
+    await page.click('#memoView [data-table-add="row"]');
+    await page.click('#memoUndoBtn');
+    check('memo: ↶ in the header undoes ＋ in the view', (await page.$$eval('#memoView .md-table tbody tr', (n) => n.length)) === rowsBefore);
     await page.click('#memoBackBtn');
     await page.waitForTimeout(400);
 

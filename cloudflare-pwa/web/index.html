@@ -1250,6 +1250,7 @@
         </button>
         <span class="muted memo-save-status" id="memoSaveStatus" aria-live="polite"></span>
         <div class="memo-head-actions">
+          <button type="button" class="icon-btn sm" id="memoUndoBtn" aria-label="復原上一個動作" title="復原上一個動作" hidden>↶</button>
           <button type="button" class="icon-btn sm" id="memoQuickCopyBtn" aria-label="複製內容" title="複製內容">📋</button>
           <button type="button" class="icon-btn sm" id="memoPinBtn" aria-label="置頂" title="置頂" aria-pressed="false">📌</button>
           <button type="button" class="btn btn-tinted btn-sm" id="memoEditBtn">編輯</button>
@@ -1297,6 +1298,8 @@
         </div>
       </div>
       <div class="memo-toolbar" id="memoToolbar" role="toolbar" aria-label="格式">
+        <button type="button" data-md="undo" id="memoUndoTool" title="復原（Ctrl/⌘+Z）" aria-label="復原" disabled>↶</button>
+        <button type="button" data-md="redo" id="memoRedoTool" title="重做（Ctrl/⌘+Shift+Z）" aria-label="重做" disabled>↷</button>
         <button type="button" data-md="h2" title="標題">##</button>
         <button type="button" data-md="fold" title="預設收合的標題">▸##</button>
         <button type="button" data-md="ul" title="項目符號">•</button>
@@ -1304,6 +1307,7 @@
         <button type="button" data-md="task" title="待辦">☐</button>
         <button type="button" data-md="table" title="表格">▦</button>
         <button type="button" data-md="hr" title="分隔線">―</button>
+        <button type="button" data-md="calc" title="計算機：結果帶入游標位置" aria-label="計算機">🧮</button>
         <button type="button" data-md="bold" title="粗體"><b>B</b></button>
         <button type="button" data-md="up" title="和上一項互換（Alt+↑）" aria-label="上移">↑</button>
         <button type="button" data-md="down" title="和下一項互換（Alt+↓）" aria-label="下移">↓</button>

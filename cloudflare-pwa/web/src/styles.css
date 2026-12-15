@@ -3741,6 +3741,8 @@ body.memo-sheet-open { overflow: hidden; }
 .memo-counter.over { color: var(--danger); font-weight: 600; }
 .memo-toolbar { gap: 4px; padding: 6px 8px calc(env(safe-area-inset-bottom, 0px) + 6px); border-top: 0.5px solid var(--sep); background: var(--surface); overflow-x: auto; }
 .memo-toolbar button { flex: 1 0 auto; min-width: 40px; height: 38px; border: none; border-radius: 9px; background: var(--fill); color: var(--text); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+.memo-toolbar button:disabled { opacity: 0.35; cursor: default; }
+.memo-head-actions [hidden] { display: none; }
 
 /* Markdown 內容 */
 .md { font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
