@@ -3,6 +3,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  insertMemoLink,
+  linkOnPaste,
   adjacentTableCell,
   getListItemText,
   getTableCellText,
@@ -334,5 +336,37 @@ describe('v2.68.0 檢視畫面直接編輯', () => {
     expect(adjacentTableCell(t, 2, 0, 'prev')).toEqual({ line: 0, col: 1 });
     expect(adjacentTableCell(t, 0, 1, 'down')).toEqual({ line: 2, col: 1 });
     expect(adjacentTableCell(t, 2, 1, 'down')).toBeNull();
+  });
+});
+
+describe('v2.69.0 超連結', () => {
+  it('🔗 把選取的文字包起來並選取網址位置；沒選取時插入範本', () => {
+    const r = insertMemoLink('看官網', 1, 3);
+    expect(r.value).toBe('看[官網](https://)');
+    expect(r.value.slice(r.caret, r.selEnd)).toBe('https://');
+    const empty = insertMemoLink('ab', 1, 1);
+    expect(empty.value).toBe('a[連結文字](https://)b');
+  });
+
+  it('選取的是網址時，網址放進括號、選取「連結文字」', () => {
+    const r = insertMemoLink('x https://a.com/p y', 2, 17);
+    expect(r.value).toBe('x [連結文字](https://a.com/p) y');
+    expect(r.value.slice(r.caret, r.selEnd)).toBe('連結文字');
+  });
+
+  it('選取文字後貼上網址自動變成連結，渲染成安全的 <a>', () => {
+    const r = linkOnPaste('訂房網站', 0, 2, ' https://booking.example/x?a=1 ')!;
+    expect(r.value).toBe('[訂房](https://booking.example/x?a=1)網站');
+    expect(r.caret).toBe('[訂房](https://booking.example/x?a=1)'.length);
+    expect(md(r.value)).toContain('<a href="https://booking.example/x?a=1" target="_blank" rel="noopener noreferrer">訂房</a>');
+  });
+
+  it('不符合時照一般貼上：沒選取、貼的不是網址或不安全、選取跨行或本身是網址／連結', () => {
+    expect(linkOnPaste('abc', 1, 1, 'https://a.com')).toBeNull();
+    expect(linkOnPaste('abc', 0, 3, '一般文字')).toBeNull();
+    expect(linkOnPaste('abc', 0, 3, 'javascript:alert(1)')).toBeNull();
+    expect(linkOnPaste('a\nb', 0, 3, 'https://a.com')).toBeNull();
+    expect(linkOnPaste('https://old.com', 0, 15, 'https://a.com')).toBeNull();
+    expect(linkOnPaste('[x](https://o.com)', 0, 18, 'https://a.com')).toBeNull();
   });
 });

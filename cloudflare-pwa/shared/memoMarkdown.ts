@@ -664,6 +664,44 @@ export function adjacentTableCell(
   return r > 0 ? { line: rows[r - 1], col: cols - 1 } : null;
 }
 
+
+// ---------------------------------------------------------------- 超連結（v2.69.0）
+
+/**
+ * 快捷列 🔗：把選取的文字包成 `[文字](https://)` 並選取網址的位置，直接貼上網址就完成。
+ * 選取的是網址時反過來：`[連結文字](網址)`，選取「連結文字」讓使用者改。沒有選取時插入範本。
+ */
+export function insertMemoLink(value: string, selStart: number, selEnd: number): TextEdit & { selEnd: number } {
+  const selected = value.slice(selStart, selEnd);
+  const before = value.slice(0, selStart);
+  const after = value.slice(selEnd);
+  const url = safeMemoUrl(selected);
+  if (url && !/\s/.test(selected.trim())) {
+    const text = '連結文字';
+    return { value: `${before}[${text}](${selected.trim()})${after}`, caret: before.length + 1, selEnd: before.length + 1 + text.length };
+  }
+  const text = selected.replace(/\n/g, ' ') || '連結文字';
+  const head = `${before}[${text}](`;
+  const placeholder = 'https://';
+  return { value: `${head}${placeholder})${after}`, caret: head.length, selEnd: head.length + placeholder.length };
+}
+
+/**
+ * 選取一段文字後貼上網址：自動變成 `[選取的文字](網址)`。
+ * 沒有選取、選取的範圍跨行、選取的本身就是網址或連結、貼上的不是安全網址時回傳 null（照一般貼上）。
+ */
+export function linkOnPaste(value: string, selStart: number, selEnd: number, pasted: string): TextEdit | null {
+  if (selStart === selEnd) return null;
+  const selected = value.slice(selStart, selEnd);
+  const url = pasted.trim();
+  if (!selected.trim() || /\n/.test(selected) || /\s/.test(url)) return null;
+  if (safeMemoUrl(selected.trim()) || /\]\(|^\[/.test(selected)) return null;
+  const safe = safeMemoUrl(url);
+  if (!safe) return null;
+  const link = `[${selected}](${url})`;
+  return { value: value.slice(0, selStart) + link + value.slice(selEnd), caret: selStart + link.length };
+}
+
 /** 切換第 lineIndex 行的待辦勾選；那一行不是待辦時原樣回傳 */
 export function toggleTaskAt(src: string, lineIndex: number): string {
   const lines = src.split('\n');

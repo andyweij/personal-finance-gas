@@ -25,6 +25,8 @@ import {
   getListItemText,
   getTableCellText,
   insertListItemAfter,
+  insertMemoLink,
+  linkOnPaste,
   removeMemoLine,
   setListItemText,
   setTableCellText,
@@ -593,6 +595,10 @@ function toolbarAction(action: string): void {
       return stepHistory(action);
     case 'calc':
       return openMemoCalculator(ta);
+    case 'link': {
+      const r = insertMemoLink(value, a, b);
+      return applyEdit(ta, r.value, r.caret, r.selEnd);
+    }
     case 'h2':
       return linePrefix('## ');
     case 'fold':
@@ -668,6 +674,13 @@ function startInline(kind: InlineEdit['kind'], line: number, col = 0, created = 
   const state: InlineEdit = { kind, line, col, input, created, closed: false };
   inline = state;
   input.addEventListener('keydown', (e) => onInlineKeydown(e, state));
+  input.addEventListener('paste', (e) => {
+    const r = linkOnPaste(input.value, input.selectionStart ?? 0, input.selectionEnd ?? 0, e.clipboardData?.getData('text/plain') ?? '');
+    if (!r) return;
+    e.preventDefault();
+    input.value = r.value;
+    input.setSelectionRange(r.caret, r.caret);
+  });
   input.addEventListener('blur', () => {
     if (inline === state && !state.closed) endInline(state, true);
   });
@@ -919,6 +932,15 @@ function bindSheetOnce(): void {
     updateCounter();
     updateHistoryButtons();
     scheduleSave();
+  });
+  // v2.69.0: 選取文字後貼上網址，自動變成 [文字](網址)
+  body.addEventListener('paste', (e) => {
+    if (!sheet || sheet.readOnly) return;
+    const text = e.clipboardData?.getData('text/plain') ?? '';
+    const r = linkOnPaste(body.value, body.selectionStart, body.selectionEnd, text);
+    if (!r) return;
+    e.preventDefault();
+    applyEdit(body, r.value, r.caret);
   });
   // 點擊或方向鍵移動游標後，下一次打字算新的一步
   body.addEventListener('pointerdown', () => sheet?.history.breakCoalescing());

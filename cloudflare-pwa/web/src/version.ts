@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.68.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.69.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0043';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0043';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.69.0：Memo 更容易加超連結。先選取一段文字，直接貼上網址就會變成連結（例如選取「訂房網站」再貼上網址），編輯模式與檢視畫面就地編輯都可以用；快捷列也新增 🔗：選取文字後按下，會自動包成連結並選好網址的位置，貼上網址即可；選取的是網址時則會請你輸入連結文字。只接受 http、https 與 mailto 網址，加錯了可以用 ↶ 退回。不需要資料庫遷移。',
+
   'v2.68.0：Memo 可以在檢視畫面直接編輯清單與表格，不用進「編輯」看 Markdown 符號。點清單項目（•、1.、待辦）的文字就地出現輸入框，按 Enter 存檔並新增下一項（編號自動 +1、待辦是未勾選），在空白項目按 Enter 結束清單、按倒退鍵刪掉這一項並回到上一項，Esc 取消。點表格任一格就地輸入，Enter 到下一列同一欄、Tab／Shift+Tab 到下一格／上一格，輸入 | 會自動處理。點其他地方或離開 Memo 都會自動存檔，也可以用 ↶ 退回。注意：待辦現在要點勾選框才會勾選，點文字是編輯。共同帳本的僅檢視成員不能編輯。不需要資料庫遷移。',
 
   'v2.67.0：Memo 新增「復原／重做」與計算機。編輯時快捷列最前面有 ↶ 復原、↷ 重做，電腦也可以按 Ctrl/⌘+Z、Ctrl/⌘+Shift+Z（或 Ctrl+Y）；快捷列插入、清單自動延續、上移下移、表格等動作都能一步一步退回，連續打字會合併成一步。檢視時按了表格的「+」或勾選待辦，標題列會出現 ↶，點一下就退回。快捷列新增 🧮：開啟計算機，算完按「帶入「Memo」」，結果（含千分位，例如 2,400）會插在游標位置；先選取一個數字再開啟，可以「載入原值」接著算，並以結果取代選取的數字。復原紀錄只在這次開啟 Memo 期間有效。不需要資料庫遷移。',
