@@ -3741,6 +3741,8 @@ body.memo-sheet-open { overflow: hidden; }
 .memo-counter.over { color: var(--danger); font-weight: 600; }
 .memo-toolbar { gap: 4px; padding: 6px 8px calc(env(safe-area-inset-bottom, 0px) + 6px); border-top: 0.5px solid var(--sep); background: var(--surface); overflow-x: auto; }
 .memo-toolbar button { flex: 1 0 auto; min-width: 40px; height: 38px; border: none; border-radius: 9px; background: var(--fill); color: var(--text); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+.memo-toolbar button:disabled { opacity: 0.35; cursor: default; }
+.memo-head-actions [hidden] { display: none; }
 
 /* Markdown 內容 */
 .md { font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
@@ -3768,6 +3770,16 @@ body.memo-sheet-open { overflow: hidden; }
 .md .md-h2 { font-size: 16px; }
 .md .md-h3 { font-size: 15px; }
 .md .md-fold-body { padding-left: 18px; }
+
+/* v2.68.0 檢視畫面直接編輯：點清單項目或儲存格就地改 */
+.md .md-task-row { display: flex; gap: 4px; align-items: flex-start; }
+.md .md-task-box { display: flex; padding: 0 6px 6px 0; margin: 0; cursor: pointer; flex: none; }
+.md .md-task-row .md-li-text { flex: 1; min-width: 0; }
+.md li[data-line] > .md-li-text, .md li[data-line] .md-task-row > .md-li-text { cursor: text; border-radius: 4px; }
+.md li[data-line] > .md-li-text:empty, .md li[data-line] .md-task-row > .md-li-text:empty { display: inline-block; min-width: 3em; min-height: 1.4em; vertical-align: top; }
+.md .md-li-text.editing { display: block; }
+.md .md-inline-input { box-sizing: border-box; width: 100%; min-width: 80px; font: inherit; font-size: 16px; line-height: 1.4; color: var(--text); background: var(--fill); border: none; border-bottom: 2px solid var(--primary); border-radius: 6px 6px 2px 2px; padding: 2px 6px; outline: none; }
+.md .md-table td.editing, .md .md-table th.editing { padding: 2px 4px; }
 
 /* v2.66.0 Memo 表格：右側「+」加欄、下方「+」加列 */
 .md .md-table-wrap { display: grid; grid-template-columns: minmax(0, max-content) auto; width: fit-content; max-width: 100%; margin: 0 0 10px; }

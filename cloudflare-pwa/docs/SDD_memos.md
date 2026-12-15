@@ -245,6 +245,14 @@ export type MemoColor = '' | 'yellow' | 'green' | 'blue' | 'pink' | 'gray';
 - 不是清單：表格列和相鄰表格列互換（不跨過分隔列），一般文字整行互換。
 - 入口：快捷列 ↑／↓，鍵盤 Alt+↑／↓。
 
+### 5.7 復原／重做（`v2.67.0`）
+快捷列、清單延續、表格「+」等功能用程式改寫 textarea，瀏覽器內建的復原會失效，所以由 `shared/memoHistory.ts` 的 `MemoEditHistory` 統一記錄：
+- 每次修改「之前」記下 `{ value, selStart, selEnd }`。打字（`beforeinput`）同類且間隔 < 1 秒合併成一步；點擊或方向鍵移動游標、切換編輯／檢視後重新起算。快捷列動作、Enter 延續、表格「+」、勾選待辦、計算機帶入每次各一步。
+- 做了新修改就清空重做；最多 100 步；只保留在這次開啟期間（關閉 Memo 即清除），不同步。
+- 入口：編輯時快捷列 ↶／↷、Ctrl/⌘+Z、Ctrl/⌘+Shift+Z、Ctrl+Y；瀏覽器的 `historyUndo`／`historyRedo`（右鍵選單、iOS 搖一搖）也改走這份紀錄。檢視模式只要有可以退回的動作，標題列就顯示 ↶。
+- 復原後 `taskLines = null`（不再視為只勾選待辦的修改，衝突時改用一般的 memo 衝突選項），照一般修改自動儲存。
+- 唯讀（viewer）不顯示也不能使用。
+
 ---
 
 ## 6. 前端 UI/UX
@@ -263,10 +271,21 @@ export type MemoColor = '' | 'yellow' | 'green' | 'blue' | 'pink' | 'gray';
 
 ### 6.3 編輯頁
 - 開啟時預設是**預覽模式**；右上「編輯」切換為 textarea（新 memo 直接進入編輯模式且自動聚焦）。
-- **鍵盤上方快捷列**（`visualViewport` 跟隨鍵盤位置）：`#`、`##`、`-`、`1.`、`☐`、`▦` 表格、`―` 分隔線、`**B**`、`↑`／`↓` 和上下項目互換（§5.6）、縮排、取消縮排。
+- **鍵盤上方快捷列**（`visualViewport` 跟隨鍵盤位置）：`↶`／`↷` 復原與重做（§5.7）、`#`、`##`、`-`、`1.`、`☐`、`▦` 表格、`―` 分隔線、`🧮` 計算機、`**B**`、`↑`／`↓` 和上下項目互換（§5.6）、縮排、取消縮排。
+- **計算機（`v2.67.0`）**：快捷列 🧮 開啟共用的計算機（`calculatorUi.ts` 的 `openCalculatorWith`，自訂帶入目標），按「帶入「Memo」」把結果以千分位格式（`2,400`）插在開啟時的游標位置、或取代開啟時選取的文字；選取的文字是數字（可含千分位、`$`、`NT$`、`元`，`parseMemoNumber`）時可以「載入原值」。開啟前先讓 textarea 失焦，桌機鍵盤只輸入到計算機。帶入可以用 ↶ 退回。
 - **清單自動延續**：在 `- xxx`、`1. xxx`、`- [ ] xxx` 行尾按 Enter 自動補上下一個前綴（數字遞增）；在只有前綴的空行按 Enter 會移除前綴並結束清單。
 - **自動儲存**：停止輸入 800ms 後寫入 IndexedDB 與同步佇列；離開頁面時立即存。不需要「儲存」按鈕。
 - 標題欄位可留空。
+
+### 6.3.1 檢視畫面直接編輯（`v2.68.0`）
+目標是平常不用進「編輯」也不用懂 Markdown。底層仍存 Markdown，所以同步、衝突合併、XSS 規則都不變。
+- 渲染：`renderMemoMarkdown(..., { editableItems: true })`（非唯讀時）。清單項目帶 `data-line`，文字包在 `.md-li-text`；待辦的勾選框（`.md-task-box`）和文字分開，**點勾選框是勾選，點文字是編輯**。表格儲存格沿用 `data-cell`。
+- 點項目文字或儲存格 → 就地換成單行 `<input>`（字級 16px，避免 iOS 放大），內容是那一項的 Markdown 原文（不含 `- `、`1. `、`[ ]` 前綴）。用一般 input 是為了中文輸入法穩定（不用 `contenteditable`）。
+- 清單：Enter 存檔並在這一項（含子項目）後面新增同層項目（`insertListItemAfter`，編號 +1、待辦未勾選），新項目直接進入輸入；空白項目 Enter → 刪掉並結束；空白項目倒退鍵 → 刪掉並編輯上一項；Esc 取消（新增的空白項目一併刪掉）。
+- 表格：Enter 到下一列同一欄、Tab／Shift+Tab 到下一格／上一格（`adjacentTableCell`，略過分隔列）；超出表格就結束。`|` 自動跳脫（`setTableCellText`）。
+- 失焦、切換到編輯模式、離開 Memo 時自動存檔。每次寫入是一步復原（§5.7）。
+- 從輸入框直接點別的項目時，blur 會先重新渲染畫面，點擊位置用 `elementFromPoint` 找回新畫面上的元素。
+- 唯讀（viewer）不渲染 `data-line`，也不能就地編輯。
 
 ### 6.4 衝突處理
 memo 內文很長，現有「逐欄差異」視窗不好用，memo 衝突時改用專屬選項：
@@ -352,6 +371,8 @@ memo 內文很長，現有「逐欄差異」視窗不好用，memo 衝突時改�
 
 | 測試檔 | 內容 |
 | :--- | :--- |
+| `tests/memo-history.test.ts` | `v2.67.0` 復原／重做的步驟、打字合併、上限與清空重做；`parseMemoNumber` |
+| `tests/memo-markdown.test.ts`（`v2.68.0`） | `editableItems` 輸出、清單項目與儲存格的讀寫、新增下一項、下一格 |
 | `tests/memo-markdown.test.ts` | 每個語法的輸出、折疊範圍與預設收合、巢狀清單、`1、` 中文頓號、XSS 案例（§5.2）、`toggleTaskAt` 只改目標行、清單延續；`v2.66.0` 分隔線、表格（加欄／加列、儲存格游標、Enter 延續、摘要）、項目上移／下移 |
 | `tests/memos-sync.test.ts` | upsert／delete／樂觀鎖衝突、20KB 上限、連結 id 正規化（去重、最多 20）、未遷移 D1 的 `optionalTable` 行為、匯出入、反查 `memosForCashflow` |
 | `tests/shared-memos.test.ts` | 共同帳本 memo 同步與編輯者名稱、editor 可寫、viewer 被拒、連結限同帳本、成員無法碰觸擁有者私人 memo、撤銷後清除快取、`mergeTaskToggles`、兩台裝置的自動合併與「保留兩份」 |

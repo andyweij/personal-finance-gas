@@ -7,6 +7,7 @@
  */
 import {
   MEMO_BODY_MAX,
+  parseMemoNumber,
   liveMemos,
   memoCopyText,
   memoDisplayTitle,
@@ -20,9 +21,17 @@ import {
   insertTableTemplate,
   moveMemoItem,
   renderMemoMarkdown,
-  tableCellCaret,
+  adjacentTableCell,
+  getListItemText,
+  getTableCellText,
+  insertListItemAfter,
+  removeMemoLine,
+  setListItemText,
+  setTableCellText,
   toggleTaskAt,
 } from '../../../shared/memoMarkdown';
+import { openCalculatorWith } from './calculatorUi';
+import { MemoEditHistory, type MemoHistoryState } from '../../../shared/memoHistory';
 import { DEFAULT_LEDGER_ID } from '../../../shared/constants';
 import type { CashFlowLog, Ledger, Memo, MemoColor } from '../../../shared/types';
 import { copyTextToClipboard, downloadTextFile, el, escapeHtml, fmtMoney, showToast } from './helpers';
@@ -185,6 +194,8 @@ interface SheetState {
   copyOpen: boolean;
   /** 上次存檔後只切換了這些待辦行；有其他修改時為 null（衝突時用來自動合併） */
   taskLines: Set<number> | null;
+  /** v2.67.0: 內文的復原／重做（只在這次開啟期間有效） */
+  history: MemoEditHistory;
 }
 
 let sheet: SheetState | null = null;
@@ -233,6 +244,7 @@ export function openMemoSheet(ctx: UiContext, memoId: string | null, opts: Sheet
     pickerOpen: false,
     copyOpen: false,
     taskLines: new Set(),
+    history: new MemoEditHistory(),
   };
   el('memoBackdrop').classList.add('open');
   document.body.classList.add('memo-sheet-open');
@@ -293,6 +305,7 @@ function setSaveStatus(text: string): void {
 export function closeMemoSheet(): void {
   const s = sheet;
   if (!s) return;
+  flushInline();
   sheet = null;
   el('memoBackdrop').classList.remove('open');
   document.body.classList.remove('memo-sheet-open');
@@ -375,9 +388,10 @@ function renderSheet(): void {
     if (s.source) subtitle.push(relativeTime(s.source.updatedAt));
     if (s.readOnly) subtitle.push('僅檢視');
     el('memoViewSub').textContent = subtitle.join(' · ');
-    const html = renderMemoMarkdown(draft.body, { toggledFolds: s.folds, interactiveTasks: !s.readOnly });
+    const html = renderMemoMarkdown(draft.body, { toggledFolds: s.folds, interactiveTasks: !s.readOnly, editableItems: !s.readOnly });
     el('memoView').innerHTML = draft.body.trim() ? html : '<div class="muted">（沒有內容，點「編輯」開始寫）</div>';
   }
+  updateHistoryButtons();
 }
 
 function renderPicker(): void {
@@ -480,12 +494,83 @@ function fitToViewport(): void {
   sheetEl.style.transform = `translateY(${vv.offsetTop}px)`;
 }
 
+function textareaState(ta: HTMLTextAreaElement): MemoHistoryState {
+  return { value: ta.value, selStart: ta.selectionStart, selEnd: ta.selectionEnd };
+}
+
+/** 預覽模式的動作（表格「+」、勾選待辦）沒有游標，復原後游標放在最後 */
+function viewState(body: string): MemoHistoryState {
+  return { value: body, selStart: body.length, selEnd: body.length };
+}
+
+/** 快捷列的 ↶／↷ 與檢視模式標題列的 ↶ */
+function updateHistoryButtons(): void {
+  const s = sheet;
+  const canUndo = Boolean(s && !s.readOnly && s.history.canUndo);
+  const canRedo = Boolean(s && !s.readOnly && s.history.canRedo);
+  el<HTMLButtonElement>('memoUndoTool').disabled = !canUndo;
+  el<HTMLButtonElement>('memoRedoTool').disabled = !canRedo;
+  el('memoUndoBtn').hidden = !canUndo || Boolean(s?.editing);
+}
+
+/** 退回上一個動作（dir = 'undo'）或重做（'redo'） */
+function stepHistory(dir: 'undo' | 'redo'): void {
+  const s = sheet;
+  if (!s || s.readOnly) return;
+  const ta = el<HTMLTextAreaElement>('memoBodyInput');
+  const current = s.editing ? textareaState(ta) : viewState(s.draft.body);
+  const target = dir === 'undo' ? s.history.undo(current) : s.history.redo(current);
+  if (!target) return;
+  s.draft.body = target.value;
+  s.taskLines = null;
+  if (s.editing) {
+    ta.value = target.value;
+    ta.setSelectionRange(target.selStart, target.selEnd);
+    autosize(ta);
+    updateCounter();
+    updateHistoryButtons();
+  } else {
+    renderSheet();
+  }
+  scheduleSave();
+}
+
+/** v2.67.0: 快捷列 🧮：開啟計算機，結果帶入游標位置（有選取時取代選取的文字） */
+function openMemoCalculator(ta: HTMLTextAreaElement): void {
+  const s = sheet;
+  if (!s || s.readOnly) return;
+  const before = textareaState(ta);
+  // 計算機開著時桌機鍵盤輸入給計算機，不要同時打進內文
+  ta.blur();
+  openCalculatorWith({
+    label: 'Memo',
+    currentValue: parseMemoNumber(before.value.slice(before.selStart, before.selEnd)),
+    insert: (_raw, display) => {
+      if (sheet !== s || !s.editing) return;
+      // 計算期間內容沒變就用開啟時的選取範圍，否則插在目前游標
+      const same = ta.value === before.value;
+      const a = same ? before.selStart : ta.selectionStart;
+      const b = same ? before.selEnd : ta.selectionEnd;
+      ta.focus();
+      ta.setSelectionRange(a, b);
+      applyEdit(ta, ta.value.slice(0, a) + display + ta.value.slice(b), a + display.length);
+    },
+    onCancel: () => {
+      if (sheet !== s || !s.editing) return;
+      ta.focus();
+      ta.setSelectionRange(before.selStart, before.selEnd);
+    },
+  });
+}
+
 function applyEdit(ta: HTMLTextAreaElement, value: string, selStart: number, selEnd = selStart): void {
+  sheet?.history.record(textareaState(ta), 'action');
   ta.value = value;
   ta.setSelectionRange(selStart, selEnd);
   if (sheet) sheet.draft.body = value;
   autosize(ta);
   updateCounter();
+  updateHistoryButtons();
   scheduleSave();
 }
 
@@ -503,6 +588,11 @@ function toolbarAction(action: string): void {
     applyEdit(ta, next, Math.max(lineStart, a + delta));
   };
   switch (action) {
+    case 'undo':
+    case 'redo':
+      return stepHistory(action);
+    case 'calc':
+      return openMemoCalculator(ta);
     case 'h2':
       return linePrefix('## ');
     case 'fold':
@@ -539,6 +629,152 @@ function toolbarAction(action: string): void {
   }
 }
 
+
+// ---------------------------------------------------------------- v2.68.0 檢視畫面直接編輯（§6.3.1）
+
+interface InlineEdit {
+  kind: 'item' | 'cell';
+  line: number;
+  col: number;
+  input: HTMLInputElement;
+  /** 這個項目是在檢視畫面按 Enter 新增的（空白時離開就刪掉） */
+  created: boolean;
+  closed: boolean;
+}
+
+let inline: InlineEdit | null = null;
+
+function inlineHost(kind: InlineEdit['kind'], line: number, col: number): HTMLElement | null {
+  const view = el('memoView');
+  if (kind === 'cell') return view.querySelector<HTMLElement>(`[data-cell="${line}:${col}"]`);
+  return view.querySelector<HTMLElement>(`li[data-line="${line}"] > .md-li-text, li[data-line="${line}"] > .md-task-row > .md-li-text`);
+}
+
+/** 把檢視畫面的清單項目或表格儲存格換成輸入框 */
+function startInline(kind: InlineEdit['kind'], line: number, col = 0, created = false, caretAtStart = false): void {
+  const s = sheet;
+  if (!s || s.readOnly || s.editing) return;
+  const text = kind === 'cell' ? getTableCellText(s.draft.body, line, col) : getListItemText(s.draft.body, line);
+  const host = inlineHost(kind, line, col);
+  if (text === null || !host) return;
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'md-inline-input';
+  input.value = text;
+  input.enterKeyHint = kind === 'cell' ? 'next' : 'enter';
+  input.setAttribute('aria-label', kind === 'cell' ? '編輯儲存格' : '編輯項目');
+  host.replaceChildren(input);
+  host.classList.add('editing');
+  const state: InlineEdit = { kind, line, col, input, created, closed: false };
+  inline = state;
+  input.addEventListener('keydown', (e) => onInlineKeydown(e, state));
+  input.addEventListener('blur', () => {
+    if (inline === state && !state.closed) endInline(state, true);
+  });
+  input.focus();
+  const caret = caretAtStart ? 0 : input.value.length;
+  input.setSelectionRange(caret, caret);
+}
+
+/** 寫入輸入框的內容（有變才寫，算一步復原） */
+function commitInline(state: InlineEdit): void {
+  const s = sheet;
+  if (!s) return;
+  const value = state.input.value;
+  const body = s.draft.body;
+  let next: string;
+  if (state.kind === 'item' && state.created && !value.trim()) next = removeMemoLine(body, state.line);
+  else if (state.kind === 'item') next = setListItemText(body, state.line, value);
+  else next = setTableCellText(body, state.line, state.col, value);
+  if (next === body) return;
+  s.history.record(viewState(body), 'action');
+  s.draft.body = next;
+  s.taskLines = null;
+  updateCounter();
+  scheduleSave();
+}
+
+function endInline(state: InlineEdit, commit: boolean): void {
+  state.closed = true;
+  if (inline === state) inline = null;
+  if (commit) commitInline(state);
+  else if (state.created && !state.input.value.trim() && sheet) {
+    // 取消剛新增的空白項目：直接拿掉
+    commitInline(state);
+  }
+  renderSheet();
+}
+
+/** 離開 Memo、切換編輯模式前，把正在編輯的內容存起來 */
+function flushInline(): void {
+  if (inline && !inline.closed) endInline(inline, true);
+}
+
+function onInlineKeydown(e: KeyboardEvent, state: InlineEdit): void {
+  if (e.isComposing || e.keyCode === 229) return;
+  const s = sheet;
+  if (!s) return;
+  const value = state.input.value;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    endInline(state, false);
+    return;
+  }
+  if (state.kind === 'item') {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (!value.trim()) {
+        // 空白項目按 Enter：拿掉這一項、結束（同編輯器的清單延續）
+        state.closed = true;
+        inline = null;
+        s.history.record(viewState(s.draft.body), 'action');
+        s.draft.body = removeMemoLine(s.draft.body, state.line);
+        s.taskLines = null;
+        updateCounter();
+        scheduleSave();
+        renderSheet();
+        return;
+      }
+      state.closed = true;
+      inline = null;
+      commitInline(state);
+      const r = insertListItemAfter(s.draft.body, state.line);
+      if (!r) return renderSheet();
+      s.history.record(viewState(s.draft.body), 'action');
+      s.draft.body = r.value;
+      scheduleSave();
+      renderSheet();
+      startInline('item', r.line, 0, true);
+      return;
+    }
+    if (e.key === 'Backspace' && !value && state.input.selectionStart === 0) {
+      // 空白項目按倒退鍵：拿掉這一項，接著編輯上一項
+      e.preventDefault();
+      state.closed = true;
+      inline = null;
+      s.history.record(viewState(s.draft.body), 'action');
+      s.draft.body = removeMemoLine(s.draft.body, state.line);
+      s.taskLines = null;
+      updateCounter();
+      scheduleSave();
+      renderSheet();
+      if (state.line > 0 && getListItemText(s.draft.body, state.line - 1) !== null) startInline('item', state.line - 1);
+      return;
+    }
+    return;
+  }
+  // 表格：Enter 到下一列同一欄，Tab／Shift+Tab 到下一格／上一格
+  const dir = e.key === 'Enter' ? 'down' : e.key === 'Tab' ? (e.shiftKey ? 'prev' : 'next') : null;
+  if (!dir) return;
+  e.preventDefault();
+  state.closed = true;
+  inline = null;
+  commitInline(state);
+  const next = adjacentTableCell(s.draft.body, state.line, state.col, dir);
+  renderSheet();
+  if (next) startInline('cell', next.line, next.col);
+}
+
 function bindSheetOnce(): void {
   if (sheetBound) return;
   sheetBound = true;
@@ -562,12 +798,16 @@ function bindSheetOnce(): void {
   el('memoEditBtn').addEventListener('click', () => {
     const s = sheet;
     if (!s) return;
+    flushInline();
     s.editing = !s.editing;
     s.pickerOpen = false;
+    s.history.breakCoalescing();
     if (!s.editing) void flush(s);
     renderSheet();
     if (s.editing) el<HTMLTextAreaElement>('memoBodyInput').focus();
   });
+
+  el('memoUndoBtn').addEventListener('click', () => stepHistory('undo'));
 
   el('memoPinBtn').addEventListener('click', () => {
     const s = sheet;
@@ -662,14 +902,39 @@ function bindSheetOnce(): void {
     scheduleSave();
   });
   const body = el<HTMLTextAreaElement>('memoBodyInput');
+  // v2.67.0: 打字前記下修改前的內容；瀏覽器內建的復原（例如右鍵選單、搖一搖）也改用我們的紀錄
+  body.addEventListener('beforeinput', (e) => {
+    if (!sheet) return;
+    if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') {
+      e.preventDefault();
+      stepHistory(e.inputType === 'historyUndo' ? 'undo' : 'redo');
+      return;
+    }
+    sheet.history.record(textareaState(body), 'typing');
+  });
   body.addEventListener('input', () => {
     if (!sheet) return;
     sheet.draft.body = body.value;
     autosize(body);
     updateCounter();
+    updateHistoryButtons();
     scheduleSave();
   });
+  // 點擊或方向鍵移動游標後，下一次打字算新的一步
+  body.addEventListener('pointerdown', () => sheet?.history.breakCoalescing());
   body.addEventListener('keydown', (e) => {
+    const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
+    if (mod && (e.key === 'z' || e.key === 'Z')) {
+      e.preventDefault();
+      stepHistory(e.shiftKey ? 'redo' : 'undo');
+      return;
+    }
+    if (mod && !e.shiftKey && (e.key === 'y' || e.key === 'Y')) {
+      e.preventDefault();
+      stepHistory('redo');
+      return;
+    }
+    if (e.key.startsWith('Arrow') && !e.altKey) sheet?.history.breakCoalescing();
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && body.selectionStart === body.selectionEnd) {
       const r = continueListOnEnter(body.value, body.selectionStart);
       if (r) {
@@ -707,19 +972,31 @@ function bindSheetOnce(): void {
     const box = (e.target as HTMLElement).closest<HTMLInputElement>('input[data-task-line]');
     if (!box || !sheet || sheet.readOnly) return;
     const line = Number(box.dataset.taskLine);
+    sheet.history.record(viewState(sheet.draft.body), 'action');
     sheet.draft.body = toggleTaskAt(sheet.draft.body, line);
+    updateHistoryButtons();
     sheet.taskLines?.add(line);
     box.closest('li')?.classList.toggle('done', box.checked);
+    // 從正在編輯的項目直接點勾選框時，畫面已經重新渲染過，這個勾選框不在畫面上了
+    if (!box.isConnected) renderSheet();
     scheduleSave(TASK_SAVE_DELAY_MS, true);
   });
   view.addEventListener('click', (e) => {
-    const target = e.target as HTMLElement;
+    let target = e.target as HTMLElement;
+    // 從正在編輯的項目點到別處時，blur 已經重新渲染畫面；用點擊位置找回新畫面上的元素
+    if (!target.isConnected) {
+      const hit = document.elementFromPoint(e.clientX, e.clientY);
+      if (!(hit instanceof HTMLElement) || !view.contains(hit)) return;
+      target = hit;
+    }
+    if (target.closest('.md-inline-input')) return;
     // v2.66.0: 表格右側「+」加一欄、下方「+」加一列；點儲存格直接進入編輯並把游標放在那一格
     const add = target.closest<HTMLButtonElement>('button[data-table-add]');
     if (add) {
       if (!sheet || sheet.readOnly) return;
       const start = Number(add.dataset.tableLine);
       const kind = add.dataset.tableAdd;
+      sheet.history.record(viewState(sheet.draft.body), 'action');
       sheet.draft.body = kind === 'col' ? addTableColumn(sheet.draft.body, start) : addTableRow(sheet.draft.body, start);
       sheet.taskLines = null;
       renderSheet();
@@ -729,16 +1006,19 @@ function bindSheetOnce(): void {
       view.querySelector<HTMLButtonElement>(`button[data-table-add="${kind}"][data-table-line="${start}"]`)?.focus();
       return;
     }
+    // v2.68.0: 點儲存格或清單項目的文字，就地出現輸入框直接改
     const cell = target.closest<HTMLElement>('[data-cell]');
     if (cell && !target.closest('a') && sheet && !sheet.readOnly) {
       const [line, col] = cell.dataset.cell!.split(':').map(Number);
-      const caret = tableCellCaret(sheet.draft.body, line, col);
-      sheet.editing = true;
-      sheet.pickerOpen = false;
-      renderSheet();
-      const ta = el<HTMLTextAreaElement>('memoBodyInput');
-      ta.focus();
-      ta.setSelectionRange(caret, caret);
+      flushInline();
+      startInline('cell', line, col);
+      return;
+    }
+    const itemText = target.closest<HTMLElement>('.md-li-text');
+    const li = itemText?.closest<HTMLElement>('li[data-line]');
+    if (itemText && li && !target.closest('a') && sheet && !sheet.readOnly) {
+      flushInline();
+      startInline('item', Number(li.dataset.line));
       return;
     }
     const summary = (e.target as HTMLElement).closest('summary');

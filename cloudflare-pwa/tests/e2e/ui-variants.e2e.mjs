@@ -1866,10 +1866,59 @@ try {
     await page.click('#memoView [data-table-add="row"]');
     check('memo: ＋ adds a column and a row', (await page.$$eval('#memoView .md-table th', (n) => n.length)) === 3
       && (await page.$$eval('#memoView .md-table tbody tr', (n) => n.length)) === 2);
+    // v2.68.0: 檢視畫面直接編輯：點儲存格就地輸入（Tab 下一格、Enter 結束），點清單項目就地改、Enter 新增下一項、空白項目 Enter 結束
     await page.click('#memoView .md-table tbody tr:last-child td:first-child');
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(100);
+    check('memo: tapping a cell opens an inline input', await page.$eval('#memoView .md-table .md-inline-input', (n) => document.activeElement === n));
     await page.keyboard.type('牙膏');
-    check('memo: tapping a cell edits that cell', (await page.inputValue('#memoBodyInput')).includes('| 牙膏 |  |  |'));
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('2');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(100);
+    check('memo: inline cell edits are saved', JSON.stringify(await page.$$eval('#memoView .md-table tbody tr:last-child td', (ns) => ns.map((n) => n.textContent)))
+      === JSON.stringify(['牙膏', '2', '']));
+    await page.click('#memoView li[data-line="1"] .md-li-text');
+    await page.waitForTimeout(100);
+    await page.keyboard.press('End');
+    await page.keyboard.type('×2');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('吐司');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(100);
+    check('memo: inline list edit, Enter adds the next item, empty Enter ends', JSON.stringify(await page.$$eval('#memoView li .md-li-text', (ns) => ns.map((n) => n.textContent)))
+      === JSON.stringify(['牛奶', '雞蛋×2', '吐司']) && (await page.$$eval('#memoView .md-inline-input', (n) => n.length)) === 0);
+    await page.click('#memoEditBtn');
+    await page.waitForTimeout(200);
+    const inlineBody = await page.inputValue('#memoBodyInput');
+    check('memo: inline edits are written to the Markdown', inlineBody.startsWith('- [x] 牛奶\n- [ ] 雞蛋×2\n- [ ] 吐司\n| 品項') && inlineBody.includes('| 牙膏 | 2 |  |'), inlineBody);
+    // v2.67.0: 復原／重做（Ctrl+Z、快捷列 ↷）、🧮 計算機帶入游標位置、檢視模式「+」後標題列的 ↶
+    await page.focus('#memoBodyInput');
+    await page.evaluate(() => { const ta = document.getElementById('memoBodyInput'); ta.setSelectionRange(ta.value.length, ta.value.length); });
+    await page.keyboard.type('備註');
+    await page.keyboard.press('Control+z');
+    check('memo: Ctrl+Z undoes the typing', !(await page.inputValue('#memoBodyInput')).includes('備註'));
+    await page.click('#memoRedoTool');
+    check('memo: ↷ redoes it', (await page.inputValue('#memoBodyInput')).endsWith('---\n備註'));
+    await page.keyboard.press('Control+z');
+    await page.evaluate(() => { const ta = document.getElementById('memoBodyInput'); ta.setSelectionRange(ta.value.length, ta.value.length); });
+    await page.click('#memoToolbar [data-md="calc"]');
+    await page.waitForTimeout(200);
+    check('memo: 🧮 opens the calculator targeting the memo', (await page.evaluate(() => document.getElementById('calcBackdrop')?.classList.contains('open')))
+      && (await page.textContent('#calcApplyBtn')) === '帶入「Memo」');
+    await page.keyboard.type('1200*2');
+    await page.click('#calcApplyBtn');
+    await page.waitForTimeout(200);
+    check('memo: calculator result is inserted at the caret', (await page.inputValue('#memoBodyInput')).endsWith('---\n2,400'));
+    await page.keyboard.press('Control+z');
+    check('memo: inserting the result can be undone', (await page.inputValue('#memoBodyInput')).endsWith('---\n'));
+    await page.click('#memoEditBtn');
+    await page.waitForTimeout(200);
+    const rowsBefore = await page.$$eval('#memoView .md-table tbody tr', (n) => n.length);
+    check('memo: ↶ shows in the header in view mode when there is something to undo', await isVisible(page, 'memoUndoBtn'));
+    await page.click('#memoView [data-table-add="row"]');
+    await page.click('#memoUndoBtn');
+    check('memo: ↶ in the header undoes ＋ in the view', (await page.$$eval('#memoView .md-table tbody tr', (n) => n.length)) === rowsBefore);
     await page.click('#memoBackBtn');
     await page.waitForTimeout(400);
 

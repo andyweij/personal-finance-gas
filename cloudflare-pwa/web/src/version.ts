@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.66.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.68.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0043';
@@ -10,6 +10,10 @@ export const DB_SCHEMA_VERSION = '0043';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.68.0：Memo 可以在檢視畫面直接編輯清單與表格，不用進「編輯」看 Markdown 符號。點清單項目（•、1.、待辦）的文字就地出現輸入框，按 Enter 存檔並新增下一項（編號自動 +1、待辦是未勾選），在空白項目按 Enter 結束清單、按倒退鍵刪掉這一項並回到上一項，Esc 取消。點表格任一格就地輸入，Enter 到下一列同一欄、Tab／Shift+Tab 到下一格／上一格，輸入 | 會自動處理。點其他地方或離開 Memo 都會自動存檔，也可以用 ↶ 退回。注意：待辦現在要點勾選框才會勾選，點文字是編輯。共同帳本的僅檢視成員不能編輯。不需要資料庫遷移。',
+
+  'v2.67.0：Memo 新增「復原／重做」與計算機。編輯時快捷列最前面有 ↶ 復原、↷ 重做，電腦也可以按 Ctrl/⌘+Z、Ctrl/⌘+Shift+Z（或 Ctrl+Y）；快捷列插入、清單自動延續、上移下移、表格等動作都能一步一步退回，連續打字會合併成一步。檢視時按了表格的「+」或勾選待辦，標題列會出現 ↶，點一下就退回。快捷列新增 🧮：開啟計算機，算完按「帶入「Memo」」，結果（含千分位，例如 2,400）會插在游標位置；先選取一個數字再開啟，可以「載入原值」接著算，並以結果取代選取的數字。復原紀錄只在這次開啟 Memo 期間有效。不需要資料庫遷移。',
+
   'v2.66.0：Memo 新增表格、分隔線與項目互換。編輯時快捷列多了「▦ 表格」（插入一個兩欄範本）、「― 分隔線」與「↑／↓」：游標所在的清單項目會和上一項或下一項互換位置，子項目一起移動，編號清單的編號留在原位（例如 1. A、2. B 上移 B 會變成 1. B、2. A），電腦也可以按 Alt+↑／↓。表格用 | 品項 | 金額 | 的寫法，在表格最後一列按 Enter 會自動補一列；檢視時表格右側與下方各有一個「+」，點一下就加一欄或一列，點任一格會直接進入編輯並把游標放在那一格。分隔線改成較明顯的完整一條（在折疊標題內也會延伸到最左邊），也接受 ___ 與 - - - 的寫法。共同帳本的僅檢視成員看不到「+」。不需要資料庫遷移。',
 
   'v2.65.0：新增「連接 AI 助理（MCP）」（Pkg N）：可讓 Claude Code、claude.ai 等 AI 助理查詢你的帳務，只能讀取、不能修改。經典版與簡潔版都在「設定」視窗的「AI 記帳」下方；建立權杖時可選擇開放彙總、未來收支明細、逐筆帳目與持股（預設只開放彙總）及 30／90／365 天期限，並需輸入主密碼。權杖只顯示一次，可隨時撤銷，變更主密碼時也會全部撤銷。需由管理員在伺服器開放（MCP_ENABLED）後才會出現，沒有開放時畫面不變。使用指南新增連接步驟。不需要資料庫遷移。',

@@ -18,6 +18,29 @@ const FAB_POS_STORAGE_KEY = 'finance_calc_fab_pos';
 let openForImpl: ((input: HTMLInputElement | null) => void) | null = null;
 
 /**
+ * v2.67.0: 不是數字欄位的帶入目標（例如 Memo 內文的游標位置）。
+ * 計算機關閉時清掉，之後從浮動按鈕開啟時不會誤寫到已關閉的畫面。
+ */
+export interface CalculatorInsertTarget {
+  /** 顯示在「目標：」與「帶入「…」」按鈕上的名稱 */
+  label: string;
+  /** 開啟時可以「載入原值」的數字（例如選取的文字） */
+  currentValue?: number | null;
+  /** 按「帶入」：raw 是純數字（例如 24000.5），display 是含千分位的顯示格式（24,000.5） */
+  insert: (raw: string, display: string) => void;
+  /** 按「關閉」或點背景時（沒有帶入） */
+  onCancel?: () => void;
+}
+
+let customTarget: CalculatorInsertTarget | null = null;
+let openWithImpl: ((target: CalculatorInsertTarget) => void) | null = null;
+
+/** v2.67.0: 開啟計算機，結果交給 target.insert（Memo 用） */
+export function openCalculatorWith(target: CalculatorInsertTarget): void {
+  openWithImpl?.(target);
+}
+
+/**
  * v2.2.0: open the calculator for a specific field (the 簡潔版 puts a calculator button next to amount fields
  * instead of the floating button). `null` opens it for a stand-alone calculation.
  */
@@ -112,7 +135,19 @@ export function initFloatingCalculator(): void {
     exprEl.scrollLeft = exprEl.scrollWidth;
 
     const target = getActiveTarget();
-    if (target) {
+    if (customTarget) {
+      const lbl = customTarget.label;
+      targetBadge.textContent = `目標：${lbl}`;
+      targetBadge.classList.add('has-target');
+      applyBtn.textContent = `帶入「${lbl}」`;
+      const cur = customTarget.currentValue;
+      if (!expression && typeof cur === 'number' && Number.isFinite(cur)) {
+        loadCurrentBtn.style.display = 'inline-flex';
+        loadCurrentBtn.textContent = `載入原值 (${formatCalcDisplayNumber(cur)})`;
+      } else {
+        loadCurrentBtn.style.display = 'none';
+      }
+    } else if (target) {
       const lbl = getInputLabel(target);
       targetBadge.textContent = `目標：${lbl}`;
       targetBadge.classList.add('has-target');
@@ -329,7 +364,16 @@ export function initFloatingCalculator(): void {
   };
 
   openForImpl = (input) => {
+    customTarget = null;
     lastTargetInput = input;
+    openCalculator();
+  };
+
+  openWithImpl = (target) => {
+    customTarget = target;
+    // 換了目標就從頭開始，避免把上一次的結果直接帶進去
+    expression = '';
+    justEvaluated = false;
     openCalculator();
   };
 
@@ -337,6 +381,12 @@ export function initFloatingCalculator(): void {
     backdrop.classList.remove('open');
     fab.classList.remove('is-open');
     fab.setAttribute('aria-expanded', 'false');
+    const custom = customTarget;
+    customTarget = null;
+    if (custom) {
+      if (restoreFocus) custom.onCancel?.();
+      return;
+    }
     if (restoreFocus) {
       const target = getActiveTarget();
       if (target) {
@@ -351,6 +401,15 @@ export function initFloatingCalculator(): void {
 
   // Load current field's existing value into calculator
   loadCurrentBtn.addEventListener('click', () => {
+    const cur = customTarget?.currentValue;
+    if (customTarget) {
+      if (typeof cur === 'number' && Number.isFinite(cur)) {
+        expression = formatCalcRawNumber(cur);
+        justEvaluated = false;
+        renderDisplay();
+      }
+      return;
+    }
     const target = getActiveTarget();
     if (!target) return;
     const val = parseFloat(target.value);
@@ -386,6 +445,20 @@ export function initFloatingCalculator(): void {
 
   // Insert result into the last focused numeric input & close
   const applyAndClose = () => {
+    if (customTarget) {
+      const val = resolveCurrentNumber();
+      if (val === null) return;
+      pushHistory(expression, val);
+      const rawStr = formatCalcRawNumber(val);
+      const display = formatCalcDisplayNumber(val);
+      const custom = customTarget;
+      expression = rawStr;
+      justEvaluated = true;
+      closeCalculator(false);
+      custom.insert(rawStr, display);
+      showToast(`已帶入「${custom.label}」：${display}`, 'success');
+      return;
+    }
     const target = getActiveTarget();
     if (!target) {
       if (expression) {

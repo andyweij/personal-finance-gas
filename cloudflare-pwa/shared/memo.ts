@@ -182,3 +182,11 @@ export function memoPreviewLines(memo: Pick<Memo, 'title' | 'body'>, max = 3): M
   }
   return out;
 }
+
+/** v2.67.0: 把選取的文字當成數字（可以有千分位、$、NT$、元）；不是數字時回傳 null */
+export function parseMemoNumber(text: string): number | null {
+  const t = text.trim().replace(/^(?:NT\$|\$)/i, '').replace(/元$/, '').replace(/,/g, '').trim();
+  if (!/^-?\d+(?:\.\d+)?$/.test(t)) return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+}
