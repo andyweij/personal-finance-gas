@@ -73,6 +73,10 @@
       <span class="fx-pill" id="fxTopPill">USD --</span>
     </div>
     <div class="topbar-actions">
+      <!-- v2.71.0 (Pkg R1) 找功能：經典版在頂列；簡潔版在「更多」頁最上方 -->
+      <button type="button" class="icon-btn" id="featureFinderBtn" title="找功能：依分類瀏覽或搜尋所有功能" aria-label="找功能">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      </button>
       <button type="button" class="icon-btn" id="maskBtn" title="一鍵隱藏/顯示金額" aria-label="一鍵隱藏或顯示金額">
         <svg id="maskEyeSvg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
       </button>
@@ -153,6 +157,11 @@
     <!-- ==================== v2.2.0 簡潔版：更多 ==================== -->
     <section class="tab-view" id="tab-more">
       <div class="simple-page-title">更多</div>
+      <!-- v2.71.0 (Pkg R1)：點了打開「找功能」 -->
+      <button type="button" class="more-feature-search" id="moreFeatureSearch" aria-label="找功能：依分類瀏覽或搜尋所有功能">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span>找功能，例如「訂閱」「匯率」</span>
+      </button>
       <!-- 「更多」的入口列由 web/src/ui/featureEntries.ts 產生 -->
       <div class="more-entries" id="moreEntries"></div>
       <div class="card compact ui-variant-card" title="兩個版本共用同一份資料，切換不影響帳目，只套用在這台裝置">

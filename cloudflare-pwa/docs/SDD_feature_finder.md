@@ -2,12 +2,12 @@
 
 > **適用範圍**：僅限 `cloudflare-pwa/`（不動根目錄 GAS 專案）
 > **基準版本**：`v2.70.0`（`DB_SCHEMA_VERSION = '0043'`）
-> **版本號**：排在 AI 補分類 Pkg AC2（預定 `v2.71.0`）之後，暫定 Pkg R1 `v2.72.0`、Pkg R2 `v2.73.0`；實作時依當時的最新版本調整。
+> **版本號**：Pkg R1 `v2.71.0`（先於 AI 補分類 Pkg AC2 實作）；Pkg R2 暫定 `v2.72.0`，實作時依當時的最新版本調整。
 > **涵蓋主題**：
 > 1. Pkg R1：功能目錄的資料（每個功能的分類、一行簡介、關鍵字）、共用的「打開功能」函式，以及離線的「找功能」畫面（分類篩選 + 搜尋）
 > 2. Pkg R2：本機搜尋找不到時，由 Gemini Decision 從功能清單中挑選；並把「其實是一句記帳」「其實是查帳問題」的輸入分流到 AI 記帳與問問帳本
 >
-> **狀態**：草稿，待審核
+> **狀態**：Pkg R1 已實作（`v2.71.0`）；Pkg R2 尚未實作
 > **前置閱讀**：
 > - `web/src/ui/featureEntries.ts`（功能入口清單）、`web/src/ui/moreTab.ts`（「更多」頁與 `MORE_ACTIONS`）
 > - `docs/SDD_simple_ui_declutter.md`（「更多」頁的分組）
@@ -62,8 +62,8 @@ App 目前有 40 多個功能，分散在兩個介面版本的不同位置：
 
 | 工作包 | 版本（暫定） | 核心內容 | 主要模組 | Migration |
 | :--- | :--- | :--- | :--- | :--- |
-| R1 | `v2.72.0` | 目錄資料、`openFeatureEntry`、AI 功能補進目錄、「找功能」畫面（分類篩選 + 本機搜尋） | `featureEntries.ts`、`featureFinder.ts`（新增，純函式）、`featureNav.ts`（新增）、`featureFinderUi.ts`（新增）、`moreTab.ts` | 無 |
-| R2 | `v2.73.0` | 「請 AI 找」：Decisions API 從功能與意圖中挑選；記帳句子／查帳問題分流 | `shared/aiFeatureRoute.ts`（新增）、`worker/index.ts`、`featureFinderUi.ts` | 無 |
+| R1 | `v2.71.0` | 目錄資料、`openFeatureEntry`、AI 功能補進目錄、「找功能」畫面（分類篩選 + 本機搜尋） | `featureEntries.ts`、`featureFinder.ts`（新增，純函式）、`featureNav.ts`（新增）、`featureFinderUi.ts`（新增）、`moreTab.ts` | 無 |
+| R2 | `v2.72.0` | 「請 AI 找」：Decisions API 從功能與意圖中挑選；記帳句子／查帳問題分流 | `shared/aiFeatureRoute.ts`（新增）、`worker/index.ts`、`featureFinderUi.ts` | 無 |
 
 R2 依賴 R1 的目錄資料與 `openFeatureEntry`。
 
@@ -92,15 +92,15 @@ export interface FeatureEntry {
   label: string;
   classic: ClassicEntry;
   simple: SimpleEntry;
-  /** v2.72.0：找功能的分類 */
+  /** v2.71.0：找功能的分類 */
   area: FeatureArea;
-  /** v2.72.0：一行簡介，6～40 字，說明「這個功能能幫你做什麼」 */
+  /** v2.71.0：一行簡介，6～40 字，說明「這個功能能幫你做什麼」 */
   summary: string;
-  /** v2.72.0：使用者可能會打的詞（同義詞、口語），2～8 個，每個 1～10 字 */
+  /** v2.71.0：使用者可能會打的詞（同義詞、口語），2～8 個，每個 1～10 字 */
   keywords: readonly string[];
-  /** v2.72.0：對應的使用說明段落（有的話，列上會出現「看說明」） */
+  /** v2.71.0：對應的使用說明段落（有的話，列上會出現「看說明」） */
   help?: HelpSectionId;
-  /** v2.72.0：不出現在找功能（例如只是某功能的另一個入口） */
+  /** v2.71.0：不出現在找功能（例如只是某功能的另一個入口） */
   hiddenInFinder?: boolean;
 }
 ```
@@ -129,7 +129,7 @@ export interface FeatureEntry {
 AI 一句話記帳、拍收據、問問帳本、月度健檢的按鈕是程式動態產生的（首頁膠囊列、經典版的 AI 列），沒有固定的元素 id，所以不能放進 `FEATURE_ENTRIES`（它的測試會檢查 `index.html` 裡有那個元素）。改成另一份「動作型條目」：
 
 ```ts
-/** v2.72.0：沒有固定元素、由程式直接打開的功能（只出現在找功能） */
+/** v2.71.0：沒有固定元素、由程式直接打開的功能（只出現在找功能） */
 export interface FeatureAction {
   id: string;
   label: string;

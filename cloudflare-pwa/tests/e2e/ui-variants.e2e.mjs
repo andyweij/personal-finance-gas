@@ -1544,6 +1544,76 @@ async function checkAiCategorySuggest(page, variant) {
   await closeOverlays(page);
 }
 
+// v2.71.0 (Pkg R1): 找功能 —— 兩個版本的入口、分類篩選、搜尋，並從找功能逐一打開目錄裡的每個功能
+async function checkFeatureFinder(page, variant) {
+  const classic = variant === 'classic';
+  const openFinder = async () => {
+    await closeOverlays(page);
+    if (classic) await page.click('#featureFinderBtn');
+    else {
+      await page.click('#simpleMoreBtn');
+      await page.click('#moreFeatureSearch');
+    }
+    await page.locator('#featureFinderInput').waitFor({ state: 'visible' });
+  };
+
+  await openFinder();
+  check(`${variant}: 找功能 opens from its entry`, await isOpen(page, 'modalBackdrop'));
+  check(`${variant}: 找功能 entry button visible only in its own variant`,
+    (await isVisible(page, 'featureFinderBtn')) === classic && (classic || (await isVisible(page, 'moreFeatureSearch'))));
+  const areas = await page.$$eval('#featureFinderAreas [data-ff-area]', (bs) => bs.map((b) => b.dataset.ffArea));
+  check(`${variant}: 找功能 has 全部 + 7 areas`, areas.join(',') === 'all,record,review,assets,invest,plan,tools,system', areas.join(','));
+  for (const area of areas.slice(1)) {
+    await page.click(`#featureFinderAreas [data-ff-area="${area}"]`);
+    const n = await page.locator('#featureFinderList [data-feature-id]').count();
+    check(`${variant}: 找功能 area ${area} lists features`, n >= 2, String(n));
+  }
+  await page.click('#featureFinderAreas [data-ff-area="all"]');
+  const allIds = await page.$$eval('#featureFinderList [data-feature-id]', (bs) => bs.map((b) => b.dataset.featureId));
+  check(`${variant}: 找功能 lists the whole catalog`, allIds.length >= 40 && !allIds.includes('feature_finder'), String(allIds.length));
+
+  await page.fill('#featureFinderInput', 'AA');
+  await page.waitForTimeout(300);
+  const first = await page.$eval('#featureFinderList [data-feature-id]', (b) => b.dataset.featureId).catch(() => '');
+  check(`${variant}: 找功能 search AA finds 代墊與拆帳 first`, first === 'splits', first);
+  await page.fill('#featureFinderInput', '完全不相關xyz');
+  await page.waitForTimeout(300);
+  check(`${variant}: 找功能 shows an empty state`, await isVisible(page, 'featureFinderEmpty'));
+
+  // 搜尋後點第一筆：和從原本的入口進去同一個地方
+  await page.fill('#featureFinderInput', 'AA');
+  await page.waitForTimeout(300);
+  await page.click('#featureFinderList [data-feature-id="splits"]');
+  await page.waitForTimeout(600);
+  check(`${variant}: 找功能 opens 代墊與拆帳 where its entry goes`,
+    (await activeTab(page)) === 'tab-assets' && (await isVisible(page, 'assetsSplitsCard')), await activeTab(page));
+
+  // 逐一打開目錄裡的每個功能：沒有頁面錯誤，也沒有落到「不在畫面上」
+  const errors = [];
+  const onError = (e) => errors.push(e.message);
+  page.on('pageerror', onError);
+  const missed = [];
+  for (const id of allIds) {
+    await openFinder();
+    await page.evaluate(() => {
+      const t = document.getElementById('toast');
+      if (t) t.textContent = '';
+    });
+    await page.click('#featureFinderAreas [data-ff-area="all"]');
+    await page.click(`#featureFinderList [data-feature-id="${id}"]`);
+    await page.waitForTimeout(450);
+    const toast = await page.evaluate(() => document.getElementById('toast')?.textContent || '');
+    if (toast.includes('不在畫面上')) missed.push(id);
+    // 拍收據會打開檔案選擇；計算機、記一筆面板等由 closeOverlays 關掉
+    await closeOverlays(page);
+    await page.keyboard.press('Escape');
+  }
+  page.off('pageerror', onError);
+  check(`${variant}: 找功能 opens every feature without page errors`, errors.length === 0, errors.join(' | '));
+  check(`${variant}: 找功能 every feature is reachable`, missed.length === 0, missed.join(','));
+  await closeOverlays(page);
+}
+
 // v2.52.0 (Pkg D): 異常與漲價留意卡片（雙介面顯示、紅點、隱私遮罩、點擊跳轉明細、忽略與設定開關）
 async function checkInsightsCard(page, variant) {
   const classic = variant === 'classic';
@@ -1695,6 +1765,7 @@ try {
     await checkMonthlyWrapped(page, 'classic');
     await checkCategoryRulesAndEinvoice(page, 'classic');
     await checkAiCategorySuggest(page, 'classic');
+    await checkFeatureFinder(page, 'classic');
     await checkInsightsCard(page, 'classic');
     check('classic: no page errors', errors.length === 0, errors.join(' | '));
     await context.close();
@@ -2045,6 +2116,7 @@ try {
     await checkMonthlyWrapped(page, 'simple');
     await checkCategoryRulesAndEinvoice(page, 'simple');
     await checkAiCategorySuggest(page, 'simple');
+    await checkFeatureFinder(page, 'simple');
     await checkInsightsCard(page, 'simple');
 
     // switch back to 經典版 from 更多

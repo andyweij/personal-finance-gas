@@ -71,7 +71,7 @@ npm run push           # build + clasp push
 
 Both variants share the same data, sync and logic; only the entry points differ (`ui/uiVariant.ts`). When adding a feature:
 1. Implement the feature once.
-2. Add an entry to `web/src/ui/featureEntries.ts` with both the classic and simple entry points. If the simple entry is a row on the "更多" (More) page, `MORE_ACTIONS` in `moreTab.ts` must handle it, or TypeScript fails.
+2. Add an entry to `web/src/ui/featureEntries.ts` with both the classic and simple entry points. Also fill in its finder info (`area`, a one-line `summary`, `keywords`, and `help` if a help section covers it) so it shows up in 🔍 找功能; `tests/feature-entries.test.ts` checks the lengths and limits. If the simple entry is a row on the "更多" (More) page, `MORE_ACTIONS` in `moreTab.ts` must handle it, or TypeScript fails.
 3. Secondary fields on the entry form get the `qa-advanced` class, so the simple variant hides them under "更多選項".
 4. `tests/feature-entries.test.ts` and `tests/e2e/ui-variants.e2e.mjs` check that both entries exist and work.
 

@@ -6,7 +6,24 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { FEATURE_ENTRIES, MORE_GROUP_ORDER, MORE_LAYOUT, getMoreEntries, getMoreGroups, type FeatureEntry } from '../web/src/ui/featureEntries';
+import {
+  FEATURE_ACTIONS,
+  FEATURE_AREA_ORDER,
+  FEATURE_AREA_TITLES,
+  FEATURE_ENTRIES,
+  FINDER_KEYWORDS_MAX,
+  FINDER_KEYWORDS_MIN,
+  FINDER_KEYWORD_MAX_LEN,
+  FINDER_SUMMARY_MAX,
+  FINDER_SUMMARY_MIN,
+  MORE_GROUP_ORDER,
+  MORE_LAYOUT,
+  getMoreEntries,
+  getMoreGroups,
+  type FeatureAction,
+  type FeatureEntry,
+  type FinderInfo,
+} from '../web/src/ui/featureEntries';
 import { CLASSIC_TABS, SIMPLE_NAV_TABS, SIMPLE_PRIMARY_TABS } from '../web/src/ui/uiVariant';
 
 const html = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../web/index.html'), 'utf8');
@@ -111,5 +128,61 @@ describe('功能入口清單', () => {
   it('v2.62.0 訂閱雷達不再另佔「更多」一列，簡潔版入口是固定收支頁上的卡片', () => {
     const radar = entries.find((e) => e.id === 'subscription_radar')!;
     expect(radar.simple).toEqual({ kind: 'element', tab: 'tools', elementId: 'subscriptionRadarCard' });
+  });
+
+  // v2.71.0 (Pkg R1)：找功能的資料（docs/SDD_feature_finder.md §3.1）
+  const actions = FEATURE_ACTIONS as readonly FeatureAction[];
+  const finderItems: Array<[string, string, FinderInfo]> = [
+    ...entries.map((e) => [e.id, e.label, e] as [string, string, FinderInfo]),
+    ...actions.map((a) => [a.id, a.label, a] as [string, string, FinderInfo]),
+  ];
+
+  it.each(finderItems)('找功能的分類、簡介與關鍵字：%s', (_id, label, info) => {
+    expect(FEATURE_AREA_ORDER).toContain(info.area);
+    if (info.hiddenInFinder) return;
+    const summary = info.summary.trim();
+    expect(summary.length, `簡介「${summary}」`).toBeGreaterThanOrEqual(FINDER_SUMMARY_MIN);
+    expect(summary.length, `簡介「${summary}」`).toBeLessThanOrEqual(FINDER_SUMMARY_MAX);
+    expect(info.keywords.length).toBeGreaterThanOrEqual(FINDER_KEYWORDS_MIN);
+    expect(info.keywords.length).toBeLessThanOrEqual(FINDER_KEYWORDS_MAX);
+    expect(new Set(info.keywords).size, '關鍵字重複').toBe(info.keywords.length);
+    for (const k of info.keywords) {
+      expect(k.trim(), '關鍵字前後有空白').toBe(k);
+      expect(k.length).toBeGreaterThanOrEqual(1);
+      expect(k.length, `關鍵字「${k}」太長`).toBeLessThanOrEqual(FINDER_KEYWORD_MAX_LEN);
+      expect(k, '關鍵字和名稱相同，沒有幫助').not.toBe(label);
+    }
+  });
+
+  it('找功能：動作型條目的 id 不和入口重複；每個分類至少 2 個功能', () => {
+    const entryIds = new Set(entries.map((e) => e.id));
+    for (const a of actions) expect(entryIds.has(a.id), a.id).toBe(false);
+    expect(Object.keys(FEATURE_AREA_TITLES).sort()).toEqual([...FEATURE_AREA_ORDER].sort());
+    for (const area of FEATURE_AREA_ORDER) {
+      const n = finderItems.filter(([, , i]) => i.area === area && !i.hiddenInFinder).length;
+      expect(n, `${area} 只有 ${n} 個功能`).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it('找功能：finderVia 指向存在、而且不會再轉一次的條目', () => {
+    for (const e of entries) {
+      if (!e.finderVia) continue;
+      const via = entries.find((x) => x.id === e.finderVia);
+      expect(via, `${e.id} → ${e.finderVia}`).toBeDefined();
+      expect(via!.finderVia).toBeUndefined();
+    }
+  });
+
+  it('找功能：help 都是使用說明裡真的有的段落', () => {
+    const helpSrc = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../web/src/ui/helpGuideUi.ts'), 'utf8');
+    const sections = new Set([...helpSrc.matchAll(/^\s{4}id: '([a-z_]+)',$/gm)].map((m) => m[1]));
+    expect(sections.size).toBeGreaterThan(10);
+    for (const [id, , info] of finderItems) if (info.help) expect(sections.has(info.help), `${id} → ${info.help}`).toBe(true);
+  });
+
+  it('v2.71.0 找功能兩個版本都有入口：經典版頂列、簡潔版「更多」頁頂端', () => {
+    const finder = entries.find((e) => e.id === 'feature_finder')!;
+    expect(finder.classic).toEqual({ elementId: 'featureFinderBtn' });
+    expect(finder.simple).toEqual({ kind: 'element', tab: 'more', elementId: 'moreFeatureSearch' });
   });
 });
