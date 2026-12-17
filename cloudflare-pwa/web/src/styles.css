@@ -3458,7 +3458,8 @@ mark.search-hit {
 :root[data-ui="simple"] #calcFabBtn,
 :root[data-ui="simple"] #fxTopPill,
 :root[data-ui="simple"] #refreshBtn,
-:root[data-ui="simple"] #securityBtn { display: none !important; }
+:root[data-ui="simple"] #securityBtn,
+:root[data-ui="simple"] #featureFinderBtn { display: none !important; }
 :root[data-ui="simple"] #simpleMoreBtn { display: inline-flex; }
 
 /* 底部導覽：首頁／明細／＋記一筆／資產／更多 */
@@ -3508,6 +3509,42 @@ mark.search-hit {
 
 /* 更多 */
 .more-entries { display: flex; flex-direction: column; gap: 14px; }
+/* v2.71.0 (Pkg R1)：「更多」頁頂端的找功能（外觀是搜尋框，點了打開找功能） */
+.more-feature-search {
+  width: 100%; display: flex; align-items: center; gap: 8px; min-height: 44px; margin-bottom: 14px; padding: 0 14px;
+  border: 0.5px solid var(--sep); border-radius: 12px; background: var(--surface-alt);
+  font: inherit; font-size: 15px; color: var(--text-secondary); text-align: left; cursor: pointer;
+}
+.more-feature-search > svg { flex-shrink: 0; color: var(--text-muted); }
+
+/* v2.71.0 (Pkg R1)：找功能彈窗 */
+.ff-wrap { display: flex; flex-direction: column; gap: 10px; }
+.ff-search {
+  width: 100%; min-height: 44px; padding: 0 14px; border-radius: 12px; border: 0.5px solid var(--sep);
+  background: var(--surface-alt); color: var(--text); font: inherit; font-size: 16px;
+}
+.ff-areas { margin-bottom: 0; }
+.ff-list { display: flex; flex-direction: column; gap: 14px; }
+.ff-section { display: flex; flex-direction: column; gap: 6px; }
+.ff-row-wrap { display: flex; align-items: center; position: relative; }
+.ff-row-wrap + .ff-row-wrap::before {
+  content: ""; position: absolute; top: 0; left: 14px; right: 0; height: 0.5px; background: var(--sep);
+}
+.ff-row {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 8px 14px;
+  border: none; background: none; font: inherit; color: var(--text); text-align: left; cursor: pointer;
+}
+.ff-row > svg { color: var(--text-muted); flex-shrink: 0; }
+.ff-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ff-row-label { font-size: 15px; }
+.ff-row-summary { font-size: 12px; color: var(--text-secondary); line-height: 1.4; }
+.ff-help {
+  flex-shrink: 0; min-height: 44px; padding: 0 12px; border: none; background: none;
+  font: inherit; font-size: 12px; color: var(--primary); cursor: pointer;
+}
+.ff-empty { margin: 8px 4px; font-size: 13px; }
+/* 從找功能打開時，短暫標示目標區塊 */
+.feature-flash { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: 12px; transition: outline-color 0.3s; }
 .more-group { display: flex; flex-direction: column; gap: 6px; }
 .more-group-title { font-size: 13px; font-weight: 600; color: var(--text-secondary); padding: 0 4px; }
 .more-row {

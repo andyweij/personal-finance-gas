@@ -8,23 +8,8 @@ import {
   VERSION_HIGHLIGHTS,
 } from '../version';
 
-export type HelpSectionId =
-  | 'start'
-  | 'quick_capture'
-  | 'savings'
-  | 'ledgers'
-  | 'recurring'
-  | 'credit'
-  | 'splits'
-  | 'goals'
-  | 'stocks'
-  | 'savings_link'
-  | 'loans'
-  | 'insurance'
-  | 'month_close'
-  | 'sync'
-  | 'privacy'
-  | 'mcp';
+import type { HelpSectionId } from './helpSections';
+export type { HelpSectionId };
 
 interface HelpBullet {
   lead: string;
@@ -43,6 +28,10 @@ const HELP_SECTIONS: HelpSection[] = [
     id: 'start',
     title: '快速上手',
     bullets: [
+      {
+        lead: '找不到功能時',
+        text: '經典版點頂列右側的 🔍，簡潔版在「更多」頁最上方點「🔍 找功能」，可以依分類瀏覽所有功能，或直接打字搜尋（例如「AA」「訂閱」「匯率」）。點一下就會切到那一頁並標出位置，有使用說明的功能還可以按「說明」。離線也能用。',
+      },
       {
         lead: '先設定帳本與帳戶',
         text: '在「資產」新增活存、定存、現金或信用卡。活存可填入銀行實際餘額與基準日，也可設為該帳本的預設連動帳戶。',

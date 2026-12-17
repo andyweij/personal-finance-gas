@@ -23,6 +23,7 @@ import { openDividendTaxModal } from './dividendTaxEntry';
 import { openInsuranceModal } from './insuranceEntry';
 import { openMonthCloseWizard } from './monthCloseEntry';
 import { openEinvoiceImportModal } from './einvoiceImportEntry';
+import { openFeatureFinder } from './featureFinderEntry';
 import { buildProjectSummaries } from '../../../shared/projectTags';
 import { buildSubscriptionRadar } from '../../../shared/subscriptionRadar';
 import { computeSplitReceivablesSummary } from '../../../shared/splits';
@@ -33,7 +34,7 @@ import { getCurrentUiVariant } from './uiVariant';
 const CHEVRON_SVG =
   '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
 
-function openToolsSubtab(ctx: UiContext, sub: AppUiState['toolsSubtab']): void {
+export function openToolsSubtab(ctx: UiContext, sub: AppUiState['toolsSubtab']): void {
   ctx.navigateToTab('tools');
   document.querySelector<HTMLButtonElement>(`#toolsSubtabBar [data-tools-sub="${sub}"]`)?.click();
 }
@@ -49,7 +50,7 @@ function scrollToSection(ctx: UiContext, tab: AppUiState['activeTab'], id: strin
 }
 
 /** 每一個「更多」入口的動作。新增入口到 featureEntries.ts 後，這裡沒補上會編譯失敗。 */
-const MORE_ACTIONS: Record<MoreEntryId, (ctx: UiContext) => void> = {
+export const MORE_ACTIONS: Record<MoreEntryId, (ctx: UiContext) => void> = {
   recurring: (ctx) => openToolsSubtab(ctx, 'recurring'),
   sinking: (ctx) => openToolsSubtab(ctx, 'sinking'),
   utility: (ctx) => openToolsSubtab(ctx, 'utility'),
@@ -226,6 +227,7 @@ export function renderMoreTab(ctx: UiContext): void {
 
 export function bindMoreTabEvents(ctx: UiContext): void {
   buildMoreEntries(ctx);
+  el('moreFeatureSearch').addEventListener('click', () => openFeatureFinder(ctx));
   document.querySelectorAll<HTMLButtonElement>('[data-ui-variant]').forEach((btn) => {
     btn.addEventListener('click', () => {
       ctx.setUiVariant(btn.dataset.uiVariant === 'simple' ? 'simple' : 'classic');

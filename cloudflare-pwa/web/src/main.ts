@@ -48,6 +48,7 @@ import {
   updateFxPreview,
   updateSavingsPreview,
 } from './ui/logTab';
+import { openFeatureFinder } from './ui/featureFinderEntry';
 import { openCategoryRulesModal } from './ui/categoryRulesEntry';
 import { openEinvoiceImportModal } from './ui/einvoiceImportEntry';
 import { bindQuickTemplatesAndAutocompleteEvents, closeAutocompleteDropdown } from './ui/quickTemplatesUi';
@@ -976,6 +977,8 @@ function bindEvents(ctx: UiContext): void {
   });
   // v2.3.0: 「更多」moved from the bottom nav to the top bar (the bottom nav now has 持股)
   el('simpleMoreBtn').addEventListener('click', () => ctx.navigateToTab('more'));
+  // v2.71.0 (Pkg R1): 經典版頂列的找功能
+  el('featureFinderBtn').addEventListener('click', () => openFeatureFinder(ctx));
   document.querySelectorAll<HTMLButtonElement>('[data-simple-back]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const current = ctx.state.activeTab;

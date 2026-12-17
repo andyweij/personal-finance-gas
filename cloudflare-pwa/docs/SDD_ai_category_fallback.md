@@ -1,4 +1,4 @@
-# SDD：自動分類規則沒命中時，由 Gemini Decision 從既有分類中挑選（`v2.70.0` ～ `v2.71.0`）
+# SDD：自動分類規則沒命中時，由 Gemini Decision 從既有分類中挑選（`v2.70.0` 起）
 
 > **適用範圍**：僅限 `cloudflare-pwa/`（不動根目錄 GAS 專案）
 > **基準版本**：`v2.69.0`（`DB_SCHEMA_VERSION = '0043'`）
@@ -88,7 +88,7 @@ Google 的 Decisions API（模型 `gemini-decision-2`）專門回答「從固定
 | 工作包 | 版本 | 核心內容 | 主要模組 | Migration |
 | :--- | :--- | :--- | :--- | :--- |
 | AC1 | `v2.70.0` | Decisions API 串接、共用純函式、`/api/ai/categorize`；記帳表單的 AI 建議 | `worker/aiDecision.ts`（新增）、`shared/aiCategorize.ts`（新增）、`worker/index.ts`、`web/src/ui/aiClient.ts`、`web/src/ui/logTab.ts` | 無 |
-| AC2 | `v2.71.0` | 發票匯入「未分類」列的批次 AI 分類 | `shared/einvoice.ts`、`web/src/ui/einvoiceImportUi.ts` | 無 |
+| AC2 | 未定（`v2.71.0` 已由找功能 Pkg R1 使用） | 發票匯入「未分類」列的批次 AI 分類 | `shared/einvoice.ts`、`web/src/ui/einvoiceImportUi.ts` | 無 |
 
 AC2 依賴 AC1 的端點，可以分開出版，也可以合併成一版。
 
