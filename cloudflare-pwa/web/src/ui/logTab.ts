@@ -48,6 +48,8 @@ import {
   normalizeForMatch,
 } from '../../../shared/categoryRules';
 import { openCategoryRulesModal } from './categoryRulesEntry';
+import { canAiSuggestCategory, suggestCategoryByAi } from './aiCategorizeUi';
+import type { AiCategoryPick } from '../../../shared/aiCategorize';
 import { openCustomCategoriesModal, renderQuickTemplatesStrip, syncLogFormTypeAndCurrencyDom } from './quickTemplatesUi';
 import { createDefaultLedgerSearchState, type UiContext } from './state';
 
@@ -265,6 +267,8 @@ function buildAllCategoriesByType(ctx: UiContext): Record<string, string[]> {
 
 export function clearAutoCategoryRuleUi(ctx?: UiContext): void {
   lastRuleUndo = null;
+  cancelAiCategorySuggest();
+  aiSkipItemName = '';
   if (ctx) ctx.state.logCategoryTouched = false;
   const bar = document.getElementById('logRuleAppliedBar');
   if (bar) {
@@ -278,7 +282,15 @@ export function clearAutoCategoryRuleUi(ctx?: UiContext): void {
   }
 }
 
-export function applyAutoCategoryRuleToForm(ctx: UiContext): void {
+/**
+ * @param opts.fromHistory 品名剛從自動完成清單（歷史紀錄）帶入、分類也照歷史選好了：規則仍優先，
+ *   但規則沒命中時不再問 AI（AI 只補規則與歷史都沒結果的情況）
+ */
+export function applyAutoCategoryRuleToForm(ctx: UiContext, opts?: { fromHistory?: boolean }): void {
+  if (opts?.fromHistory) {
+    const name = (document.getElementById('itemNameInput') as HTMLInputElement | null)?.value || '';
+    aiSkipItemName = normalizeForMatch(name);
+  }
   if (ctx.state.logCategoryTouched) return;
   const itemEl = document.getElementById('itemNameInput') as HTMLInputElement | null;
   const noteEl = document.getElementById('noteInput') as HTMLInputElement | null;
@@ -291,16 +303,22 @@ export function applyAutoCategoryRuleToForm(ctx: UiContext): void {
     bar.hidden = true;
     bar.innerHTML = '';
     lastRuleUndo = null;
+    cancelAiCategorySuggest();
     return;
   }
 
   const snap = ctx.engine.getSnapshot();
   const rules = snap.settings.categoryRules || [];
-  if (rules.length === 0) return;
-
-  const categoriesByType = buildAllCategoriesByType(ctx);
-  const hit = matchCategoryRule(rules, { itemName, note, type: ctx.state.logType }, categoriesByType);
-  if (!hit) return;
+  const hit =
+    rules.length > 0
+      ? matchCategoryRule(rules, { itemName, note, type: ctx.state.logType }, buildAllCategoriesByType(ctx))
+      : null;
+  if (!hit) {
+    // v2.70.0（Pkg AC1）：規則沒命中時，請 AI 從目前類型的分類中挑一個（只用品名）
+    scheduleAiCategorySuggest(ctx);
+    return;
+  }
+  cancelAiCategorySuggest();
 
   const prevCategory = ctx.state.logCategory;
   const prevItemName = itemEl.value;
@@ -315,6 +333,15 @@ export function applyAutoCategoryRuleToForm(ctx: UiContext): void {
   const text = document.createElement('span');
   text.className = 'rule-applied-text';
   text.textContent = `📌 依規則：${hit.rule.keyword} → ${hit.category}`;
+  bar.appendChild(text);
+  appendUndoAndManage(ctx, bar, itemEl);
+  bar.hidden = false;
+
+  renderLogCategories(ctx);
+}
+
+/** 規則或 AI 帶出分類後的「復原」與 ⚙️（管理規則） */
+function appendUndoAndManage(ctx: UiContext, bar: HTMLElement, itemEl: HTMLInputElement): void {
   const undoBtn = document.createElement('button');
   undoBtn.type = 'button';
   undoBtn.className = 'rule-applied-link';
@@ -329,6 +356,11 @@ export function applyAutoCategoryRuleToForm(ctx: UiContext): void {
     lastRuleUndo = null;
     bar.hidden = true;
     bar.innerHTML = '';
+    const prompt = document.getElementById('logRuleSavePrompt');
+    if (prompt) {
+      prompt.hidden = true;
+      prompt.innerHTML = '';
+    }
     renderLogCategories(ctx);
   });
   const manageBtn = document.createElement('button');
@@ -338,12 +370,99 @@ export function applyAutoCategoryRuleToForm(ctx: UiContext): void {
   manageBtn.setAttribute('aria-label', '管理自動分類規則');
   manageBtn.textContent = '⚙️';
   manageBtn.addEventListener('click', () => openCategoryRulesModal(ctx));
-  bar.appendChild(text);
   bar.appendChild(undoBtn);
   bar.appendChild(manageBtn);
-  bar.hidden = false;
+}
 
-  renderLogCategories(ctx);
+/* ------------------------------------------------ v2.70.0（Pkg AC1）AI 補分類 */
+
+const AI_SUGGEST_DEBOUNCE_MS = 400;
+/** 「是不是」只列出機率至少這麼高的候選 */
+const AI_SUGGEST_MIN_SHOWN_P = 0.05;
+let aiSuggestTimer: ReturnType<typeof setTimeout> | null = null;
+/** 每次排程或取消都加一，舊的回應回來時就知道已經過時 */
+let aiSuggestSeq = 0;
+/** 分類已照歷史紀錄帶出的品名（正規化後）；同一個品名不再問 AI */
+let aiSkipItemName = '';
+
+function cancelAiCategorySuggest(): void {
+  aiSuggestSeq += 1;
+  if (aiSuggestTimer) {
+    clearTimeout(aiSuggestTimer);
+    aiSuggestTimer = null;
+  }
+}
+
+function scheduleAiCategorySuggest(ctx: UiContext): void {
+  cancelAiCategorySuggest();
+  if (ctx.state.logCategoryTouched || !canAiSuggestCategory()) return;
+  const itemName = (document.getElementById('itemNameInput') as HTMLInputElement | null)?.value || '';
+  if (aiSkipItemName && normalizeForMatch(itemName) === aiSkipItemName) return;
+  const seq = aiSuggestSeq;
+  aiSuggestTimer = setTimeout(() => {
+    aiSuggestTimer = null;
+    void runAiCategorySuggest(ctx, seq);
+  }, AI_SUGGEST_DEBOUNCE_MS);
+}
+
+async function runAiCategorySuggest(ctx: UiContext, seq: number): Promise<void> {
+  const itemEl = document.getElementById('itemNameInput') as HTMLInputElement | null;
+  if (!itemEl || ctx.state.logCategoryTouched) return;
+  const itemName = itemEl.value.trim();
+  if (!itemName) return;
+  const type = ctx.state.logType;
+  const categories = getEffectiveCategoriesForType(type, ctx.engine.getSnapshot().settings.customCategories);
+  if (categories.length < 2) return;
+
+  const pick = await suggestCategoryByAi(type, itemName, categories);
+  // 回應回來前：品名、類型改了，使用者自己點了分類，或又排了新的請求 → 丟棄
+  if (seq !== aiSuggestSeq || !pick) return;
+  if (ctx.state.logCategoryTouched || ctx.state.logType !== type || itemEl.value.trim() !== itemName) return;
+  renderAiCategoryPick(ctx, pick, itemEl);
+}
+
+function formatAiPercent(p: number): string {
+  return `${Math.round(p * 100)}%`;
+}
+
+function renderAiCategoryPick(ctx: UiContext, pick: AiCategoryPick, itemEl: HTMLInputElement): void {
+  const bar = document.getElementById('logRuleAppliedBar');
+  if (!bar) return;
+  const candidates = pick.candidates.filter((c) => c.type === ctx.state.logType);
+  const top = candidates[0];
+  if (!top) return;
+  bar.innerHTML = '';
+
+  if (pick.level === 'auto') {
+    lastRuleUndo = { prevCategory: ctx.state.logCategory, prevItemName: itemEl.value };
+    ctx.state.logCategory = top.category;
+    const text = document.createElement('span');
+    text.className = 'rule-applied-text';
+    text.textContent = `✨ AI：${top.category}（${formatAiPercent(top.p)}）`;
+    text.title = '規則沒有對到，由 AI 從你的分類中挑選';
+    bar.appendChild(text);
+    appendUndoAndManage(ctx, bar, itemEl);
+    bar.hidden = false;
+    renderLogCategories(ctx);
+    maybeOfferSaveCategoryRule(ctx, top.category);
+    return;
+  }
+
+  // suggest：不改目前的分類，只列出候選讓使用者點
+  const label = document.createElement('span');
+  label.className = 'rule-applied-text ai-suggest-label';
+  label.textContent = '✨ 是不是：';
+  label.title = '規則沒有對到，AI 的猜測（不確定時只列出來，不會自動選）';
+  bar.appendChild(label);
+  for (const c of candidates.filter((x) => x.p >= AI_SUGGEST_MIN_SHOWN_P)) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chip-btn sm ai-cat-candidate';
+    btn.textContent = `${c.category} ${formatAiPercent(c.p)}`;
+    btn.addEventListener('click', () => selectLogCategoryByUser(ctx, c.category));
+    bar.appendChild(btn);
+  }
+  bar.hidden = false;
 }
 
 function maybeOfferSaveCategoryRule(ctx: UiContext, chosenCategory: string): void {
@@ -417,6 +536,23 @@ function maybeOfferSaveCategoryRule(ctx: UiContext, chosenCategory: string): voi
   prompt.hidden = false;
 }
 
+/** 使用者自己選了分類（點分類列，或點 AI 列出的候選） */
+function selectLogCategoryByUser(ctx: UiContext, c: string): void {
+  const box = el('categoryChips');
+  if (c !== box.dataset.copiedCategory) delete box.dataset.copiedCategory;
+  ctx.state.logCategory = c;
+  ctx.state.logCategoryTouched = true;
+  lastRuleUndo = null;
+  cancelAiCategorySuggest();
+  const bar = document.getElementById('logRuleAppliedBar');
+  if (bar) {
+    bar.hidden = true;
+    bar.innerHTML = '';
+  }
+  renderLogCategories(ctx);
+  maybeOfferSaveCategoryRule(ctx, c);
+}
+
 export function renderLogCategories(ctx: UiContext): void {
   const box = el('categoryChips');
   box.innerHTML = '';
@@ -434,19 +570,7 @@ export function renderLogCategories(ctx: UiContext): void {
     b.type = 'button';
     b.className = 'chip-btn sm' + (c === ctx.state.logCategory ? ' active' : '');
     b.textContent = c;
-    b.addEventListener('click', () => {
-      if (c !== box.dataset.copiedCategory) delete box.dataset.copiedCategory;
-      ctx.state.logCategory = c;
-      ctx.state.logCategoryTouched = true;
-      lastRuleUndo = null;
-      const bar = document.getElementById('logRuleAppliedBar');
-      if (bar) {
-        bar.hidden = true;
-        bar.innerHTML = '';
-      }
-      renderLogCategories(ctx);
-      maybeOfferSaveCategoryRule(ctx, c);
-    });
+    b.addEventListener('click', () => selectLogCategoryByUser(ctx, c));
     box.appendChild(b);
   }
   const addCatBtn = document.createElement('button');

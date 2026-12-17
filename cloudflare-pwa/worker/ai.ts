@@ -17,7 +17,7 @@ import { base64UrlDecode, base64UrlEncode } from './webPush';
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 export const DEFAULT_AI_DAILY_LIMIT = 60;
-const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+export const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 

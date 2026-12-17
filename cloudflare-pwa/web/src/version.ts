@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.69.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.70.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0043';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0043';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.70.0：記帳自動分類新增「AI 補分類」（Pkg AC1）。記帳表單的品名沒有對到任何自動分類規則、也不是從歷史紀錄帶入時，會請 Gemini Decision 從這個類型的分類中挑一個：很有把握時直接選好並顯示「✨ AI：分類（百分比）」，可以按「復原」，也會問你要不要存成規則；不太確定時只列出「✨ 是不是：」幾個候選讓你點。只送出品名與分類名稱，使用你在「設定 → AI 記帳」輸入的同一把金鑰；次數另外計算，不占每日 AI 次數。同一個品名只問一次；沒設定 AI、離線或 AI 出錯時畫面和以前一樣。經典版與簡潔版都適用。不需要資料庫遷移。',
+
   'v2.69.0：Memo 更容易加超連結。先選取一段文字，直接貼上網址就會變成連結（例如選取「訂房網站」再貼上網址），編輯模式與檢視畫面就地編輯都可以用；快捷列也新增 🔗：選取文字後按下，會自動包成連結並選好網址的位置，貼上網址即可；選取的是網址時則會請你輸入連結文字。只接受 http、https 與 mailto 網址，加錯了可以用 ↶ 退回。不需要資料庫遷移。',
 
   'v2.68.0：Memo 可以在檢視畫面直接編輯清單與表格，不用進「編輯」看 Markdown 符號。點清單項目（•、1.、待辦）的文字就地出現輸入框，按 Enter 存檔並新增下一項（編號自動 +1、待辦是未勾選），在空白項目按 Enter 結束清單、按倒退鍵刪掉這一項並回到上一項，Esc 取消。點表格任一格就地輸入，Enter 到下一列同一欄、Tab／Shift+Tab 到下一格／上一格，輸入 | 會自動處理。點其他地方或離開 Memo 都會自動存檔，也可以用 ↶ 退回。注意：待辦現在要點勾選框才會勾選，點文字是編輯。共同帳本的僅檢視成員不能編輯。不需要資料庫遷移。',

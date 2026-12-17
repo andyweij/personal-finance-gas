@@ -38,6 +38,7 @@
 3. **雙介面版本對齊**：新增的入口都要登記在 `web/src/ui/featureEntries.ts`（簡潔版放在「更多」的話，要補 `moreTab.ts` 的 `MORE_ACTIONS`），並通過 `tests/feature-entries.test.ts` 和 `tests/e2e/ui-variants.e2e.mjs`。
 4. **首屏分包守恆**：規則管理彈窗、發票匯入精靈都用 `deferredUi.ts` 的 `lazyModule(() => import(...))` 按需載入。
 5. **100% 離線優先與確定性計算**：規則比對、發票解析和重複比對全部是 `shared/` 的純函式，在本機完成，不呼叫 AI、不發網路請求（寫入後由 `SyncEngine` 背景同步）。
+   - `v2.70.0` 起的有限例外：規則沒命中時，記帳表單可選擇性地請 AI 補分類；規則比對本身不變。見 [SDD_ai_category_fallback.md](./SDD_ai_category_fallback.md)。
 6. **隱私**：分享進來的圖片只暫存在本機（Cache Storage），交給 AI 解析或使用者取消後立即刪除；發票 CSV 不上傳伺服器原檔，只送出使用者確認後的記帳資料。
 7. **多 manifest 一致性**：App 圖示功能（`v2.48.0`）有 7 份 manifest（`manifest.webmanifest` 與 `manifest-*.webmanifest`）。`shortcuts` 與 `share_target` 必須**每一份都相同**，由新增的單元測試把關。
 

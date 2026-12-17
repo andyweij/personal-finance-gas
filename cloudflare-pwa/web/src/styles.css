@@ -5059,6 +5059,9 @@ body { isolation: isolate; }
   font-weight: 600;
   color: var(--primary);
 }
+/* v2.70.0：AI 不確定時只列出候選，標籤不撐滿整列，候選按鈕緊接在後 */
+.rule-applied-text.ai-suggest-label { flex: 0 0 auto; }
+.rule-applied-bar .ai-cat-candidate { margin: 0; }
 .rule-applied-link {
   background: none;
   border: none;

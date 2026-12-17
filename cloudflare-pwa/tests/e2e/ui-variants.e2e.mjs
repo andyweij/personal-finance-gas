@@ -131,6 +131,7 @@ async function checkPetMenu(page, variant) {
 
 // v2.15.0: AI 一句話記帳 — the backend is mocked: status says a key is set, quick-entry returns two entries
 const petTalkRequests = [];
+const aiCategorizeRequests = [];
 async function mockAi(page) {
   // v2.23.0 小平安 AI 對話: lines follow the chosen tone
   await page.route('**/api/ai/pet-talk', (route) => {
@@ -166,6 +167,20 @@ async function mockAi(page) {
       },
     })
   );
+  // v2.70.0 (Pkg AC1) AI 補分類: options are c000… in the order of the request's categories;
+  // 「捷運AI測試」is a sure 交通, 「模糊AI測試」is unsure (餐飲 50% / 日用品 30%)
+  await page.route('**/api/ai/categorize', (route) => {
+    const req = route.request().postDataJSON() || {};
+    aiCategorizeRequests.push(req);
+    const type = req.types?.[0];
+    const cats = req.categoriesByType?.[type] || [];
+    const id = (name) => `c${String(cats.indexOf(name)).padStart(3, '0')}`;
+    const item = req.items?.[0] || {};
+    let ranked = [];
+    if (item.itemName === '捷運AI測試') ranked = [{ option: id('交通'), p: 0.93 }, { option: id('其他'), p: 0.04 }];
+    if (item.itemName === '模糊AI測試') ranked = [{ option: id('餐飲'), p: 0.5 }, { option: id('日用品'), p: 0.3 }, { option: id('其他'), p: 0.02 }];
+    return route.fulfill({ json: { decisionUsedToday: aiCategorizeRequests.length, decisionDailyLimit: 300, picks: ranked.length ? [{ key: item.key, ranked }] : [] } });
+  });
   await page.route('**/api/ai/status', (route) =>
     route.fulfill({ json: { available: true, configured: true, keyHint: 'abcd', model: 'gemini-2.5-flash', defaultModel: 'gemini-2.5-flash', usedToday: 0, dailyLimit: 60 } })
   );
@@ -1466,6 +1481,69 @@ async function checkCategoryRulesAndEinvoice(page, variant) {
   await closeOverlays(page);
 }
 
+// v2.70.0 (Pkg AC1): 規則沒命中時 AI 補分類 —— 有把握時預選並可復原、會問要不要存成規則；不確定時只列候選
+async function checkAiCategorySuggest(page, variant) {
+  const classic = variant === 'classic';
+  if (classic) {
+    await page.click('#bottomNav .nav-btn[data-tab="log"]');
+    await page.click('#logSubtabBar [data-log-sub="entry"]');
+  } else {
+    await page.click('#simpleAddBtn');
+    await page.waitForFunction(() => document.getElementById('quickAddBackdrop')?.classList.contains('open') === true);
+  }
+  await page.click(classic ? '#logTypeChips [data-type="日常花費"]' : '#qaTypeSeg [data-qa-type="日常花費"]');
+  const activeCategory = () => page.evaluate(() => document.querySelector('#categoryChips .chip-btn.active')?.textContent || '');
+  const barText = () => page.evaluate(() => {
+    const bar = document.getElementById('logRuleAppliedBar');
+    return bar && !bar.hidden ? bar.textContent || '' : '';
+  });
+  const before = aiCategorizeRequests.length;
+
+  // 有把握：直接選好「交通」
+  const initial = await activeCategory();
+  await page.fill('#itemNameInput', '捷運AI測試');
+  await page.locator('#itemNameInput').blur();
+  await page.waitForFunction(() => (document.getElementById('logRuleAppliedBar')?.textContent || '').includes('✨ AI：交通'), null, { timeout: 3000 }).catch(() => undefined);
+  check(`${variant}: AI 補分類 preselects a sure category`, (await barText()).includes('✨ AI：交通（93%）') && (await activeCategory()) === '交通', `${await barText()} / ${await activeCategory()}`);
+  const sent = aiCategorizeRequests.at(-1) || {};
+  check(`${variant}: AI 補分類 sends only the item name and this type's categories`,
+    JSON.stringify(sent.items) === JSON.stringify([{ key: 'form', itemName: '捷運AI測試' }]) && JSON.stringify(sent.types) === JSON.stringify(['日常花費']),
+    JSON.stringify(sent));
+  const savePrompt = await page.evaluate(() => {
+    const el = document.getElementById('logRuleSavePrompt');
+    return el && !el.hidden ? el.textContent || '' : '';
+  });
+  check(`${variant}: AI 補分類 offers to save a rule`, savePrompt.includes('捷運AI測試 → 交通'), savePrompt);
+  await page.click('#logRuleAppliedBar .rule-applied-link:text("復原")');
+  check(`${variant}: AI 補分類 undo restores the category`, (await activeCategory()) === initial && (await barText()) === '', `${await activeCategory()} vs ${initial}`);
+
+  // 同一個品名再 blur：使用者已經自己決定過（復原），不再問 AI
+  const afterUndo = aiCategorizeRequests.length;
+  await page.locator('#itemNameInput').focus();
+  await page.locator('#itemNameInput').blur();
+  await page.waitForTimeout(700);
+  check(`${variant}: AI 補分類 does not ask again after undo`, aiCategorizeRequests.length === afterUndo, String(aiCategorizeRequests.length - afterUndo));
+
+  // 不確定：分類不變，只列候選；點候選就選好
+  await page.click(classic ? '#logTypeChips [data-type="日常花費"]' : '#qaTypeSeg [data-qa-type="日常花費"]');
+  await page.fill('#itemNameInput', '');
+  await page.locator('#itemNameInput').blur();
+  await page.fill('#itemNameInput', '模糊AI測試');
+  await page.locator('#itemNameInput').blur();
+  await page.waitForTimeout(800);
+  const unsureBar = await barText();
+  const candidates = await page.$$eval('#logRuleAppliedBar .ai-cat-candidate', (bs) => bs.map((b) => b.textContent));
+  check(`${variant}: AI 補分類 lists candidates when unsure`, unsureBar.includes('是不是') && candidates.join(',') === '餐飲 50%,日用品 30%', `${unsureBar} [${candidates.join(',')}]`);
+  if (candidates.length) {
+    await page.click('#logRuleAppliedBar .ai-cat-candidate >> nth=1');
+    check(`${variant}: AI 補分類 candidate tap selects it`, (await activeCategory()) === '日用品' && (await barText()) === '', await activeCategory());
+  }
+  check(`${variant}: AI 補分類 made at most one request per item`, aiCategorizeRequests.length - before <= 2, String(aiCategorizeRequests.length - before));
+
+  await page.fill('#itemNameInput', '');
+  await closeOverlays(page);
+}
+
 // v2.52.0 (Pkg D): 異常與漲價留意卡片（雙介面顯示、紅點、隱私遮罩、點擊跳轉明細、忽略與設定開關）
 async function checkInsightsCard(page, variant) {
   const classic = variant === 'classic';
@@ -1616,6 +1694,7 @@ try {
     await checkStockScreenshot(page, 'classic');
     await checkMonthlyWrapped(page, 'classic');
     await checkCategoryRulesAndEinvoice(page, 'classic');
+    await checkAiCategorySuggest(page, 'classic');
     await checkInsightsCard(page, 'classic');
     check('classic: no page errors', errors.length === 0, errors.join(' | '));
     await context.close();
@@ -1965,6 +2044,7 @@ try {
     await checkStockScreenshot(page, 'simple');
     await checkMonthlyWrapped(page, 'simple');
     await checkCategoryRulesAndEinvoice(page, 'simple');
+    await checkAiCategorySuggest(page, 'simple');
     await checkInsightsCard(page, 'simple');
 
     // switch back to 經典版 from 更多

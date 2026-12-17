@@ -20,6 +20,10 @@ export interface WorkerEnv {
   AI_DAILY_LIMIT?: string;
   /** v2.15.0: default Gemini model (default gemini-2.5-flash) */
   AI_GEMINI_MODEL?: string;
+  /** v2.70.0: Decisions API model for AI category suggestions (default gemini-decision-2) */
+  AI_DECISION_MODEL?: string;
+  /** v2.70.0: category-suggestion requests per account per day (default 300), counted apart from AI_DAILY_LIMIT */
+  AI_DECISION_DAILY_LIMIT?: string;
   /**
    * v2.44.0: Google Apps Script relay for TWSE MIS (scripts/twse-mis-proxy.gs) — both are Worker secrets.
    * mis.twse.com.tw rejects requests from Workers; without these, Taiwan quotes come from Yahoo Finance (~20 min delayed).

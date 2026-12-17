@@ -701,7 +701,8 @@ export function bindQuickTemplatesAndAutocompleteEvents(ctx: UiContext): void {
         }
         hide();
         // v2.50.0: 自動分類規則優先於歷史推測（若使用者尚未手動改過分類）
-        applyAutoCategoryRuleToForm(ctx);
+        // v2.70.0: 分類已照歷史帶出，規則沒命中時不再問 AI
+        applyAutoCategoryRuleToForm(ctx, { fromHistory: true });
       });
       dropdown.appendChild(opt);
       currentButtons.push(opt);
