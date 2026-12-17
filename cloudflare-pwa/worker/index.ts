@@ -126,6 +126,14 @@ import {
   saveAiKey,
   verifyGeminiKey,
 } from './ai';
+import { aiDecisionDailyLimit, decisionUsageDay, defaultDecisionModel, geminiDecide } from './aiDecision';
+import {
+  CATEGORIZE_SHARED_INPUT,
+  buildCategorizeOptions,
+  buildCategorizeQuestions,
+  extractRawPicks,
+  sanitizeCategorizeRequest,
+} from '../shared/aiCategorize';
 import { sanitizeQuickEntryRequest } from '../shared/aiQuickEntry';
 import {
   GEMINI_PET_TALK_SCHEMA,
@@ -1685,6 +1693,35 @@ export function createApp() {
       }));
     } catch (err) {
       return aiRouteError(c, err, '券商截圖讀取失敗');
+    }
+  });
+
+  // v2.70.0 (Pkg AC1) AI 補分類: Gemini Decision picks from the user's own categories when no rule matched.
+  // Separate model (AI_DECISION_MODEL) and its own daily count (ai_usage day "YYYY-MM-DD#decide"), so it never uses up
+  // the quota of the other AI features. Only item / store names and category names are sent.
+  app.post('/api/ai/categorize', requireAuth, async (c) => {
+    try {
+      await requireAiAvailable(c);
+      const parsed = await readJsonBodyLimited(c, 64 * 1024, '內容太長了。');
+      if (!parsed.ok) return parsed.response;
+      const req = sanitizeCategorizeRequest(parsed.body);
+      const options = buildCategorizeOptions(req);
+      const user = c.get('authUser');
+      const row = await getAiKeyRow(c.env.DB, user.id);
+      if (!row) throw new AiError('請先到「設定 → AI 記帳」輸入你的 Gemini 金鑰。', 400);
+      const apiKey = await decryptApiKey(c.env, user.id, row.key_cipher, row.key_iv);
+      const day = decisionUsageDay(aiToday(c));
+      const limit = aiDecisionDailyLimit(c.env);
+      const used = await reserveAiRequest(c.env.DB, user.id, day, limit);
+      const r = await geminiDecide(apiKey, defaultDecisionModel(c.env), {
+        label: 'categorize',
+        input: CATEGORIZE_SHARED_INPUT,
+        questions: buildCategorizeQuestions(req, options),
+      });
+      await addAiTokens(c.env.DB, user.id, day, r.tokens).catch(() => undefined);
+      return c.json({ picks: extractRawPicks(req, options, r.answers), decisionUsedToday: used, decisionDailyLimit: limit });
+    } catch (err) {
+      return aiRouteError(c, err, 'AI 分類失敗');
     }
   });
 

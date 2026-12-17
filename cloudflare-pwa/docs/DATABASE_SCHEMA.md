@@ -1,10 +1,10 @@
-# 資料庫 Schema 設計架構（v2.69.0 / D1 Schema `0043`）
+# 資料庫 Schema 設計架構（v2.70.0 / D1 Schema `0043`）
 
 > **系統架構**：Cloudflare D1（SQLite）雲端主資料庫 ＋ 瀏覽器 IndexedDB 離線優先快取（`LocalFinanceDB`）
 >
 > **最新 Migration**：[`0043_mcp_tokens.sql`](../migrations/0043_mcp_tokens.sql)（`0042` 由 [SDD_local_encryption.md](./SDD_local_encryption.md) 預留，目前沒有這個檔案）
 >
-> **對應版本**：`APP_VERSION = 2.69.0` / `DB_SCHEMA_VERSION = 0043` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
+> **對應版本**：`APP_VERSION = 2.70.0` / `DB_SCHEMA_VERSION = 0043` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
 
 ---
 
@@ -333,7 +333,7 @@ flowchart LR
 | `0030` | `0030_memos.sql` | 新增 `memos` 資料表（Memo 快速筆記：Markdown 內文、置頂、顏色、標籤、`linked_cashflow_ids_json` 連結的流水帳 id；複合主鍵 `(user_id, id)`，v2.8.0） |
 | `0031` | `0031_networth_breakdown.sql` | `networth_history` 新增 `breakdown_json TEXT NOT NULL DEFAULT '{}'`（月底快照各細分類金額，供自訂淨資產統計；未遷移時快照照常寫入合計，v2.11.0） |
 | `0032` | `0032_push_subscriptions.sql` | 新增 `push_subscriptions`：每台裝置的 Web Push 訂閱（endpoint、p256dh、auth）與通知設定（每日記帳提醒、提醒時間、預算提醒），以及避免重複發送的狀態（`last_daily_on`、`budget_month`、`budget_level`、`failure_count`）。刪除使用者時一併刪除（v2.13.0） |
-| `0033` | `0033_ai_assistant.sql` | 新增 `ai_keys`（每個帳號自己的 Gemini API 金鑰，以 Worker secret `AI_KEY_ENCRYPTION_KEY` 做 AES-GCM 加密、附加資料綁 user id；`key_hint` 只存末四碼；`model` 模型名稱）與 `ai_usage`（每人每天的呼叫次數與 token 數，用於每日上限 `AI_DAILY_LIMIT`）。刪除使用者時一併刪除（v2.15.0） |
+| `0033` | `0033_ai_assistant.sql` | 新增 `ai_keys`（每個帳號自己的 Gemini API 金鑰，以 Worker secret `AI_KEY_ENCRYPTION_KEY` 做 AES-GCM 加密、附加資料綁 user id；`key_hint` 只存末四碼；`model` 模型名稱）與 `ai_usage`（每人每天的呼叫次數與 token 數，用於每日上限 `AI_DAILY_LIMIT`）。刪除使用者時一併刪除（v2.15.0）。v2.70.0 起，AI 補分類（Decisions API）的次數另外記在 `day` 為 `YYYY-MM-DD#decide` 的列，上限 `AI_DECISION_DAILY_LIMIT`，不需要新的 migration |
 | `0034` | `0034_push_bill_alerts.sql` | 在 `push_subscriptions` 加入 `bill_alert`（每台裝置的帳單與到期提醒，預設開啟）及 `sent_alerts_json`（去重鍵與送出日期，保留最多 45 天並控制在 2 KB 內）。沿用既有每小時推播排程（v2.28.0） |
 | `0035` | `0035_account_bank_info.sql` | `asset_items` 新增 `bank_code`、`bank_account_no`、`td_start_date`、`td_term_months`（現金類帳戶的銀行代碼、帳號與定存期限；推播去重鍵 `td:<assetId>:<到期日>:-7`／`:0`）。未遷移時同步帶入這些值會被拒絕並提示遷移，備份匯入則略過這些欄位（v2.34.0） |
 | `0036` | `0036_budgets_projects_subs_perks.sql` | `app_settings` 新增 `category_budgets_json`、`project_budgets_json`；`recurring_items` 新增 `trial_end_date`（免費試用到期日，推播去重鍵 `trial:<recurringId>:<到期日>:-3`／`:-1`）；`asset_items` 新增 `card_perks_json`（信用卡回饋規則）。+0 額外 D1 查詢（v2.39.0–v2.42.0） |

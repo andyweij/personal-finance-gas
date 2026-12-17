@@ -12,6 +12,7 @@ import type {
 } from '../../../shared/aiQuickEntry';
 import { resolveAiDefaultAccount } from '../../../shared/aiQuickEntry';
 import type { HealthStats } from '../../../shared/aiHealthCheck';
+import type { AiCategorizeRequest, AiRawCategoryPick } from '../../../shared/aiCategorize';
 import type { PetTalkRequest } from '../../../shared/aiPetTalk';
 import type { AiRawLedgerQuery } from '../../../shared/aiLedgerQuery';
 import { computeAllSavingsSummary } from '../../../shared/calculations';
@@ -53,9 +54,31 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<T> 
     throw new Error('需要網路連線才能使用 AI 記帳');
   }
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(data.error === 'AUTH_REQUIRED' ? '請先重新登入' : data.error || 'AI 記帳失敗');
+  if (!res.ok) {
+    throw new AiApiError(data.error === 'AUTH_REQUIRED' ? '請先重新登入' : data.error || 'AI 記帳失敗', res.status);
+  }
   return data;
 }
+
+/** v2.70.0: 帶 HTTP 狀態碼的錯誤（AI 補分類要分辨「額度用完」） */
+export class AiApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+  }
+}
+
+export interface AiCategorizeResponse {
+  picks: AiRawCategoryPick[];
+  decisionUsedToday: number;
+  decisionDailyLimit: number;
+}
+
+/** v2.70.0（Pkg AC1）：請 Gemini Decision 從現有分類中挑（req 必須先經過 sanitizeCategorizeRequest） */
+export const requestAiCategorize = (req: AiCategorizeRequest) =>
+  api<AiCategorizeResponse>('POST', '/api/ai/categorize', req);
 
 export function requestAffordabilityAdvice(body: AffordabilityAdviceRequest) {
   return api<{ recommendation: AffordabilityChoice; comment: string; usedToday: number; dailyLimit: number }>(

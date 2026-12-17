@@ -6,7 +6,7 @@
 > 1. Pkg AC1：Decisions API 的 Worker 端串接；記帳表單在規則沒命中時，自動列出 AI 建議的分類
 > 2. Pkg AC2：電子發票匯入時，把「未分類」的列一次交給 AI 分類
 >
-> **狀態**：草稿，待審核
+> **狀態**：Pkg AC1 已實作（`v2.70.0`）；Pkg AC2 尚未實作
 > **前置閱讀**：
 > - `docs/SDD_quick_capture_and_auto_category.md`（Pkg B 自動分類規則、Pkg C 發票匯入）
 > - Google 官方文件：Decisions API（`https://aistudio.google.com/docs/decisions-api`）、Gemini Decision 2 的模型、定價與速率限制頁
