@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.71.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.71.1';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0043';
@@ -10,6 +10,8 @@ export const DB_SCHEMA_VERSION = '0043';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.71.1：修正「🔍 找功能」在手機上的幾個問題：搜尋時面板不再縮到最下面、被鍵盤蓋住（看起來像視窗消失），會停在鍵盤上方並維持高度；搜尋框不再自動校正（例如打「aa」不會變成「as」）；英文只從字首開始比對，打「as」不會因為「Passkey」而列出帳號與安全。也修正關掉找功能後，下一個彈窗的版面和方向鍵可能受影響的問題。不需要資料庫遷移。',
+
   'v2.71.0：新增「🔍 找功能」（Pkg R1）。功能越來越多，現在可以依「記帳與明細」「分析與回顧」「資產與現金」「投資」「預算與規劃」「小工具」「帳本與設定」分類瀏覽，每個功能都有一行說明；也可以直接打字搜尋，例如打「AA」「訂閱」「匯率」，口語的說法也找得到。點一下就切到那一頁並標出位置，有使用說明的功能可以按「說明」。經典版在頂列右側的 🔍，簡潔版在「更多」頁最上方。完全在手機上運作，離線也能用，不會送出任何資料。不需要資料庫遷移。',
 
   'v2.70.0：記帳自動分類新增「AI 補分類」（Pkg AC1）。記帳表單的品名沒有對到任何自動分類規則、也不是從歷史紀錄帶入時，會請 Gemini Decision 從這個類型的分類中挑一個：很有把握時直接選好並顯示「✨ AI：分類（百分比）」，可以按「復原」，也會問你要不要存成規則；不太確定時只列出「✨ 是不是：」幾個候選讓你點。只送出品名與分類名稱，使用你在「設定 → AI 記帳」輸入的同一把金鑰；次數另外計算，不占每日 AI 次數。同一個品名只問一次；沒設定 AI、離線或 AI 出錯時畫面和以前一樣。經典版與簡潔版都適用。不需要資料庫遷移。',
