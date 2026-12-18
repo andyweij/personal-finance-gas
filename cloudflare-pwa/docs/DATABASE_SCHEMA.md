@@ -1,4 +1,4 @@
-# 資料庫 Schema 設計架構（v2.71.1 / D1 Schema `0043`）
+# 資料庫 Schema 設計架構（v2.72.0 / D1 Schema `0043`）
 
 > **系統架構**：Cloudflare D1（SQLite）雲端主資料庫 ＋ 瀏覽器 IndexedDB 離線優先快取（`LocalFinanceDB`）
 >

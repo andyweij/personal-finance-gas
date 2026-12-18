@@ -7,6 +7,7 @@
  * - 確定性 id 為 `einv-<ledgerId>-<invoiceNo>`（PR 85 複審定案），換帳本時於新帳本建立新紀錄，
  *   不碰原帳本的 tombstone，不觸發 SL-5 帳本邊界保護；「一張發票只存在一個帳本」由跨帳本確定重複保證。
  */
+import type { AiCategorizeItem, AiCategoryCandidate, AiCategoryPick } from './aiCategorize';
 import { buildAutocompleteSuggestions } from './autocomplete';
 import { getEffectiveLedgerId } from './calculations';
 import { matchCategoryRule, normalizeForMatch } from './categoryRules';
@@ -64,8 +65,11 @@ export interface EInvoiceDraft {
   source: '匯入';
   sellerName: string;
   sellerTaxId?: string;
-  categorySource: 'rule' | 'history' | 'unclassified';
+  /** v2.72.0（Pkg AC2）：'ai' = 由 AI 分類，或使用者點了 AI 的候選 */
+  categorySource: 'rule' | 'history' | 'ai' | 'unclassified';
   matchedRuleId?: string;
+  /** v2.72.0（Pkg AC2）：AI 的前幾名候選（只在匯入精靈的記憶體中，不寫進資料庫） */
+  aiCandidates?: AiCategoryCandidate[];
 }
 
 export interface EInvoiceImportedEntry {
@@ -767,4 +771,68 @@ export function pruneEinvoiceImportedHistory(
   const out: Record<string, EInvoiceImportedEntry> = {};
   for (const e of kept) out[e.invoiceNo] = e;
   return out;
+}
+
+// ─── v2.72.0（Pkg AC2）：發票匯入的批次 AI 分類（docs/SDD_ai_category_fallback.md §4） ───
+
+/** 發票匯入讓 AI 一併判斷的類型（依優先順序；選項超過上限時從後面截掉） */
+export const EINVOICE_AI_TYPES: readonly string[] = [
+  CASHFLOW_TYPES.DAILY_EXPENSE,
+  CASHFLOW_TYPES.FIXED_EXPENSE,
+  CASHFLOW_TYPES.SUBSCRIPTION,
+  CASHFLOW_TYPES.TAX_LARGE,
+];
+
+/** 精靈中的一列（只用到這幾個欄位） */
+export interface EInvoiceAiRow {
+  draft: EInvoiceDraft;
+  userEditedCategory?: boolean;
+  dup?: { kind: DuplicateMatch['kind'] };
+}
+
+/** 送給 AI 的代號：列的索引 */
+export function einvoiceAiKey(index: number): string {
+  return `r${index}`;
+}
+
+/** 可以交給 AI 的列：沒有規則或歷史命中、使用者沒改過分類、也不是重複發票 */
+export function isEinvoiceAiEligible(row: EInvoiceAiRow): boolean {
+  return row.draft.categorySource === 'unclassified' && !row.userEditedCategory && !row.dup;
+}
+
+/**
+ * 要送出的項目：只有店名（簡化後當品名、原始店名另外附上），不含金額、品項明細與發票號碼。
+ * `rows` 的順序必須和之後 applyAiPicksToDrafts 的一致（代號是索引）。
+ */
+export function buildEinvoiceAiItems(rows: readonly EInvoiceAiRow[]): AiCategorizeItem[] {
+  const items: AiCategorizeItem[] = [];
+  rows.forEach((row, idx) => {
+    if (!isEinvoiceAiEligible(row)) return;
+    const itemName = simplifySellerName(row.draft.sellerName) || row.draft.itemName;
+    if (!itemName.trim()) return;
+    items.push({ key: einvoiceAiKey(idx), itemName, ...(row.draft.sellerName ? { storeName: row.draft.sellerName } : {}) });
+  });
+  return items;
+}
+
+/**
+ * 把 AI 結果套回各列（picks 的 key 是 einvoiceAiKey(索引)，且已經過 normalizeAiCategoryPicks 驗證）。
+ * - 只改仍然可以交給 AI 的列：請求期間使用者改過、或後來命中規則的列不覆蓋
+ * - auto：改成第一名的類型與分類，來源標成 'ai'
+ * - suggest：分類不變，只記下候選讓使用者點
+ * - none 與未知的 key：不變
+ * 回傳新的陣列；沒變的列原樣回傳。
+ */
+export function applyAiPicksToDrafts<R extends EInvoiceAiRow>(rows: readonly R[], picks: readonly AiCategoryPick[]): R[] {
+  const byKey = new Map(picks.map((p) => [p.key, p]));
+  return rows.map((row, idx) => {
+    const pick = byKey.get(einvoiceAiKey(idx));
+    if (!pick || pick.level === 'none' || pick.candidates.length === 0 || !isEinvoiceAiEligible(row)) return row;
+    const aiCandidates = pick.candidates.map((c) => ({ ...c }));
+    if (pick.level === 'auto') {
+      const top = pick.candidates[0];
+      return { ...row, draft: { ...row.draft, type: top.type, category: top.category, categorySource: 'ai', aiCandidates } };
+    }
+    return { ...row, draft: { ...row.draft, aiCandidates } };
+  });
 }

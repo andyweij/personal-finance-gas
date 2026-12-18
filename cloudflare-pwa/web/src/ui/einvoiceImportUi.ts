@@ -5,9 +5,15 @@ import { computeAllSavingsSummary } from '../../../shared/calculations';
 import { CATEGORY_RULE_KEYWORD_MAX, CATEGORY_RULES_MAX } from '../../../shared/categoryRules';
 import { ALL_CASHFLOW_TYPES, DEFAULT_LEDGER_ID } from '../../../shared/constants';
 import { computeAllCreditCardsSummary } from '../../../shared/creditCard';
+import type { AiCategoryPick } from '../../../shared/aiCategorize';
 import {
+  EINVOICE_AI_TYPES,
   EInvoiceFormatError,
+  applyAiPicksToDrafts,
+  buildEinvoiceAiItems,
+  einvoiceAiKey,
   einvoiceRecordId,
+  isEinvoiceAiEligible,
   findDuplicates,
   parseEInvoiceCsv,
   simplifySellerName,
@@ -19,6 +25,7 @@ import {
   type EInvoiceSkippedLine,
 } from '../../../shared/einvoice';
 import { getEffectiveCategoriesForType, type CashFlowInputPayload } from '../../../shared/validation';
+import { AiBatchError, canAiSuggestCategory, categorizeBatchByAi } from './aiCategorizeUi';
 import { fmtMoney, openModal, showToast } from './helpers';
 import { getActiveLedgers } from './ledgerUi';
 import { getTodayYmd } from './logTab';
@@ -109,6 +116,10 @@ export function openEinvoiceImportModal(ctx: UiContext): void {
   let lastBatch: { ids: string[]; ledgerId: string; importedAt: string; count: number } | null = null;
   let completedResult: { inserted: number; pending: number; ids: string[] } | null = null;
   let busy = false;
+  // v2.72.0（Pkg AC2）：AI 分類結果依發票號碼記住，換帳本或建立規則重算草稿後再套回去
+  const aiPicksByNo = new Map<string, AiCategoryPick>();
+  let aiBusy = false;
+  let fileSeq = 0;
 
   const loadLocalMeta = async () => {
     const [hist, batch] = await Promise.all([
@@ -172,6 +183,65 @@ export function openEinvoiceImportModal(ctx: UiContext): void {
         linkedAccountId: prev?.linkedAccountId,
       };
     });
+    reapplyAiPicks();
+  }
+
+  function reapplyAiPicks(): void {
+    if (aiPicksByNo.size === 0) return;
+    const picks: AiCategoryPick[] = [];
+    rows.forEach((r, idx) => {
+      const p = aiPicksByNo.get(r.record.invoiceNo);
+      if (p) picks.push({ ...p, key: einvoiceAiKey(idx) });
+    });
+    rows = applyAiPicksToDrafts(rows, picks);
+  }
+
+  /** 目前日期範圍內、可以交給 AI 的列 */
+  function aiEligibleRows(): RowState[] {
+    return filteredRows().filter(isEinvoiceAiEligible);
+  }
+
+  async function handleAiCategorize(): Promise<void> {
+    if (aiBusy || busy) return;
+    const visible = new Set(aiEligibleRows());
+    const items = buildEinvoiceAiItems(rows).filter((it) => visible.has(rows[Number(it.key.slice(1))]));
+    if (items.length === 0) return;
+    const noByKey = new Map(items.map((it) => [it.key, rows[Number(it.key.slice(1))].record.invoiceNo]));
+    const seq = fileSeq;
+    aiBusy = true;
+    render();
+    let picks: AiCategoryPick[] = [];
+    let failure: AiBatchError | null = null;
+    try {
+      picks = await categorizeBatchByAi(items, EINVOICE_AI_TYPES, buildCategoriesByType(ctx));
+    } catch (err) {
+      failure = err instanceof AiBatchError ? err : new AiBatchError('AI 分類失敗', [], false);
+      picks = failure.partial;
+    } finally {
+      aiBusy = false;
+    }
+    if (seq !== fileSeq) return; // 請求期間換了檔案
+    for (const p of picks) {
+      const no = noByKey.get(p.key);
+      if (no && p.level !== 'none') aiPicksByNo.set(no, p);
+    }
+    reapplyAiPicks();
+    const asked = new Set(picks.map((p) => noByKey.get(p.key)));
+    const auto = rows.filter((r) => asked.has(r.record.invoiceNo) && r.draft.categorySource === 'ai' && !r.userEditedCategory).length;
+    const suggest = rows.filter((r) => asked.has(r.record.invoiceNo) && r.draft.categorySource === 'unclassified' && r.draft.aiCandidates?.length).length;
+    const none = picks.length - auto - suggest;
+    if (failure) {
+      showToast(
+        failure.quota ? '今天的 AI 分類次數用完了，剩下的請手動選分類' : `AI 分類失敗：${failure.message}`,
+        'error'
+      );
+    } else {
+      const parts = [`AI 分好 ${auto} 筆`];
+      if (suggest) parts.push(`${suggest} 筆列出候選`);
+      if (none > 0) parts.push(`${none} 筆猜不出來`);
+      showToast(parts.join('，'), 'success');
+    }
+    render();
   }
 
   function filteredRows(): RowState[] {
@@ -217,6 +287,8 @@ export function openEinvoiceImportModal(ctx: UiContext): void {
       const parsed = parseEInvoiceCsv(bytes);
       rawRecords = parsed.records;
       skippedLines = parsed.skipped;
+      fileSeq += 1;
+      aiPicksByNo.clear();
       detectedFormat = parsed.format;
       dateFrom = '';
       dateTo = '';
@@ -524,6 +596,27 @@ export function openEinvoiceImportModal(ctx: UiContext): void {
     summaryBar.appendChild(commitBtn);
     root.appendChild(summaryBar);
 
+    // v2.72.0（Pkg AC2）：未分類的列一次交給 AI（使用者按了才送出；只送店名）
+    const aiCount = aiEligibleRows().length;
+    if (aiCount > 0 && (aiBusy || canAiSuggestCategory())) {
+      const aiBar = document.createElement('div');
+      aiBar.className = 'einv-ai-bar';
+      aiBar.id = 'einvoiceAiBar';
+      const aiText = document.createElement('span');
+      aiText.textContent = `未分類 ${aiCount} 筆`;
+      const aiBtn = document.createElement('button');
+      aiBtn.type = 'button';
+      aiBtn.id = 'einvoiceAiCategorizeBtn';
+      aiBtn.className = 'btn btn-outline btn-sm';
+      aiBtn.disabled = aiBusy || busy;
+      aiBtn.textContent = aiBusy ? '✨ AI 分類中…' : `✨ 用 AI 分類這 ${aiCount} 筆`;
+      aiBtn.title = '只送出店名與你的分類名稱，不送金額與品項明細';
+      aiBtn.addEventListener('click', () => void handleAiCategorize());
+      aiBar.appendChild(aiText);
+      aiBar.appendChild(aiBtn);
+      root.appendChild(aiBar);
+    }
+
     const tabsBar = document.createElement('div');
     tabsBar.className = 'seg-bar cols-4 einv-tabs';
     tabsBar.id = 'einvoicePreviewTabs';
@@ -638,14 +731,17 @@ export function openEinvoiceImportModal(ctx: UiContext): void {
               ? '📌 規則'
               : r.draft.categorySource === 'history'
                 ? '🕘 歷史'
-                : '❔ 待分類';
+                : r.draft.categorySource === 'ai'
+                  ? '✨ AI'
+                  : '❔ 待分類';
           meta.appendChild(badge);
 
-          if (!isExact && r.draft.categorySource === 'unclassified') {
+          // AI 分類的列也可以存成規則（使用者自己按，AI 猜的結果不會自動變成規則）
+          if (!isExact && (r.draft.categorySource === 'unclassified' || r.draft.categorySource === 'ai')) {
             const makeRuleBtn = document.createElement('button');
             makeRuleBtn.type = 'button';
             makeRuleBtn.className = 'btn btn-outline btn-sm';
-            makeRuleBtn.textContent = '建立規則';
+            makeRuleBtn.textContent = r.draft.categorySource === 'ai' ? '存成規則' : '建立規則';
             makeRuleBtn.addEventListener('click', async () => {
               const kw = (simplifySellerName(r.draft.sellerName) || r.draft.itemName)
                 .trim()
@@ -677,6 +773,29 @@ export function openEinvoiceImportModal(ctx: UiContext): void {
             meta.appendChild(makeRuleBtn);
           }
           row.appendChild(meta);
+
+          // AI 不太確定：列出候選，點一下套用
+          if (!isExact && r.draft.categorySource === 'unclassified' && !r.userEditedCategory && r.draft.aiCandidates?.length) {
+            const sug = document.createElement('div');
+            sug.className = 'einv-ai-suggest';
+            const lead = document.createElement('span');
+            lead.className = 'muted';
+            lead.textContent = '✨ 是不是：';
+            sug.appendChild(lead);
+            for (const c of r.draft.aiCandidates) {
+              const chip = document.createElement('button');
+              chip.type = 'button';
+              chip.className = 'chip-btn sm einv-ai-candidate';
+              chip.textContent = c.type === r.draft.type ? c.category : `${c.category}（${c.type}）`;
+              chip.addEventListener('click', () => {
+                r.draft = { ...r.draft, type: c.type, category: c.category, categorySource: 'ai' };
+                r.userEditedCategory = true;
+                render();
+              });
+              sug.appendChild(chip);
+            }
+            row.appendChild(sug);
+          }
 
           if (r.dup) {
             const dupLine = document.createElement('div');

@@ -175,11 +175,16 @@ async function mockAi(page) {
     const type = req.types?.[0];
     const cats = req.categoriesByType?.[type] || [];
     const id = (name) => `c${String(cats.indexOf(name)).padStart(3, '0')}`;
-    const item = req.items?.[0] || {};
-    let ranked = [];
-    if (item.itemName === '捷運AI測試') ranked = [{ option: id('交通'), p: 0.93 }, { option: id('其他'), p: 0.04 }];
-    if (item.itemName === '模糊AI測試') ranked = [{ option: id('餐飲'), p: 0.5 }, { option: id('日用品'), p: 0.3 }, { option: id('其他'), p: 0.02 }];
-    return route.fulfill({ json: { decisionUsedToday: aiCategorizeRequests.length, decisionDailyLimit: 300, picks: ranked.length ? [{ key: item.key, ranked }] : [] } });
+    const picks = [];
+    for (const item of req.items || []) {
+      let ranked = [];
+      if (item.itemName === '捷運AI測試') ranked = [{ option: id('交通'), p: 0.93 }, { option: id('其他'), p: 0.04 }];
+      if (item.itemName === '模糊AI測試') ranked = [{ option: id('餐飲'), p: 0.5 }, { option: id('日用品'), p: 0.3 }, { option: id('其他'), p: 0.02 }];
+      // v2.72.0（Pkg AC2）：發票匯入的批次分類
+      if (item.itemName === '星巴克') ranked = [{ option: id('餐飲'), p: 0.88 }, { option: id('其他'), p: 0.05 }];
+      if (ranked.length) picks.push({ key: item.key, ranked });
+    }
+    return route.fulfill({ json: { decisionUsedToday: aiCategorizeRequests.length, decisionDailyLimit: 300, picks } });
   });
   await page.route('**/api/ai/status', (route) =>
     route.fulfill({ json: { available: true, configured: true, keyHint: 'abcd', model: 'gemini-2.5-flash', defaultModel: 'gemini-2.5-flash', usedToday: 0, dailyLimit: 60 } })
@@ -1474,6 +1479,26 @@ async function checkCategoryRulesAndEinvoice(page, variant) {
   await page.locator('#einvoicePreviewTabs').waitFor({ state: 'visible' });
   const tabKeys = await page.$$eval('#einvoicePreviewTabs [data-einv-tab]', (bs) => bs.map((b) => b.dataset.einvTab));
   check(`${variant}: einvoice wizard renders 4 preview tabs`, tabKeys.join(',') === 'new,possible,imported,skipped', tabKeys.join(','));
+
+  // v2.72.0（Pkg AC2）：未分類的列按一下交給 AI，一次請求、只送店名
+  const aiBtn = page.locator('#einvoiceAiCategorizeBtn');
+  const aiBtnText = (await aiBtn.count()) ? await aiBtn.textContent() : '';
+  check(`${variant}: einvoice offers AI for the unclassified rows`, (aiBtnText || '').includes('1 筆'), aiBtnText || '(no button)');
+  const aiBefore = aiCategorizeRequests.length;
+  if (aiBtnText) {
+    await aiBtn.click();
+    await page.waitForFunction(() => !document.getElementById('einvoiceAiCategorizeBtn'), null, { timeout: 3000 }).catch(() => {});
+  }
+  const aiReqs = aiCategorizeRequests.slice(aiBefore);
+  const sent = JSON.stringify(aiReqs);
+  check(`${variant}: einvoice AI sends one request with store names only`,
+    aiReqs.length === 1 && aiReqs[0].items?.length === 1 && aiReqs[0].items[0].itemName === '星巴克' && !sent.includes('155') && !sent.includes('美式'), sent);
+  const aiRow = await page.evaluate(() => {
+    const row = [...document.querySelectorAll('#einvoicePreviewList .einv-row')].find((r) => r.textContent.includes('星巴克'));
+    return row ? `${row.querySelector('.einv-src-badge')?.textContent}|${row.querySelector('.einv-cat-select')?.value}` : '';
+  });
+  check(`${variant}: einvoice AI result is applied and labelled`, aiRow === '✨ AI|餐飲', aiRow);
+
   await page.click('#einvoiceCommitBtn');
   await page.locator('#einvoiceDoneBanner').waitFor({ state: 'visible' });
   const doneTxt = await page.textContent('#einvoiceDoneBanner');
@@ -1545,6 +1570,20 @@ async function checkAiCategorySuggest(page, variant) {
 }
 
 // v2.71.0 (Pkg R1): 找功能 —— 兩個版本的入口、分類篩選、搜尋，並從找功能逐一打開目錄裡的每個功能
+// v2.72.0：鎖定畫面的數字鍵比例照 iOS（整塊接近方形，不再細長）；只量版面，不真的上鎖
+async function checkPinPadShape(page) {
+  const shape = await page.evaluate(() => {
+    const ls = document.getElementById('lockScreen');
+    ls.style.setProperty('display', 'flex', 'important'); // 測試頁用 !important 把鎖定畫面藏起來
+    const r = document.getElementById('pinPad').getBoundingClientRect();
+    const key = document.querySelector('#pinPad .pin-key').getBoundingClientRect();
+    ls.style.removeProperty('display');
+    return { w: Math.round(r.width), h: Math.round(r.height), key: Math.round(key.width) };
+  });
+  check('pin pad keeps the iOS proportions on a 390 × 844 screen',
+    shape.key >= 74 && shape.key <= 80 && shape.w / shape.h >= 0.76 && shape.w / shape.h <= 0.85, JSON.stringify(shape));
+}
+
 async function checkFeatureFinder(page, variant) {
   const classic = variant === 'classic';
   const openFinder = async () => {
@@ -1793,6 +1832,7 @@ try {
     await checkCategoryRulesAndEinvoice(page, 'classic');
     await checkAiCategorySuggest(page, 'classic');
     await checkFeatureFinder(page, 'classic');
+    await checkPinPadShape(page);
     await checkInsightsCard(page, 'classic');
     check('classic: no page errors', errors.length === 0, errors.join(' | '));
     await context.close();
