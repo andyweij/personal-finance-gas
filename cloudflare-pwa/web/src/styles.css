@@ -4113,7 +4113,17 @@ body.memo-sheet-open { overflow: hidden; }
 .ai-qe-go { flex: none; }
 .ai-draft-split { font-size: 12.5px; margin-top: 4px; color: var(--primary); line-height: 1.45; }
 /* v2.16.0 拍照記帳 */
-.ai-qe-photo-btn { flex: none; padding-left: 10px; padding-right: 10px; font-size: 16px; line-height: 1; }
+.ai-qe-photo-btn, .ai-qe-voice-btn { flex: none; padding-left: 10px; padding-right: 10px; font-size: 16px; line-height: 1; }
+/* v2.73.0（Pkg V1）：錄音記帳 —— 錄音列與「AI 聽到」 */
+.ai-qe-rec { display: flex; gap: 8px; align-items: center; min-height: 36px; }
+.ai-qe-rec[hidden], .ai-qe-bar[hidden], .ai-qe-heard[hidden] { display: none; }
+.ai-qe-rec-dot { width: 12px; height: 12px; border-radius: 999px; background: var(--danger); flex: none; transition: transform 0.1s linear; }
+.ai-qe-rec-label { font-size: 14px; font-weight: 600; }
+.ai-qe-rec-time { flex: 1; font-size: 14px; color: var(--text-secondary); }
+.ai-qe-rec-time.is-ending { color: var(--warning, #ff9500); font-weight: 600; }
+.ai-qe-heard { display: flex; gap: 8px; align-items: center; margin-top: 6px; font-size: 13px; }
+.ai-qe-heard-text { flex: 1; min-width: 0; line-height: 1.45; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .ai-qe-rec-dot { transition: none; transform: none !important; } }
 .ai-qe-thumb { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
 .ai-qe-thumb[hidden] { display: none; }
 .ai-qe-thumb img { width: 48px; height: 48px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); flex: none; }

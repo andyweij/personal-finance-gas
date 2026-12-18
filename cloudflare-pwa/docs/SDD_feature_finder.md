@@ -2,7 +2,7 @@
 
 > **適用範圍**：僅限 `cloudflare-pwa/`（不動根目錄 GAS 專案）
 > **基準版本**：`v2.70.0`（`DB_SCHEMA_VERSION = '0043'`）
-> **版本號**：Pkg R1 `v2.71.0`（先於 AI 補分類 Pkg AC2 實作）；Pkg R2 暫定 `v2.73.0`（`v2.72.0` 已由 AI 補分類 Pkg AC2 使用），實作時依當時的最新版本調整。
+> **版本號**：Pkg R1 `v2.71.0`（先於 AI 補分類 Pkg AC2 實作）；Pkg R2 暫定 `v2.74.0`（`v2.72.0`、`v2.73.0` 已由 AI 補分類 Pkg AC2 與錄音記帳 Pkg V1 使用），實作時依當時的最新版本調整。
 > **涵蓋主題**：
 > 1. Pkg R1：功能目錄的資料（每個功能的分類、一行簡介、關鍵字）、共用的「打開功能」函式，以及離線的「找功能」畫面（分類篩選 + 搜尋）
 > 2. Pkg R2：本機搜尋找不到時，由 Gemini Decision 從功能清單中挑選；並把「其實是一句記帳」「其實是查帳問題」的輸入分流到 AI 記帳與問問帳本
@@ -63,7 +63,7 @@ App 目前有 40 多個功能，分散在兩個介面版本的不同位置：
 | 工作包 | 版本（暫定） | 核心內容 | 主要模組 | Migration |
 | :--- | :--- | :--- | :--- | :--- |
 | R1 | `v2.71.0` | 目錄資料、`openFeatureEntry`、AI 功能補進目錄、「找功能」畫面（分類篩選 + 本機搜尋） | `featureEntries.ts`、`featureFinder.ts`（新增，純函式）、`featureNav.ts`（新增）、`featureFinderUi.ts`（新增）、`moreTab.ts` | 無 |
-| R2 | `v2.73.0` | 「請 AI 找」：Decisions API 從功能與意圖中挑選；記帳句子／查帳問題分流 | `shared/aiFeatureRoute.ts`（新增）、`worker/index.ts`、`featureFinderUi.ts` | 無 |
+| R2 | `v2.74.0` | 「請 AI 找」：Decisions API 從功能與意圖中挑選；記帳句子／查帳問題分流 | `shared/aiFeatureRoute.ts`（新增）、`worker/index.ts`、`featureFinderUi.ts` | 無 |
 
 R2 依賴 R1 的目錄資料與 `openFeatureEntry`。
 

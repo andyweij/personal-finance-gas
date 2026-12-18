@@ -19,6 +19,7 @@ import {
   AI_SPLIT_CARD_WARNING,
   AI_TEXT_MAX,
   type AiDraft,
+  type AiQuickEntryAudio,
   type AiDraftAccount,
   type AiDraftEditField,
 } from '../../../shared/aiQuickEntry';
@@ -32,6 +33,8 @@ import type { Editor } from './aiWarrantyUi';
 import { lazyModule } from './deferredUi';
 import { openAiAsk } from './aiFeatureEntries';
 import { prepareReceiptImage, type PreparedImage } from './aiImage';
+import { VOICE_MAX_MS, VoicePermissionError, canRecordVoice, startVoiceRecording, type VoiceRecording } from './voiceRecorder';
+import { prepareVoiceWav } from './voiceWav';
 import { buildAiFormContext, deleteAiKey, fetchAiStatus, requestQuickEntry, saveAiKey, type AiStatus } from './aiClient';
 import { el, showToast } from './helpers';
 import {
@@ -153,7 +156,7 @@ function buildSetupTip(title = '✨ 試試 AI 記帳', sub = '說一句話或拍
  * 從首頁或小平安打開 AI 記帳：簡潔版打開「記一筆」面板，經典版切到記帳頁。
  * 'photo' 必須在使用者點擊的當下呼叫，瀏覽器才肯打開相機／相簿。
  */
-export function openAiQuickEntry(ctx: UiContext, mode: 'text' | 'photo'): void {
+export function openAiQuickEntry(ctx: UiContext, mode: 'text' | 'photo' | 'voice'): void {
   if (!qe) return;
   if (mode === 'photo') qe.pickPhoto();
   if (document.documentElement.dataset.ui === 'simple') ctx.openQuickAdd();
@@ -161,6 +164,7 @@ export function openAiQuickEntry(ctx: UiContext, mode: 'text' | 'photo'): void {
   window.setTimeout(() => {
     document.getElementById('aiQuickEntry')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     if (mode === 'text') qe?.focusText();
+    if (mode === 'voice') qe?.highlightVoice();
   }, 80);
 }
 
@@ -307,7 +311,7 @@ export function buildAiSettingsCard(): HTMLDivElement {
 
   const privacy = () =>
     note(
-      '送出的內容：你輸入的那句話或拍的照片、今天日期、分類名稱與活存／信用卡的名稱（不含餘額或其他帳目）；照片只轉交給 Gemini，不會存在伺服器。記帳時自動分類規則沒對到的品名，會請 Gemini Decision 從你的分類中挑一個，這時只送出品名與分類名稱（不占每日 AI 次數）；匯入電子發票時按「✨ 用 AI 分類」，只送出店名與分類名稱，不送金額與品項明細。Google AI Studio 的免費方案可能會用這些內容改善 Google 的產品，介意的話請使用付費方案的金鑰。'
+      '送出的內容：你輸入的那句話、拍的照片或錄音記帳的錄音、今天日期、分類名稱與活存／信用卡的名稱（不含餘額或其他帳目）；照片與錄音只轉交給 Gemini，不會存在伺服器，錄音也不會存在這台裝置。記帳時自動分類規則沒對到的品名，會請 Gemini Decision 從你的分類中挑一個，這時只送出品名與分類名稱（不占每日 AI 次數）；匯入電子發票時按「✨ 用 AI 分類」，只送出店名與分類名稱，不送金額與品項明細。Google AI Studio 的免費方案可能會用這些內容改善 Google 的產品，介意的話請使用付費方案的金鑰。'
     );
 
   const keyForm = (s: AiStatus) => {
@@ -419,6 +423,8 @@ interface QuickEntryUi {
   sync: () => void;
   focusText: () => void;
   pickPhoto: () => void;
+  /** v2.73.0：找功能的「錄音記帳」—— 不自動開始錄音（iOS 要在點擊當下才能開麥克風），只把 🎤 標出來 */
+  highlightVoice: () => void;
   attachImage: (blob: Blob) => Promise<void>;
   setText: (text: string, noteText?: string) => void;
   showPhotoPrompt: () => void;
@@ -456,7 +462,7 @@ export function initAiQuickEntry(ctx: UiContext): void {
   box.hidden = true;
   const head = div('ai-qe-head');
   head.appendChild(div('ai-qe-title', '✨ AI 記帳'));
-  head.appendChild(div('muted ai-qe-sub', '打一句話，或按 📷 拍收據'));
+  head.appendChild(div('muted ai-qe-sub', canRecordVoice() ? '打一句話、按 🎤 用說的，或按 📷 拍收據' : '打一句話，或按 📷 拍收據'));
   const bar = div('ai-qe-bar');
   const input = document.createElement('input');
   input.type = 'text';
@@ -477,12 +483,39 @@ export function initAiQuickEntry(ctx: UiContext): void {
   photo.id = 'aiQuickEntryPhoto';
   photo.title = '拍收據或選照片';
   photo.setAttribute('aria-label', '拍收據或選照片記帳');
+  // v2.73.0（Pkg V1）：錄音記帳。startVoice 必須直接在點擊事件裡呼叫（iOS 的麥克風權限要求）
+  const mic = button('🎤', 'btn btn-outline btn-sm ai-qe-voice-btn', () => void startVoice());
+  mic.id = 'aiQuickEntryVoice';
+  mic.title = '用說的記帳（最長 20 秒）';
+  mic.setAttribute('aria-label', '錄音記帳');
+  mic.hidden = !canRecordVoice();
   const go = button('解析', 'btn btn-primary btn-sm ai-qe-go', () => void parse());
   go.id = 'aiQuickEntryGo';
   bar.appendChild(input);
   bar.appendChild(photo);
+  bar.appendChild(mic);
   bar.appendChild(go);
   bar.appendChild(file);
+  const recBar = div('ai-qe-rec');
+  recBar.id = 'aiQuickEntryRecBar';
+  recBar.hidden = true;
+  const recDot = div('ai-qe-rec-dot');
+  recDot.setAttribute('aria-hidden', 'true');
+  const recTime = div('tnum ai-qe-rec-time');
+  recTime.id = 'aiQuickEntryRecTime';
+  recTime.setAttribute('role', 'timer');
+  const recCancel = button('取消', 'btn btn-outline btn-sm', () => cancelVoice());
+  recCancel.id = 'aiQuickEntryRecCancel';
+  const recDone = button('完成', 'btn btn-primary btn-sm', () => void finishVoice());
+  recDone.id = 'aiQuickEntryRecDone';
+  recBar.appendChild(recDot);
+  recBar.appendChild(div('ai-qe-rec-label', '錄音中'));
+  recBar.appendChild(recTime);
+  recBar.appendChild(recCancel);
+  recBar.appendChild(recDone);
+  const heardBox = div('ai-qe-heard');
+  heardBox.id = 'aiQuickEntryHeard';
+  heardBox.hidden = true;
   const photoPrompt = div('ai-qe-photo-prompt');
   photoPrompt.id = 'aiQuickEntryPhotoPrompt';
   photoPrompt.hidden = true;
@@ -494,9 +527,11 @@ export function initAiQuickEntry(ctx: UiContext): void {
   list.id = 'aiQuickEntryList';
   box.appendChild(head);
   box.appendChild(bar);
+  box.appendChild(recBar);
   box.appendChild(photoPrompt);
   box.appendChild(thumb);
   box.appendChild(hint);
+  box.appendChild(heardBox);
   box.appendChild(list);
   form.insertBefore(box, form.firstChild);
   const tipSlot = div('ai-qe-tip-slot');
@@ -536,6 +571,109 @@ export function initAiQuickEntry(ctx: UiContext): void {
   let image: PreparedImage | null = null;
   /** photo the current drafts came from, shown small as a reference */
   let refImage: PreparedImage | null = null;
+  /** v2.73.0：錄音中 */
+  let recording: VoiceRecording | null = null;
+  /** v2.73.0：AI 聽到的內容（最近一次錄音記帳） */
+  let heard = '';
+  /** 聽到了但沒有草稿：「AI 聽到」要留著讓使用者「改這句」 */
+  let heardWithoutDrafts = false;
+
+  const fmtSec = (ms: number) => `0:${String(Math.floor(ms / 1000)).padStart(2, '0')}`;
+
+  function showRecBar(on: boolean): void {
+    recBar.hidden = !on;
+    bar.hidden = on;
+    if (on) recTime.textContent = `${fmtSec(0)} / ${fmtSec(VOICE_MAX_MS)}`;
+  }
+
+  function renderHeard(): void {
+    heardBox.innerHTML = '';
+    heardBox.hidden = !heard;
+    if (!heard) return;
+    heardBox.appendChild(div('ai-qe-heard-text', `✨ AI 聽到：「${heard}」`));
+    const edit = button('改這句', 'btn btn-outline btn-sm', () => {
+      input.value = heard.slice(0, AI_TEXT_MAX);
+      heard = '';
+      renderHeard();
+      hint.textContent = '改好後按「解析」。';
+      input.focus();
+    });
+    edit.id = 'aiQuickEntryHeardEdit';
+    heardBox.appendChild(edit);
+  }
+
+  /** 錄音中切到別的分頁、關掉面板或 App 進入背景：直接放棄，不送出 */
+  function cancelVoice(): void {
+    const rec = recording;
+    recording = null;
+    rec?.cancel();
+    showRecBar(false);
+  }
+
+  async function startVoice(): Promise<void> {
+    if (busy || recording) return;
+    if (image) {
+      showToast('請先解析或移除照片，再用錄音記帳', 'error');
+      return;
+    }
+    if (navigator.onLine === false) {
+      showToast('需要網路連線才能使用 AI 記帳', 'error');
+      return;
+    }
+    hidePhotoPrompt();
+    mic.classList.remove('feature-flash');
+    try {
+      recording = await startVoiceRecording({
+        onTick: (ms, level) => {
+          if (box.hidden || box.getClientRects().length === 0) {
+            cancelVoice();
+            return;
+          }
+          recTime.textContent = `${fmtSec(ms)} / ${fmtSec(VOICE_MAX_MS)}`;
+          recTime.classList.toggle('is-ending', VOICE_MAX_MS - ms <= 5000);
+          recDot.style.transform = `scale(${1 + level * 0.8})`;
+        },
+        onAutoStop: () => void finishVoice(),
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '無法開始錄音', 'error');
+      if (err instanceof VoicePermissionError) hint.textContent = '也可以點輸入框，用鍵盤上的 🎤 聽寫。';
+      return;
+    }
+    heard = '';
+    renderHeard();
+    hint.textContent = '說完按「完成」，例如「今天早餐紅茶 30」。';
+    showRecBar(true);
+  }
+
+  async function finishVoice(): Promise<void> {
+    const rec = recording;
+    if (!rec) return;
+    recording = null;
+    showRecBar(false);
+    setBusy(true, '處理錄音中…');
+    try {
+      const blob = await rec.stop();
+      if (!blob) {
+        setBusy(false, '錄音太短了，按 🎤 再說一次。');
+        return;
+      }
+      const wav = await prepareVoiceWav(blob);
+      if (!wav) {
+        setBusy(false, '沒有錄到聲音，請靠近一點再說一次。');
+        return;
+      }
+      setBusy(false, '');
+      await parse({ audio: { mimeType: 'audio/wav', data: wav.data } });
+    } catch (err) {
+      setBusy(false, '');
+      showToast(err instanceof Error ? err.message : '錄音處理失敗，請再試一次', 'error');
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && recording) cancelVoice();
+  });
 
   function hidePhotoPrompt(): void {
     photoPrompt.hidden = true;
@@ -598,27 +736,38 @@ export function initAiQuickEntry(ctx: UiContext): void {
     input.disabled = on;
     go.disabled = on;
     photo.disabled = on;
+    mic.disabled = on;
     go.textContent = on ? '處理中…' : '解析';
     list.inert = on;
     hint.textContent = text;
   };
 
-  async function parse(): Promise<void> {
+  async function parse(opts: { audio?: AiQuickEntryAudio } = {}): Promise<void> {
     const text = input.value.trim();
-    if ((!text && !image) || busy) return;
+    const sentAudio = opts.audio;
+    if ((!text && !image && !sentAudio) || busy) return;
     if (navigator.onLine === false) {
       showToast('需要網路連線才能使用 AI 記帳', 'error');
       return;
     }
-    const sentImage = image;
+    const sentImage = sentAudio ? null : image;
     const scope = currentScope();
-    setBusy(true, sentImage ? 'AI 正在看照片，大約 5～15 秒…' : 'AI 解析中，通常幾秒鐘…');
+    heard = '';
+    renderHeard();
+    setBusy(
+      true,
+      sentImage ? 'AI 正在看照片，大約 5～15 秒…' : sentAudio ? 'AI 正在聽，通常幾秒鐘…' : 'AI 解析中，通常幾秒鐘…'
+    );
     try {
       const fc = buildAiFormContext(ctx);
       const res = await requestQuickEntry(
         text,
         fc.request,
-        sentImage ? { mimeType: sentImage.mimeType, data: sentImage.data } : undefined
+        sentImage
+          ? { image: { mimeType: sentImage.mimeType, data: sentImage.data } }
+          : sentAudio
+            ? { audio: sentAudio }
+            : undefined
       );
       if (status) status = { ...status, usedToday: res.usedToday, dailyLimit: res.dailyLimit };
       if (!sameScope(scope)) {
@@ -666,12 +815,20 @@ export function initAiQuickEntry(ctx: UiContext): void {
           return;
         }
       }
+      // v2.73.0：錄音記帳顯示 AI 聽到的內容，聽錯時可以按「改這句」
+      heard = sentAudio ? res.heard || '' : '';
+      heardWithoutDrafts = Boolean(heard) && !drafts.length;
+      renderHeard();
       if (!drafts.length) {
         setBusy(
           false,
           sentImage
             ? '照片裡看不出收支，請拍清楚一點（整張收據、避免反光）再試。'
-            : '看不出要記哪些收支，換個說法試試（例如「午餐 120」）。'
+            : sentAudio
+              ? heard
+                ? '聽到了，但看不出要記什麼。可以按「改這句」修改後再解析。'
+                : '沒聽清楚，請按 🎤 再說一次，或改用打字。'
+              : '看不出要記哪些收支，換個說法試試（例如「午餐 120」）。'
         );
       } else {
         setBusy(false, `解析出 ${drafts.length} 筆，點品項或金額可直接修改，確認後按「全部記帳」。`);
@@ -1021,6 +1178,11 @@ export function initAiQuickEntry(ctx: UiContext): void {
   function renderList(): void {
     list.innerHTML = '';
     renderThumb();
+    // 草稿都記好或清掉了：「AI 聽到」也一起收掉（沒有草稿、只有聽到的內容時保留，讓使用者能「改這句」）
+    if (!drafts.length && heard && !heardWithoutDrafts) {
+      heard = '';
+      renderHeard();
+    }
     if (!drafts.length) return;
     drafts.forEach((d, i) => {
       const card = div('ai-draft');
@@ -1276,6 +1438,17 @@ export function initAiQuickEntry(ctx: UiContext): void {
     pickPhoto: () => {
       if (!busy) file.click();
     },
+    highlightVoice: () => {
+      if (mic.hidden) {
+        input.focus();
+        return;
+      }
+      hint.textContent = '按 🎤 開始說，例如「今天早餐紅茶 30」。';
+      mic.classList.remove('feature-flash');
+      void mic.offsetWidth;
+      mic.classList.add('feature-flash');
+      window.setTimeout(() => mic.classList.remove('feature-flash'), 2000);
+    },
     attachImage,
     setText: (text: string, noteText?: string) => {
       hidePhotoPrompt();
@@ -1304,6 +1477,9 @@ export function initAiQuickEntry(ctx: UiContext): void {
       tipSlot.innerHTML = '';
       if (setupTipVisible()) tipSlot.appendChild(buildSetupTip());
       if (!show) {
+        cancelVoice();
+        heard = '';
+        renderHeard();
         hidePhotoPrompt();
         drafts = [];
         image = null;

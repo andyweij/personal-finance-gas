@@ -37,6 +37,8 @@ export const FEATURE_ACTION_HANDLERS: Record<FeatureActionId, (ctx: UiContext) =
   ai_quick_entry: (ctx) => openAiQuickEntry(ctx, 'text'),
   // 從列表點進來仍是使用者的點擊，瀏覽器肯打開相機／相簿；保險起見改顯示「選擇照片」按鈕
   ai_photo: (ctx) => openAiPhotoPrompt(ctx),
+  // v2.73.0：iOS 要在點擊當下才能開麥克風，從找功能過去只把 🎤 標出來，由使用者自己按
+  ai_voice: (ctx) => openAiQuickEntry(ctx, 'voice'),
   ai_ask: (ctx) => openAiAsk(ctx),
   ai_health: (ctx) => openAiHealthCheck(ctx),
 };
