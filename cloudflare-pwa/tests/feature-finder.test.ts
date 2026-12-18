@@ -97,6 +97,18 @@ describe('searchFeatures', () => {
     expect(ids('完全不相關的字串xyz')).toEqual([]);
   });
 
+  it('matches English letters from the start of a word, Chinese anywhere', () => {
+    // 回報：輸入「as」列出了「帳號、安全…」，因為關鍵字 Passkey 中間有 as
+    expect(ids('as')).not.toContain('settings');
+    expect(ids('pass')).toContain('settings');
+    expect(ids('pin')).toContain('settings');
+    const cat = [item({ id: 'x', label: '某功能', keywords: ['MCP 權杖', 'myETF'] })];
+    expect(searchFeatures(cat, 'cp')).toEqual([]);
+    expect(searchFeatures(cat, '權杖').map((h) => h.item.id)).toEqual(['x']);
+    expect(searchFeatures(cat, 'mcp').map((h) => h.item.id)).toEqual(['x']);
+    expect(searchFeatures(cat, 'etf')).toEqual([]);
+  });
+
   it('matches full-width and half-width letters alike', () => {
     expect(top('ＥＴＦ')).toBe('stocks');
   });

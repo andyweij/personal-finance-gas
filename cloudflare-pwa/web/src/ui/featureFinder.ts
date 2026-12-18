@@ -68,6 +68,23 @@ export function groupFinderItems(items: readonly FinderItem[]): Array<{ area: Fe
   );
 }
 
+const ASCII_TERM = /^[a-z0-9]+$/;
+const ASCII_CHAR = /[a-z0-9]/;
+
+/**
+ * 包含比對。英數字的詞只從字首開始比（「as」不會命中「Passkey」，
+ * 「pin」仍會命中「PIN」、「mcp」仍會命中「MCP 權杖」）；中文照樣任意位置。
+ */
+function containsTerm(hay: string, term: string): boolean {
+  if (!ASCII_TERM.test(term)) return hay.includes(term);
+  let from = hay.indexOf(term);
+  while (from !== -1) {
+    if (from === 0 || !ASCII_CHAR.test(hay[from - 1])) return true;
+    from = hay.indexOf(term, from + 1);
+  }
+  return false;
+}
+
 /** 一個詞對一個條目的分數（0 表示沒命中） */
 function scoreTerm(item: FinderItem, term: string): number {
   const label = normalizeForMatch(item.label);
@@ -79,10 +96,10 @@ function scoreTerm(item: FinderItem, term: string): number {
   if (label === term) take(100);
   else if (label.startsWith(term)) take(80);
   if (keywords.includes(term)) take(70);
-  if (label.includes(term)) take(60);
-  if (keywords.some((k) => k.includes(term) || (k.length >= MIN_REVERSE_KEYWORD_LEN && term.includes(k)))) take(45);
+  if (containsTerm(label, term)) take(60);
+  if (keywords.some((k) => containsTerm(k, term) || (k.length >= MIN_REVERSE_KEYWORD_LEN && term.includes(k)))) take(45);
   if (label.length >= MIN_REVERSE_KEYWORD_LEN && term.includes(label)) take(45);
-  if (normalizeForMatch(item.summary).includes(term)) take(25);
+  if (containsTerm(normalizeForMatch(item.summary), term)) take(25);
   return best;
 }
 

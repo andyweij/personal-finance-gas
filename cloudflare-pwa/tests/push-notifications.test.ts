@@ -3,6 +3,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CASHFLOW_TYPES } from '../shared/constants';
+import { todayInTimeZone } from '../shared/dates';
 import {
   DEFAULT_PUSH_PREFS,
   budgetAlertLevel,
@@ -286,7 +287,8 @@ describe('push API and hourly run', () => {
     for (const [code, date, source] of [['2330', '2099-01-01', 'twse'], ['6488', '2099-01-02', 'tpex'], ['1101', '2099-01-02', 'twse']]) {
       await db.prepare('INSERT INTO dividend_schedule VALUES (?, ?, ?, 1.5, ?)').bind(code, date, source, stamp).run();
     }
-    const today = new Date().toISOString().slice(0, 10);
+    // 和路由一樣用 APP_TIMEZONE 的今天：用 UTC 日期的話，UTC 16 點後（台北已是隔天）會落在範圍外
+    const today = todayInTimeZone(TZ);
     await db.prepare("INSERT INTO dividend_schedule VALUES ('2330', ?, 'twse', 2, ?)").bind(today, stamp).run();
     const body = await (await call('GET', '/api/dividend-schedule')).json() as { items: Array<{ code: string }>; tpexDataPresent: boolean; holdsTaiwanStocks: boolean };
     expect(body.items.map((i) => i.code)).toEqual(['2330']); // 2099 年的不在 30 天內、1101 未持有

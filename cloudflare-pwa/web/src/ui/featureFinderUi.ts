@@ -38,7 +38,10 @@ const CHEVRON =
 
 export function openFeatureFinder(ctx: UiContext): void {
   const body = openModal('找功能');
-  body.classList.add('ff-wrap');
+  // 樣式與鍵盤事件都掛在自己的容器上：#modalBody 是所有彈窗共用的，掛在上面會留到下一個彈窗
+  const wrap = document.createElement('div');
+  wrap.className = 'ff-wrap';
+  body.appendChild(wrap);
   const catalog = buildFinderCatalog();
   let area = readArea();
   let query = '';
@@ -54,6 +57,10 @@ export function openFeatureFinder(ctx: UiContext): void {
   search.placeholder = '搜尋功能，例如「訂閱」「匯率」';
   search.setAttribute('aria-label', '搜尋功能');
   search.autocomplete = 'off';
+  // iOS 會把「aa」自動校正成「as」、把開頭改成大寫：搜尋功能名稱用不到
+  search.setAttribute('autocorrect', 'off');
+  search.setAttribute('autocapitalize', 'off');
+  search.spellcheck = false;
   search.enterKeyHint = 'search';
 
   const chips = document.createElement('div');
@@ -66,9 +73,9 @@ export function openFeatureFinder(ctx: UiContext): void {
   list.className = 'ff-list';
   list.id = 'featureFinderList';
 
-  body.appendChild(search);
-  body.appendChild(chips);
-  body.appendChild(list);
+  wrap.appendChild(search);
+  wrap.appendChild(chips);
+  wrap.appendChild(list);
 
   const open = (item: FinderItem) => {
     closeModal();
@@ -184,7 +191,7 @@ export function openFeatureFinder(ctx: UiContext): void {
     focused = (focused + delta + rows.length) % rows.length;
     rows[focused].focus();
   };
-  body.addEventListener('keydown', (e) => {
+  wrap.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       move(1);
@@ -202,5 +209,64 @@ export function openFeatureFinder(ctx: UiContext): void {
   });
 
   render();
+  fitAboveKeyboard(wrap);
   window.setTimeout(() => search.focus(), 0);
+}
+
+/**
+ * 手機鍵盤彈出時，iOS 不會縮小版面，底部面板整個被鍵盤蓋住、看不到搜尋結果。
+ * 找功能開著時：
+ * - 面板維持打開時的高度，搜尋結果變少也不會縮到最下面（看起來像視窗不見了）
+ * - 鍵盤彈出時讓遮罩跟著可見區域（visualViewport）縮小，面板填滿鍵盤上方的空間
+ * 關掉或換成別的彈窗內容時還原。
+ */
+function fitAboveKeyboard(wrap: HTMLElement): void {
+  const vv = window.visualViewport;
+  const backdrop = document.getElementById('modalBackdrop');
+  const sheet = document.getElementById('modalSheet');
+  if (!backdrop || !sheet) return;
+  const openHeight = sheet.getBoundingClientRect().height;
+  if (openHeight > 0) sheet.style.minHeight = `${Math.round(openHeight)}px`;
+  const restoreMin = () => {
+    sheet.style.minHeight = openHeight > 0 ? `${Math.round(openHeight)}px` : '';
+  };
+  const reset = () => {
+    backdrop.style.top = '';
+    backdrop.style.bottom = '';
+    backdrop.style.height = '';
+    sheet.style.maxHeight = '';
+  };
+  const stop = () => {
+    reset();
+    sheet.style.minHeight = '';
+    vv?.removeEventListener('resize', fit);
+    vv?.removeEventListener('scroll', fit);
+    observer.disconnect();
+  };
+  function fit(): void {
+    if (!wrap.isConnected || !backdrop!.classList.contains('open')) {
+      stop();
+      return;
+    }
+    if (!vv || vv.height >= window.innerHeight - 1) {
+      reset();
+      restoreMin();
+      return;
+    }
+    backdrop!.style.top = `${vv.offsetTop}px`;
+    backdrop!.style.bottom = 'auto';
+    backdrop!.style.height = `${vv.height}px`;
+    const room = Math.max(200, vv.height - 12);
+    sheet!.style.maxHeight = `${room}px`;
+    sheet!.style.minHeight = `${room}px`;
+  }
+  // 關閉彈窗、或彈窗換成別的內容時停止
+  const observer = new MutationObserver(() => {
+    if (!wrap.isConnected || !backdrop.classList.contains('open')) stop();
+  });
+  observer.observe(backdrop, { attributes: true, attributeFilter: ['class'] });
+  observer.observe(document.getElementById('modalBody') ?? backdrop, { childList: true });
+  vv?.addEventListener('resize', fit);
+  vv?.addEventListener('scroll', fit);
+  fit();
 }

@@ -1576,9 +1576,33 @@ async function checkFeatureFinder(page, variant) {
   await page.waitForTimeout(300);
   const first = await page.$eval('#featureFinderList [data-feature-id]', (b) => b.dataset.featureId).catch(() => '');
   check(`${variant}: 找功能 search AA finds 代墊與拆帳 first`, first === 'splits', first);
+  const tallH = await page.$eval('#modalSheet', (n) => n.getBoundingClientRect().height);
   await page.fill('#featureFinderInput', '完全不相關xyz');
   await page.waitForTimeout(300);
   check(`${variant}: 找功能 shows an empty state`, await isVisible(page, 'featureFinderEmpty'));
+  // 結果變少時面板不縮（iPhone 回報：看起來像視窗消失）
+  const emptyH = await page.$eval('#modalSheet', (n) => n.getBoundingClientRect().height);
+  check(`${variant}: 找功能 sheet keeps its height while searching`, emptyH >= tallH - 2, `${tallH} → ${emptyH}`);
+
+  // iPhone 回報：「aa」被自動校正成「as」
+  const attrs = await page.$eval('#featureFinderInput', (i) => [i.getAttribute('autocorrect'), i.getAttribute('autocapitalize'), String(i.spellcheck)].join(','));
+  check(`${variant}: 找功能 search box has no autocorrect`, attrs === 'off,off,false', attrs);
+
+  // 鍵盤彈出（可見區域變矮）時面板停在鍵盤上方；鍵盤收起就還原
+  const fitted = await page.evaluate(async () => {
+    const vv = window.visualViewport;
+    const real = Object.getOwnPropertyDescriptor(VisualViewport.prototype, 'height');
+    const full = vv.height;
+    Object.defineProperty(vv, 'height', { configurable: true, get: () => Math.round(full / 2) });
+    vv.dispatchEvent(new Event('resize'));
+    const up = document.getElementById('modalBackdrop').style.height;
+    delete vv.height;
+    Object.defineProperty(VisualViewport.prototype, 'height', real);
+    vv.dispatchEvent(new Event('resize'));
+    const down = document.getElementById('modalBackdrop').style.height;
+    return `${up}|${down}`;
+  });
+  check(`${variant}: 找功能 sheet stays above the keyboard`, /^\d+px\|$/.test(fitted), fitted);
 
   // 搜尋後點第一筆：和從原本的入口進去同一個地方
   await page.fill('#featureFinderInput', 'AA');
@@ -1587,6 +1611,9 @@ async function checkFeatureFinder(page, variant) {
   await page.waitForTimeout(600);
   check(`${variant}: 找功能 opens 代墊與拆帳 where its entry goes`,
     (await activeTab(page)) === 'tab-assets' && (await isVisible(page, 'assetsSplitsCard')), await activeTab(page));
+  // 共用的彈窗不留下找功能的樣式（之前 ff-wrap 與按鍵事件掛在 #modalBody 上）
+  const leftover = await page.evaluate(() => [document.getElementById('modalBody').className, document.getElementById('modalBackdrop').style.cssText, document.getElementById('modalSheet').style.cssText].join('|'));
+  check(`${variant}: 找功能 leaves nothing on the shared modal`, !leftover.includes('ff-wrap') && !leftover.includes('height'), leftover);
 
   // 逐一打開目錄裡的每個功能：沒有頁面錯誤，也沒有落到「不在畫面上」
   const errors = [];
