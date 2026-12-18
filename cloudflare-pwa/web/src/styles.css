@@ -4537,8 +4537,10 @@ input.ai-filled { box-shadow: 0 0 0 3px var(--primary-soft); transition: box-sha
 :root {
   background-color: var(--bg);
   --theme-bg-gradient: linear-gradient(152deg, var(--theme-gradient-tint, var(--bg)), var(--bg) 68%);
-  --wallpaper-dim: 0.35;
-  --wallpaper-blur: 2px;
+  --lock-wallpaper-dim: 0.35;
+  --lock-wallpaper-blur: 2px;
+  --app-wallpaper-dim: 0.35;
+  --app-wallpaper-blur: 2px;
   --wallpaper-card-rgb: 255 255 255;
   --wallpaper-card: rgba(255, 255, 255, 0.88);
   --lock-panel-alpha: 0.22;
@@ -4578,12 +4580,56 @@ body { isolation: isolate; }
   z-index: -1;
   background-position: center;
   background-size: cover;
-  filter: blur(var(--wallpaper-blur));
+  filter: blur(var(--lock-wallpaper-blur));
   pointer-events: none;
 }
+/* v2.74.0（Pkg W1）：主畫面的模糊和鎖屏分開調 */
+:root[data-has-app-wallpaper="true"] .theme-bg-layer::before { filter: blur(var(--app-wallpaper-blur)); }
 :root[data-has-app-wallpaper="true"] .theme-bg-layer { isolation: isolate; }
 :root[data-has-app-wallpaper="true"] .theme-bg-layer::before {
-  background-image: linear-gradient(rgb(0 0 0 / var(--wallpaper-dim)), rgb(0 0 0 / var(--wallpaper-dim))), var(--app-wallpaper);
+  background-image: linear-gradient(rgb(0 0 0 / var(--app-wallpaper-dim)), rgb(0 0 0 / var(--app-wallpaper-dim))), var(--app-wallpaper);
+}
+
+/* v2.74.0（Pkg W2）：直接壓在主畫面桌布上的文字（docs/SDD_wallpaper_readability.md §4.3） */
+:root[data-has-app-wallpaper="true"] {
+  --wallpaper-ink: var(--text);
+  --wallpaper-ink-secondary: var(--text-secondary);
+  --wallpaper-ink-halo: 0 0 6px rgb(var(--wallpaper-card-rgb) / 0.9), 0 1px 2px rgb(var(--wallpaper-card-rgb) / 0.9);
+}
+:root[data-has-app-wallpaper="true"][data-wallpaper-ink="light"] {
+  --wallpaper-ink: #FFFFFF;
+  --wallpaper-ink-secondary: #FFFFFF;
+  --wallpaper-ink-halo: 0 0 6px rgb(0 0 0 / 0.55), 0 1px 2px rgb(0 0 0 / 0.6);
+}
+:root[data-has-app-wallpaper="true"][data-wallpaper-ink="dark"] {
+  --wallpaper-ink: #1C1C1E;
+  --wallpaper-ink-secondary: #1C1C1E;
+  --wallpaper-ink-halo: 0 0 6px rgb(255 255 255 / 0.7), 0 1px 2px rgb(255 255 255 / 0.8);
+}
+/* 只處理分頁裡、卡片外的元素；對話框與卡片裡的字維持主題色 */
+:root[data-has-app-wallpaper="true"] .tab-view .simple-page-title {
+  color: var(--wallpaper-ink);
+  text-shadow: var(--wallpaper-ink-halo);
+}
+:root[data-has-app-wallpaper="true"] .tab-view :is(.more-group-title, .more-fold-hint, .more-fold > .more-fold-summary::after, .section-heading, .list-empty, .cs-footer > .muted):not(.card *, .list-group *) {
+  color: var(--wallpaper-ink-secondary);
+  text-shadow: var(--wallpaper-ink-halo);
+}
+:root[data-has-app-wallpaper="true"] .tab-view .section-heading:not(.card *, .list-group *) :not(button, button *) { color: inherit; }
+/* 半透明的按鈕與分段切換：原本的色調底下墊一層卡片底色，桌布才不會透過去 */
+:root[data-has-app-wallpaper="true"] .tab-view :is(.seg-bar, .mini-seg, .btn-outline):not(.card *, .list-group *) {
+  background: linear-gradient(var(--fill), var(--fill)), var(--wallpaper-card);
+}
+:root[data-has-app-wallpaper="true"] .tab-view :is(.btn-tinted, .section-sort-btn):not(.card *, .list-group *) {
+  background: linear-gradient(var(--primary-soft), var(--primary-soft)), var(--wallpaper-card);
+}
+:root[data-has-app-wallpaper="true"] .tab-view .btn-danger:not(.card *, .list-group *) {
+  background: linear-gradient(var(--danger-soft), var(--danger-soft)), var(--wallpaper-card);
+}
+:root[data-has-app-wallpaper="true"] .tab-view .link-btn:not(.card *, .list-group *) {
+  padding-inline: 10px;
+  border-radius: 999px;
+  background: linear-gradient(var(--primary-soft), var(--primary-soft)), var(--wallpaper-card);
 }
 @supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
   :root[data-has-app-wallpaper="true"] .tab-view > .card {
@@ -4665,7 +4711,7 @@ body { isolation: isolate; }
 :root[data-has-lock-wallpaper="true"] :is(.lock-screen, .theme-lock-preview) { background: var(--bg); isolation: isolate; }
 :root[data-has-lock-wallpaper="true"] :is(.lock-screen, .theme-lock-preview)::before {
   inset: 0;
-  background-image: linear-gradient(rgb(0 0 0 / var(--wallpaper-dim)), rgb(0 0 0 / var(--wallpaper-dim))), var(--lock-wallpaper);
+  background-image: linear-gradient(rgb(0 0 0 / var(--lock-wallpaper-dim)), rgb(0 0 0 / var(--lock-wallpaper-dim))), var(--lock-wallpaper);
 }
 :root[data-has-lock-wallpaper="true"] .lock-content {
   background: rgb(var(--wallpaper-card-rgb) / var(--lock-panel-alpha));
@@ -4830,6 +4876,9 @@ body { isolation: isolate; }
 .theme-control output { min-width: 40px; text-align: end; }
 .theme-switch { min-height: 30px; }
 .theme-switch input { accent-color: var(--primary); }
+.theme-subhead { display: flex; align-items: baseline; gap: 8px; margin-top: 6px; font-size: 14px; }
+.theme-subhead-note { font-size: 12px; color: var(--text-secondary); }
+.theme-ink-choices { display: flex; gap: 6px; flex-wrap: wrap; }
 .theme-sticker-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto auto; align-items: center; gap: 6px; padding-block: 4px; border-bottom: 1px solid var(--border); }
 .theme-sticker-thumbnail { display: grid; place-items: center; }
 .theme-sticker-row .btn, .theme-actions .btn { padding: 6px 9px; min-height: 34px; }

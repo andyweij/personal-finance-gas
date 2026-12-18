@@ -7,7 +7,7 @@ import {
   APP_WALLPAPER, LOCK_WALLPAPER, exportStickerBackup, importStickerBackup, readMedia, saveMedia, stickerKey,
 } from './themeMedia';
 import {
-  applyWallpaperAdjustments, readWallpaperConfig, storeWallpaperConfig,
+  BLUR_MAX, DIM_MAX, applyWallpaperAdjustments, readWallpaperConfig, resolveWallpaperInk, storeWallpaperConfig,
 } from './themeMediaPrefs';
 import { getCurrentUiVariant } from './uiVariant';
 import {
@@ -331,31 +331,97 @@ export function renderThemeStudio(region: HTMLElement): void {
     return { key, checkbox };
   });
 
-  for (const [key, label, min, max, unit] of [
-    ['lockPanelTransparency', '密碼區透明度', 0, 100, '%'],
-    ['dimPct', '背景遮罩濃度', 0, 75, '%'],
-    ['blurPx', '背景模糊', 0, 12, ' px'],
-  ] as const) {
-    const wrapper = document.createElement('label');
-    wrapper.className = 'theme-control';
-    const slider = document.createElement('input');
-    slider.type = 'range';
-    slider.min = String(min);
-    slider.max = String(max);
-    slider.value = String(config[key]);
-    const output = document.createElement('output');
-    output.value = `${slider.value}${unit}`;
-    slider.setAttribute('aria-label', label);
-    slider.addEventListener('input', () => {
-      config = { ...readWallpaperConfig(), [key]: Number(slider.value) };
+  // v2.74.0（Pkg W1）：鎖屏、主畫面各一組遮罩與模糊；（Pkg W2）主畫面桌布上的文字顏色
+  type SliderKey = 'lockPanelTransparency' | 'lockDimPct' | 'lockBlurPx' | 'appDimPct' | 'appBlurPx';
+  const sliders: { key: SliderKey; slider: HTMLInputElement; output: HTMLOutputElement; unit: string }[] = [];
+  const groupNotes: { surface: 'lock' | 'app'; note: HTMLElement }[] = [];
+  const addSliderGroup = (surface: 'lock' | 'app', title: string, items: readonly (readonly [SliderKey, string, number, number, string])[]) => {
+    const head = document.createElement('div');
+    head.className = 'theme-subhead';
+    const name = document.createElement('strong');
+    name.textContent = title;
+    const note = document.createElement('span');
+    note.className = 'theme-subhead-note';
+    note.textContent = '未套用';
+    head.appendChild(name);
+    head.appendChild(note);
+    region.appendChild(head);
+    groupNotes.push({ surface, note });
+    for (const [key, label, min, max, unit] of items) {
+      const wrapper = document.createElement('label');
+      wrapper.className = 'theme-control';
+      const slider = document.createElement('input');
+      slider.type = 'range';
+      slider.min = String(min);
+      slider.max = String(max);
+      slider.value = String(config[key]);
+      slider.dataset.wallpaperSetting = key;
+      const output = document.createElement('output');
       output.value = `${slider.value}${unit}`;
+      slider.setAttribute('aria-label', `${title}${label}`);
+      slider.addEventListener('input', () => {
+        config = { ...readWallpaperConfig(), [key]: Number(slider.value) };
+        output.value = `${slider.value}${unit}`;
+        slider.setAttribute('aria-valuetext', output.value);
+        applyWallpaperAdjustments(document, config);
+        storeWallpaperConfig(config);
+        syncInk();
+      });
       slider.setAttribute('aria-valuetext', output.value);
-      applyWallpaperAdjustments(document, config);
+      for (const node of [document.createTextNode(label), slider, output]) wrapper.appendChild(node);
+      region.appendChild(wrapper);
+      sliders.push({ key, slider, output, unit });
+    }
+  };
+  addSliderGroup('lock', '鎖屏', [
+    ['lockPanelTransparency', '密碼區透明度', 0, 100, '%'],
+    ['lockDimPct', '遮罩濃度', 0, DIM_MAX, '%'],
+    ['lockBlurPx', '模糊', 0, BLUR_MAX, ' px'],
+  ]);
+  addSliderGroup('app', '主畫面', [
+    ['appDimPct', '遮罩濃度', 0, DIM_MAX, '%'],
+    ['appBlurPx', '模糊', 0, BLUR_MAX, ' px'],
+  ]);
+
+  const inkRow = document.createElement('div');
+  inkRow.className = 'theme-control theme-ink-row';
+  inkRow.id = 'themeWallpaperInk';
+  inkRow.setAttribute('role', 'group');
+  inkRow.setAttribute('aria-label', '桌布上的文字');
+  inkRow.appendChild(document.createTextNode('桌布上的文字'));
+  const inkChoices = document.createElement('div');
+  inkChoices.className = 'theme-ink-choices';
+  const inkButtons = (([['auto', '自動'], ['light', '淺色'], ['dark', '深色']]) as const).map(([value, label]) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'chip-btn sm';
+    button.textContent = label;
+    button.dataset.ink = value;
+    button.addEventListener('click', () => {
+      config = { ...readWallpaperConfig(), appInk: value };
       storeWallpaperConfig(config);
+      applyWallpaperAdjustments(document, config);
+      syncInk();
     });
-    slider.setAttribute('aria-valuetext', output.value);
-    for (const node of [document.createTextNode(label), slider, output]) wrapper.appendChild(node);
-    region.appendChild(wrapper);
+    inkChoices.appendChild(button);
+    return { value, button };
+  });
+  inkRow.appendChild(inkChoices);
+  const inkNote = document.createElement('span');
+  inkNote.className = 'theme-subhead-note';
+  inkRow.appendChild(inkNote);
+  region.appendChild(inkRow);
+
+  function syncInk(): void {
+    const hasApp = document.documentElement.dataset.hasAppWallpaper === 'true';
+    inkRow.hidden = !hasApp;
+    for (const { value, button } of inkButtons) {
+      const chosen = value === config.appInk;
+      button.classList.toggle('active', chosen);
+      button.setAttribute('aria-pressed', String(chosen));
+    }
+    const ink = resolveWallpaperInk(config);
+    inkNote.textContent = config.appInk === 'auto' && ink ? `目前：${ink === 'light' ? '淺色字' : '深色字'}` : '';
   }
 
   heading(region, '自訂下排貼圖');
@@ -440,6 +506,16 @@ export function renderThemeStudio(region: HTMLElement): void {
           : !hasLockImage && !hasAppImage);
     }
     for (const { clear } of rows) clear.disabled ||= clear.dataset.hasMedia !== 'true';
+    for (const { key, slider, output, unit } of sliders) {
+      if (document.activeElement === slider) continue;
+      slider.value = String(config[key]);
+      output.value = `${slider.value}${unit}`;
+      slider.setAttribute('aria-valuetext', output.value);
+    }
+    for (const { surface, note } of groupNotes) {
+      note.hidden = surface === 'lock' ? config.lockEnabled : config.appEnabled;
+    }
+    syncInk();
   }
 
   function updateStickerPreviews(): void {

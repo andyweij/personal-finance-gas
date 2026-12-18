@@ -1627,6 +1627,163 @@ async function checkVoiceEntry(page, variant) {
   await closeOverlays(page);
 }
 
+// v2.74.0（Pkg W1/W2）：主畫面桌布上的文字看得清楚；鎖屏與主畫面的遮罩、模糊分開調
+// 放一張純灰（最難讀）的主畫面桌布，掃過每個分頁，找出沒有卡片墊底、直接壓在桌布上的字，檢查對比與光暈
+async function installGrayWallpaper(page, cfg) {
+  await page.evaluate(async (config) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 64, 64);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    await new Promise((resolve, reject) => {
+      const req = indexedDB.open('finance-appearance', 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('media');
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction('media', 'readwrite');
+        tx.objectStore('media').put(blob, 'theme_wallpaper_app');
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => reject(tx.error);
+      };
+    });
+    localStorage.setItem('finance_wallpaper_cfg', JSON.stringify(config));
+    localStorage.setItem('finance_theme_media_revision', String(Date.now()));
+    window.dispatchEvent(new StorageEvent('storage', { key: null }));
+  }, cfg);
+}
+
+async function scanExposedText(page) {
+  return page.evaluate(() => {
+    const lin = (c) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    const parse = (str) => {
+      const m = str.match(/rgba?\(([^)]+)\)/);
+      if (m) {
+        const parts = m[1].split(/[\s,\/]+/).filter(Boolean).map(Number);
+        return { rgb: parts.slice(0, 3), a: parts.length > 3 ? parts[3] : 1 };
+      }
+      const c = str.match(/color\(srgb ([^)]+)\)/); // color-mix() 算出來的顏色
+      if (!c) return null;
+      const parts = c[1].split(/[\s\/]+/).filter(Boolean).map(Number);
+      return { rgb: parts.slice(0, 3).map((v) => v * 255), a: parts.length > 3 ? parts[3] : 1 };
+    };
+    // 灰色桌布再蓋上黑色遮罩後的實際底色
+    const dim = Number(getComputedStyle(document.documentElement).getPropertyValue('--app-wallpaper-dim')) || 0;
+    const gray = [128, 128, 128].map((c) => c * (1 - dim));
+    // 回傳墊在字底下的不透明底色（沒有就是直接壓在桌布上）
+    const cover = (el) => {
+      for (let n = el; n && n !== document.body; n = n.parentElement) {
+        const cs = getComputedStyle(n);
+        const bg = parse(cs.backgroundColor);
+        if (bg && bg.a >= 0.5) return bg.rgb;
+        if (cs.backgroundImage !== 'none') return [255, 255, 255];
+        const bf = cs.backdropFilter || cs.webkitBackdropFilter;
+        if (bf && bf !== 'none') return [255, 255, 255];
+      }
+      return null;
+    };
+    const out = [];
+    const roots = [...document.querySelectorAll('.tab-view.active, .modal-backdrop.open .modal')];
+    for (const root of roots) {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const seen = new Set();
+      for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+        if (!t.textContent.trim()) continue;
+        const el = t.parentElement;
+        if (!el || seen.has(el)) continue;
+        seen.add(el);
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        if (r.width === 0 || r.height === 0 || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
+        if (el.closest('[hidden], details:not([open]) > :not(summary)')) continue;
+        const fg = parse(cs.color);
+        if (!fg) continue;
+        const under = cover(el);
+        const cls0 = typeof el.className === 'string' ? el.className.trim().split(/\s+/).filter(Boolean).join('.') : '';
+        if (under) {
+          // 卡片或對話框裡的字被誤改成白字（淺色字只該用在桌布上）
+          if (fg.rgb.every((c) => c > 235) && lum(under) > 0.5) out.push({ sel: `${el.tagName.toLowerCase()}${cls0 ? '.' + cls0 : ''}`, text: t.textContent.trim().slice(0, 24), contrast: 1, halo: true, misapplied: true });
+          continue;
+        }
+        const mixed = fg.rgb.map((c, i) => c * fg.a + gray[i] * (1 - fg.a));
+        const lf = lum(mixed);
+        const lb = lum(gray);
+        const contrast = (Math.max(lf, lb) + 0.05) / (Math.min(lf, lb) + 0.05);
+        const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/).filter(Boolean).join('.') : '';
+        out.push({ sel: `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}${cls ? '.' + cls : ''}`, text: t.textContent.trim().slice(0, 24), contrast: Math.round(contrast * 100) / 100, halo: cs.textShadow !== 'none' });
+      }
+    }
+    return out;
+  });
+}
+
+async function checkWallpaperReadability(page, variant) {
+  const classic = variant === 'classic';
+  await closeOverlays(page);
+  const base = { lockEnabled: false, appEnabled: true, sameAsLock: false, dimPct: 35, blurPx: 2, lockPanelTransparency: 75, lockDimPct: 35, lockBlurPx: 2, appDimPct: 0, appBlurPx: 4, appInk: 'auto' };
+  await installGrayWallpaper(page, base);
+  await page.waitForFunction(() => document.documentElement.dataset.hasAppWallpaper === 'true' && Boolean(document.documentElement.dataset.wallpaperInk), null, { timeout: 5000 }).catch(() => {});
+  const state = await page.evaluate(() => {
+    const st = getComputedStyle(document.documentElement);
+    return { ink: document.documentElement.dataset.wallpaperInk, appBlur: st.getPropertyValue('--app-wallpaper-blur').trim(), lockBlur: st.getPropertyValue('--lock-wallpaper-blur').trim(), appDim: st.getPropertyValue('--app-wallpaper-dim').trim() };
+  });
+  check(`${variant}: wallpaper — 主畫面與鎖屏的模糊、遮罩分開`, state.appBlur === '4px' && state.lockBlur === '2px' && state.appDim === '0', JSON.stringify(state));
+  check(`${variant}: wallpaper — 中灰桌布自動選深色字`, state.ink === 'dark', JSON.stringify(state));
+
+  const views = classic
+    ? [
+        async () => { await page.click('#bottomNav [data-tab="log"]'); await page.click('#logSubtabBar [data-log-sub="entry"]'); },
+        async () => { await page.click('#logSubtabBar [data-log-sub="ledger"]'); },
+        async () => { await page.click('#bottomNav [data-tab="overview"]'); },
+        async () => { await page.click('#bottomNav [data-tab="assets"]'); },
+        async () => { await page.click('#bottomNav [data-tab="stocks"]'); },
+        async () => { await page.click('#bottomNav [data-tab="tools"]'); },
+      ]
+    : [
+        async () => { await page.click('#simpleNav [data-simple-tab="home"]'); },
+        async () => { await page.click('#simpleNav [data-simple-tab="log"]'); },
+        async () => { await page.click('#simpleNav [data-simple-tab="stocks"]'); },
+        async () => { await page.click('#simpleNav [data-simple-tab="assets"]'); },
+        async () => { await page.click('#simpleMoreBtn'); if (await page.locator('#moreLowFreqFold:not([open]) > summary').count()) await page.click('#moreLowFreqFold > summary'); },
+      ];
+  const scanAll = async (label) => {
+    const bad = new Map();
+    for (const go of views) {
+      await go();
+      await page.waitForTimeout(250);
+      for (const item of await scanExposedText(page)) {
+        if (!item.misapplied && item.contrast >= 4 && item.halo) continue;
+        if (!bad.has(item.sel)) bad.set(item.sel, item);
+      }
+    }
+    check(`${variant}: wallpaper（${label}）— 壓在桌布上的字對比 ≥ 4 且有光暈，卡片裡的字不受影響`, bad.size === 0,
+      [...bad.values()].map((b) => `${b.sel}「${b.text}」${b.misapplied ? ' 卡片裡被改成白字' : `${b.contrast}${b.halo ? '' : ' 無光暈'}`}`).join('；'));
+  };
+  await scanAll('自動');
+
+  // 手動指定淺色字；調濃遮罩時「自動」會改選淺色字
+  await installGrayWallpaper(page, { ...base, appInk: 'light', appDimPct: 60 });
+  await page.waitForFunction(() => document.documentElement.dataset.wallpaperInk === 'light', null, { timeout: 5000 }).catch(() => {});
+  check(`${variant}: wallpaper — 選「淺色」就用淺色字`, (await page.evaluate(() => document.documentElement.dataset.wallpaperInk)) === 'light');
+  await scanAll('淺色');
+  await installGrayWallpaper(page, { ...base, appDimPct: 50 });
+  await page.waitForFunction(() => document.documentElement.dataset.wallpaperInk === 'light', null, { timeout: 5000 }).catch(() => {});
+  check(`${variant}: wallpaper — 遮罩調濃後自動改用淺色字`, (await page.evaluate(() => document.documentElement.dataset.wallpaperInk)) === 'light');
+
+  // 清掉桌布：字色恢復主題原色
+  await page.evaluate(() => {
+    localStorage.setItem('finance_wallpaper_cfg', JSON.stringify({ lockEnabled: false, appEnabled: false, sameAsLock: true }));
+    window.dispatchEvent(new StorageEvent('storage', { key: null }));
+  });
+  await page.waitForFunction(() => document.documentElement.dataset.hasAppWallpaper !== 'true', null, { timeout: 5000 }).catch(() => {});
+  check(`${variant}: wallpaper — 清除後不留字色設定`, await page.evaluate(() => !document.documentElement.dataset.hasAppWallpaper && !document.documentElement.dataset.wallpaperInk));
+  await closeOverlays(page);
+}
+
 // v2.72.0：鎖定畫面的數字鍵比例照 iOS（整塊接近方形，不再細長）；只量版面，不真的上鎖
 async function checkPinPadShape(page) {
   const shape = await page.evaluate(() => {
@@ -1892,6 +2049,7 @@ try {
     await checkFeatureFinder(page, 'classic');
     await checkPinPadShape(page);
     await checkVoiceEntry(page, 'classic');
+    await checkWallpaperReadability(page, 'classic');
     await checkInsightsCard(page, 'classic');
     check('classic: no page errors', errors.length === 0, errors.join(' | '));
     await context.close();
@@ -2244,6 +2402,7 @@ try {
     await checkAiCategorySuggest(page, 'simple');
     await checkFeatureFinder(page, 'simple');
     await checkVoiceEntry(page, 'simple');
+    await checkWallpaperReadability(page, 'simple');
     await checkInsightsCard(page, 'simple');
 
     // switch back to 經典版 from 更多

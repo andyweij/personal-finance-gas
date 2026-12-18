@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.73.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.74.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0043';
@@ -10,6 +10,7 @@ export const DB_SCHEMA_VERSION = '0043';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.74.0：自訂桌布更好用（Pkg W1、W2）。「外觀與個人主題」的遮罩濃度與模糊拆成鎖屏、主畫面各一組，可以鎖屏清楚、主畫面模糊；從舊版升級時兩組都沿用原本的設定。換了主畫面桌布之後，直接壓在桌布上的字（例如「更多」頁的分組標題、區塊標題、空清單提示）會自動加光暈，並依桌布亮度選淺色或深色字；半透明的按鈕與分段切換會墊一層底色，不再被桌布透過去。自動判斷不對時，可以在「桌布上的文字」改選淺色或深色。經典版與簡潔版都適用。不需要資料庫遷移。',
   'v2.73.0：新增「錄音記帳」（Pkg V1）。在「✨ AI 記帳」按 🎤 說一句話，例如「今天吃了早餐，紅茶總共 30 元」，按「完成」（或滿 20 秒）後 AI 會聽完並產生和打字一樣的草稿，確認後才記帳；草稿上方會顯示「AI 聽到」的內容，聽錯了可以按「改這句」改成文字再解析。錄音在手機上轉成 WAV 後只送給 Gemini，不會存在伺服器或這台裝置；沒錄到聲音時不會送出，也不扣次數。算 1 次 AI 次數，經典版與簡潔版都適用，也可以在「🔍 找功能」搜尋「錄音」。第一次使用需要允許麥克風。不需要資料庫遷移。',
 
   'v2.72.0：電子發票匯入新增「✨ 用 AI 分類」（Pkg AC2）。預覽畫面會顯示「未分類 N 筆」，按一下就把這些發票一次交給 Gemini Decision：很有把握的直接分好並標示「✨ AI」，也可能順便判斷成固定支出、訂閱扣款等類型；不太確定的在該列列出「✨ 是不是：」幾個候選讓你點。只送出店名與分類名稱，不送金額、品項明細或發票號碼；整批只算 1 次分類額度（超過 200 筆分次送出），不占每日 AI 次數。你改過的列不會被覆蓋，AI 分好的列可以按「存成規則」，但不會自動變成規則。另外，鎖定畫面的數字鍵改成 iOS 輸入密碼畫面的比例：鍵更大、左右間距更寬，整塊不再細長，小螢幕會自動縮小。不需要資料庫遷移。',
