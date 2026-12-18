@@ -2,7 +2,8 @@ import { STICKER_TAB_IDS, isStickerTab, type StickerTab } from './navStickerLogi
 import { isThemePack, readAppearanceValue, type StickerPack, type ThemePack, writeAppearanceValue } from './themePackLogic';
 import { normalizeTheme, type ThemePreference } from './themeLogic';
 import {
-  applyWallpaperAdjustments, CUSTOM_STICKER_SLOTS_KEY, MEDIA_REVISION_KEY, readWallpaperConfig,
+  applyWallpaperAdjustments, CUSTOM_STICKER_SLOTS_KEY, MEDIA_REVISION_KEY, meanRelativeLuminance, readWallpaperConfig,
+  setAppWallpaperLuminance,
 } from './themeMediaPrefs';
 import {
   computeCanvasDrawParams, computeCropOutputSize, type CropGeometry, type CropTransform,
@@ -220,6 +221,30 @@ export async function saveMedia(changes: ReadonlyMap<string, Blob | null>): Prom
 }
 
 let activeUrls = new MediaUrls();
+
+/**
+ * 把桌布縮成 32×32 取平均亮度，給「桌布上的文字：自動」用（docs/SDD_wallpaper_readability.md §4.2）。
+ * 只在桌布載入或更換時跑一次；拖動遮罩滑桿只用已算好的亮度重算字色。
+ */
+async function sampleLuminance(url: string): Promise<number | undefined> {
+  let value: number | undefined;
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = 32;
+    canvas.height = 32;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (ctx) {
+      ctx.drawImage(image, 0, 0, 32, 32);
+      value = meanRelativeLuminance(ctx.getImageData(0, 0, 32, 32).data);
+    }
+  } catch {
+    value = undefined;
+  }
+  return value;
+}
 let refreshId = 0;
 
 export async function applyThemeMedia(doc: Document, applyStickers: (custom: ReadonlyMap<StickerTab, string>) => void): Promise<void> {
@@ -236,6 +261,9 @@ export async function applyThemeMedia(doc: Document, applyStickers: (custom: Rea
   if (refresh !== refreshId) return;
   const urls = new MediaUrls();
   const decoded = new Map(await Promise.all(Array.from(blobs ?? [], async ([key, blob]) => [key, await urls.load(key, blob)] as const)));
+  // 取樣要在改 <html> 之前做：被新的 refresh 取代時，畫面還指著舊的網址，不會出現破圖
+  const appUrl = app ? decoded.get(app) : undefined;
+  const luminance = appUrl ? await sampleLuminance(appUrl) : undefined;
   if (refresh !== refreshId) {
     urls.clear();
     return;
@@ -253,6 +281,8 @@ export async function applyThemeMedia(doc: Document, applyStickers: (custom: Rea
       root.style.removeProperty(token);
     }
   }
+  setAppWallpaperLuminance(luminance);
+  applyWallpaperAdjustments(doc, config);
   const stickers = new Map<StickerTab, string>();
   for (const tab of slots) {
     const url = decoded.get(stickerKey(tab));

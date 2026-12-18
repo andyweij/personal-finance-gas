@@ -2,12 +2,12 @@
 
 > **適用範圍**：僅限 `cloudflare-pwa/`（不動根目錄 GAS 專案）
 > **基準版本**：`v2.73.0`（`DB_SCHEMA_VERSION = '0043'`）
-> **版本號**：未定（實作時依當時的下一個版本號決定）。兩個 Pkg 可以一起上，也可以分開上。
+> **版本號**：Pkg W1、W2 一起在 `v2.74.0` 實作。
 > **涵蓋主題**：
 > 1. Pkg W1：「背景遮罩濃度」「背景模糊」拆成鎖屏、主畫面各一組
 > 2. Pkg W2：直接壓在主畫面桌布上的文字自動加光暈、換成看得清楚的顏色；另提供「桌布上的文字：自動／淺色／深色」設定
 >
-> **狀態**：草稿，待審核
+> **狀態**：Pkg W1、W2 已實作（`v2.74.0`）。§7 未決事項已依建議定案
 > **前置閱讀**：
 > - `docs/SDD_personal_themes_stickers.md` §5（Phase 2 桌布設計，本文件延伸它）
 > - `web/src/ui/themeMediaPrefs.ts`（`WallpaperConfig`、`applyWallpaperAdjustments`）
@@ -134,6 +134,12 @@ interface WallpaperConfig {
 
 上表不保證完整，所以**實作第一步要先做 e2e 盤點（§4.5）**：找出所有「背景是桌布」的可見文字，把清單補齊，之後也靠這個檢查防止新增的畫面漏掉。
 
+> **實作註記（v2.74.0）**：e2e 盤點後，實際處理分成兩類，範圍限定在 `.tab-view` 裡、而且不在 `.card`／`.list-group` 裡的元素（對話框不受影響）：
+> - **純文字**改用桌布字色並加光暈：`.simple-page-title`、`.more-group-title`、`.more-fold-hint`、收合列的 ›、`.section-heading`（含裡面的說明與合計；按鈕除外）、`.list-empty`、現金分配頁底的 `.cs-footer > .muted`。
+> - **半透明的按鈕與分段切換**（底色是 12% 的 `--fill`／`--primary-soft`／`--danger-soft`，字壓在桌布上一樣看不清楚）：原本的色調底下墊一層 `--wallpaper-card`，看起來和卡片上的按鈕一樣。包括 `.seg-bar`、`.mini-seg`、`.btn-outline`、`.btn-tinted`、`.btn-danger`、`.section-sort-btn`；`.link-btn`（例如首頁「全部明細」）另外加成膠囊形狀。
+> - 次要字色在灰階桌布上對比不夠，所以 `--wallpaper-ink-secondary` 改用和 `--wallpaper-ink` 相同的實色，不再用半透明。
+> - e2e 另外檢查「卡片或對話框裡的字沒有被誤改成白字」。
+
 ### 4.2 字色怎麼決定
 
 新增設定欄位：
@@ -172,12 +178,12 @@ interface WallpaperConfig {
 }
 :root[data-has-app-wallpaper="true"][data-wallpaper-ink="light"] {
   --wallpaper-ink: #FFFFFF;
-  --wallpaper-ink-secondary: rgb(255 255 255 / 0.86);
+  --wallpaper-ink-secondary: #FFFFFF;   /* 實作註記：灰階桌布上半透明對比不夠，改用實色 */
   --wallpaper-ink-halo: 0 0 6px rgb(0 0 0 / 0.55), 0 1px 2px rgb(0 0 0 / 0.6);
 }
 :root[data-has-app-wallpaper="true"][data-wallpaper-ink="dark"] {
   --wallpaper-ink: #1C1C1E;
-  --wallpaper-ink-secondary: rgb(28 28 30 / 0.82);
+  --wallpaper-ink-secondary: #1C1C1E;
   --wallpaper-ink-halo: 0 0 6px rgb(255 255 255 / 0.7), 0 1px 2px rgb(255 255 255 / 0.8);
 }
 /* §4.1 清單上的字 */
@@ -207,7 +213,7 @@ interface WallpaperConfig {
 2. 依序切到每個主要分頁，以及簡潔版的「更多」頁。
 3. 找出畫面上所有可見、有文字的元素，往上找祖先：直到 `body` 都沒有不透明背景（`background-color` alpha 為 0、沒有 `background-image`、沒有 `backdrop-filter`）的，就是「壓在桌布上」。
 4. 檢查這些元素：
-   - 計算出的 `color` 和灰底的對比 ≥ 4；
+   - 計算出的 `color` 和灰底（含遮罩）的對比 ≥ 4；
    - `text-shadow` 不是 `none`。
 
    說明：中灰（亮度約 0.22）剛好在分界附近，任何單一字色最多只能做到約 4.3 的對比，達不到一般的 4.5。所以這裡要求 ≥ 4，剩下的對比靠光暈補足。改成深灰或淺灰時，對比都會高很多。
@@ -231,7 +237,7 @@ interface WallpaperConfig {
 | `web/src/ui/themeMedia.ts` | W2 | 主畫面桌布解碼後取樣亮度，設 `data-wallpaper-ink` |
 | `web/src/ui/themeStudioUi.ts` | W1、W2 | 滑桿分組、未套用提示、「桌布上的文字」選項與目前判斷結果 |
 | `web/src/styles.css` | W1、W2 | 拆開鎖屏與主畫面的 `::before` 規則；`--wallpaper-ink*` 變數與 §4.1 清單的樣式 |
-| `web/src/ui/helpGuideUi.ts` | W1、W2 | 外觀說明補上「兩組遮罩與模糊」「桌布上的文字」 |
+| `web/src/ui/helpGuideUi.ts` | — | （實作註記：使用說明目前沒有外觀段落，這次不改；設定畫面本身有分組小標題與「目前：淺色字」提示） |
 | `tests/theme-media.test.ts` | W1、W2 | §4.5 單元測試 |
 | `tests/e2e/ui-variants.e2e.mjs` | W2 | `checkWallpaperReadability`，兩個版本都跑 |
 | 版本相關檔案 | — | 依 CLAUDE.md 的發版慣例；不需要 DB migration |
@@ -248,8 +254,8 @@ interface WallpaperConfig {
 - 清除主畫面桌布後，所有字恢復主題原本的顏色，沒有殘留光暈。
 - 在 iPhone 上捲動長清單不掉幀，因為光暈只加在少數標題上，不加在列表每一列。
 
-## 7. 未決事項
+## 7. 未決事項（已依建議定案）
 
-1. **自動判斷取整張圖平均，還是只取上半部？** 標題多半在畫面上方，但各分頁捲動後位置會變。建議先取整張，靠光暈補局部差異，實機試過再決定。
-2. **鎖屏的字要不要也套用 W2？** 目前鎖屏已有光暈與密碼區墊底，建議先不做；如果之後有反映看不清楚再加。
-3. **「主畫面共用鎖屏桌布」時，要不要提供「遮罩和模糊也一起共用」的勾選？** 建議不提供，兩組直接分開，比較單純；需要一樣的話調成相同的數字即可。
+1. **自動判斷取整張圖平均，還是只取上半部？** 定案：先取整張，靠光暈補局部差異，實機試過再決定。
+2. **鎖屏的字要不要也套用 W2？** 定案：先不做，鎖屏已有光暈與密碼區墊底。
+3. **「主畫面共用鎖屏桌布」時，要不要提供「遮罩和模糊也一起共用」的勾選？** 定案：不提供，兩組直接分開；需要一樣的話調成相同的數字即可。
