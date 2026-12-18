@@ -1,6 +1,7 @@
 // v2.15.0: AI 一句話記帳（Gemini）：草稿正規化、金鑰加密、API 流程與每日上限
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CASHFLOW_TYPES } from '../shared/constants';
+import { bytesToBase64, encodeWavPcm16 } from '../web/src/ui/voiceWav';
 import {
   AI_IMAGE_MAX_BASE64,
   AI_NO_ACCOUNT,
@@ -456,6 +457,41 @@ describe('AI API', () => {
     });
     expect(huge.status).toBe(413);
     expect(await db.prepare('SELECT requests FROM ai_usage').first()).toEqual({ requests: 1 });
+  });
+
+  it('sends a recording to Gemini before the hint text and returns what it heard (v2.73.0)', async () => {
+    await call('PUT', '/api/ai/key', { apiKey: KEY });
+    const wav = bytesToBase64(encodeWavPcm16(new Float32Array(16_000).map((_, i) => Math.sin(i / 8) * 0.3), 16_000));
+    const entry = { date: '2026-12-03', type: '日常花費', category: '餐飲', itemName: '早餐紅茶', amount: 30, currency: 'TWD', account: null, note: '' };
+    geminiReply = () =>
+      Response.json({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({ entries: [entry], heard: '今天吃了早餐，紅茶總共30元' }) }] } }],
+        usageMetadata: { totalTokenCount: 200 },
+      });
+    const res = await call('POST', '/api/ai/quick-entry', { ...quickBody, text: '', audio: { mimeType: 'audio/wav', data: wav } });
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { entries: unknown[]; heard?: string; usedToday: number };
+    expect(data.heard).toBe('今天吃了早餐，紅茶總共30元');
+    expect(data.entries).toHaveLength(1);
+    expect(data.usedToday).toBe(1);
+    const body = geminiCalls.at(-1)!.body as {
+      systemInstruction: { parts: Array<{ text: string }> };
+      contents: Array<{ parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> }>;
+    };
+    expect(body.contents[0].parts[0].inlineData).toEqual({ mimeType: 'audio/wav', data: wav });
+    expect(body.contents[0].parts[1].text).toBe('請依照錄音記帳。');
+    expect(body.systemInstruction.parts[0].text).toContain('這次附了一段錄音');
+    // 打字記帳不回傳 heard（就算模型填了）
+    const typed = (await (await call('POST', '/api/ai/quick-entry', quickBody)).json()) as { heard?: string };
+    expect(typed.heard).toBeUndefined();
+    // 照片和錄音不能一起送
+    const both = await call('POST', '/api/ai/quick-entry', {
+      ...quickBody,
+      image: { mimeType: 'image/jpeg', data: JPEG_B64 },
+      audio: { mimeType: 'audio/wav', data: wav },
+    });
+    expect(both.status).toBe(400);
+    expect(await db.prepare('SELECT requests FROM ai_usage').first()).toEqual({ requests: 2 });
   });
 
   it('turns a question into query conditions only, sharing the daily limit (v2.18.0)', async () => {

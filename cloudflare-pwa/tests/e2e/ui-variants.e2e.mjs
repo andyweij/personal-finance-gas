@@ -131,6 +131,7 @@ async function checkPetMenu(page, variant) {
 
 // v2.15.0: AI 一句話記帳 — the backend is mocked: status says a key is set, quick-entry returns two entries
 const petTalkRequests = [];
+const voiceRequests = [];
 const aiCategorizeRequests = [];
 async function mockAi(page) {
   // v2.23.0 小平安 AI 對話: lines follow the chosen tone
@@ -191,6 +192,16 @@ async function mockAi(page) {
   );
   await page.route('**/api/ai/quick-entry', (route) => {
     const req = route.request().postDataJSON() || {};
+    // v2.73.0（Pkg V1）：錄音記帳 —— 瀏覽器要先轉成 16 kHz 單聲道 16-bit PCM 的 WAV
+    if (req.audio) {
+      const head = Buffer.from(String(req.audio.data || '').slice(0, 64), 'base64');
+      const wavOk = req.audio.mimeType === 'audio/wav' && head.toString('latin1', 0, 4) === 'RIFF' && head.toString('latin1', 8, 12) === 'WAVE'
+        && head.readUInt16LE(22) === 1 && head.readUInt32LE(24) === 16000 && head.readUInt16LE(34) === 16;
+      voiceRequests.push({ wavOk, text: req.text, hasImage: Boolean(req.image) });
+      return route.fulfill({ json: { usedToday: 3, dailyLimit: 60, heard: '今天吃了早餐，紅茶總共30元', entries: wavOk
+        ? [{ date: '2026-12-05', type: '日常花費', category: '餐飲', itemName: '錄音測試紅茶', amount: 30, currency: 'TWD', account: null, note: '' }]
+        : [] } });
+    }
     // v2.16.0: a photo arrives as a shrunk JPEG
     if (req.image) {
       const ok = req.image.mimeType === 'image/jpeg' && String(req.image.data || '').startsWith('/9j/');
@@ -1570,6 +1581,52 @@ async function checkAiCategorySuggest(page, variant) {
 }
 
 // v2.71.0 (Pkg R1): 找功能 —— 兩個版本的入口、分類篩選、搜尋，並從找功能逐一打開目錄裡的每個功能
+// v2.73.0（Pkg V1）：錄音記帳 —— 按 🎤 錄音、完成後送出 WAV，顯示 AI 聽到的內容與草稿；取消不送出
+async function checkVoiceEntry(page, variant) {
+  const classic = variant === 'classic';
+  await closeOverlays(page);
+  if (classic) {
+    await page.click('#bottomNav .nav-btn[data-tab="log"]');
+    await page.click('#logSubtabBar [data-log-sub="entry"]');
+  } else {
+    await page.click('#simpleAddBtn');
+    await page.waitForFunction(() => document.getElementById('quickAddBackdrop')?.classList.contains('open') === true);
+  }
+  await page.locator('#aiQuickEntryVoice').waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
+  check(`${variant}: 錄音記帳 🎤 is shown next to 📷`, await isVisible(page, 'aiQuickEntryVoice'));
+
+  // 取消：不送出，麥克風列收起來
+  const before = voiceRequests.length;
+  await page.click('#aiQuickEntryVoice');
+  await page.locator('#aiQuickEntryRecBar').waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
+  check(`${variant}: 錄音記帳 shows the recording bar`, await isVisible(page, 'aiQuickEntryRecBar'));
+  await page.waitForTimeout(700);
+  await page.click('#aiQuickEntryRecCancel');
+  await page.waitForTimeout(400);
+  check(`${variant}: 錄音記帳 cancel sends nothing`, voiceRequests.length === before && !(await isVisible(page, 'aiQuickEntryRecBar')) && (await isVisible(page, 'aiQuickEntryInput')));
+
+  // 錄一段（假麥克風會發出嗶聲）再按完成
+  await page.click('#aiQuickEntryVoice');
+  await page.locator('#aiQuickEntryRecBar').waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
+  await page.waitForTimeout(2200);
+  await page.click('#aiQuickEntryRecDone');
+  await page.locator('#aiQuickEntryHeard').waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
+  const sent = voiceRequests.slice(before);
+  check(`${variant}: 錄音記帳 sends one 16 kHz mono WAV`, sent.length === 1 && sent[0].wavOk && !sent[0].hasImage, JSON.stringify(sent));
+  const heardText = await page.textContent('#aiQuickEntryHeard').catch(() => '');
+  check(`${variant}: 錄音記帳 shows what the AI heard`, (heardText || '').includes('紅茶總共30元'), heardText || '(none)');
+  const listText = await page.textContent('#aiQuickEntryList').catch(() => '');
+  check(`${variant}: 錄音記帳 shows the draft`, (listText || '').includes('錄音測試紅茶'), listText || '');
+
+  // 改這句：帶進輸入框
+  await page.click('#aiQuickEntryHeardEdit').catch(() => {});
+  const inputVal = await page.inputValue('#aiQuickEntryInput').catch(() => '');
+  check(`${variant}: 錄音記帳「改這句」 fills the input`, inputVal === '今天吃了早餐，紅茶總共30元', inputVal);
+  await page.fill('#aiQuickEntryInput', '');
+  await page.locator('#aiQuickEntryList button', { hasText: '清除' }).click().catch(() => {});
+  await closeOverlays(page);
+}
+
 // v2.72.0：鎖定畫面的數字鍵比例照 iOS（整塊接近方形，不再細長）；只量版面，不真的上鎖
 async function checkPinPadShape(page) {
   const shape = await page.evaluate(() => {
@@ -1772,7 +1829,8 @@ async function checkInsightsCard(page, variant) {
   await closeOverlays(page);
 }
 
-const browser = await chromium.launch();
+// v2.73.0：假的麥克風（會發出嗶聲）並自動允許權限，錄音記帳才測得到
+const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
 try {
   await checkQuickActionDeepLink(browser, 'classic');
   await checkQuickActionDeepLink(browser, 'simple');
@@ -1833,6 +1891,7 @@ try {
     await checkAiCategorySuggest(page, 'classic');
     await checkFeatureFinder(page, 'classic');
     await checkPinPadShape(page);
+    await checkVoiceEntry(page, 'classic');
     await checkInsightsCard(page, 'classic');
     check('classic: no page errors', errors.length === 0, errors.join(' | '));
     await context.close();
@@ -2184,6 +2243,7 @@ try {
     await checkCategoryRulesAndEinvoice(page, 'simple');
     await checkAiCategorySuggest(page, 'simple');
     await checkFeatureFinder(page, 'simple');
+    await checkVoiceEntry(page, 'simple');
     await checkInsightsCard(page, 'simple');
 
     // switch back to 經典版 from 更多

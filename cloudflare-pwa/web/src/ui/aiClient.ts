@@ -6,6 +6,7 @@ import type { AffordabilityAdviceRequest, AffordabilityChoice } from '../../../s
 import type {
   AiAccountRef,
   AiDraftAccount,
+  AiQuickEntryAudio,
   AiQuickEntryContext,
   AiQuickEntryImage,
   AiRawEntry,
@@ -37,6 +38,8 @@ export interface AiStatus {
 
 export interface QuickEntryResponse {
   entries: AiRawEntry[];
+  /** v2.73.0（Pkg V1）：錄音記帳時 AI 聽到的內容 */
+  heard?: string;
   usedToday: number;
   dailyLimit: number;
 }
@@ -104,8 +107,11 @@ export const requestPetTalk = (req: PetTalkRequest) =>
   api<{ lines: string[]; usedToday: number; dailyLimit: number }>('POST', '/api/ai/pet-talk', req);
 export const requestMeterRead = (image: AiQuickEntryImage, hint: string) =>
   api<{ reading: unknown; usedToday: number; dailyLimit: number }>('POST', '/api/ai/meter-read', { image, hint });
-export const requestQuickEntry = (text: string, context: AiQuickEntryContext, image?: AiQuickEntryImage) =>
-  api<QuickEntryResponse>('POST', '/api/ai/quick-entry', image ? { text, image, context } : { text, context });
+/** 附件：一張照片，或（v2.73.0）一段錄音 */
+export type QuickEntryAttachment = { image: AiQuickEntryImage } | { audio: AiQuickEntryAudio };
+
+export const requestQuickEntry = (text: string, context: AiQuickEntryContext, attachment?: QuickEntryAttachment) =>
+  api<QuickEntryResponse>('POST', '/api/ai/quick-entry', { text, ...(attachment || {}), context });
 
 export interface AiFormContext {
   request: AiQuickEntryContext;

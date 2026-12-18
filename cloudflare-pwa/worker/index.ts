@@ -1548,14 +1548,14 @@ export function createApp() {
   app.post('/api/ai/quick-entry', requireAuth, async (c) => {
     try {
       await requireAiAvailable(c);
-      // v2.16.0: a receipt photo can be attached, so cap the body instead of reading it whole
-      const parsed = await readJsonBodyLimited(c, 3 * 1024 * 1024, '照片太大了，請重新拍一張或裁切後再試。');
+      // v2.16.0: a receipt photo (v2.73.0: or a recording) can be attached, so cap the body instead of reading it whole
+      const parsed = await readJsonBodyLimited(c, 3 * 1024 * 1024, '照片或錄音太大了，請重新拍一張或錄短一點。');
       if (!parsed.ok) return parsed.response;
       const req = sanitizeQuickEntryRequest(parsed.body);
       return c.json(
         await withAiKey(c, async (apiKey, model) => {
           const r = await geminiQuickEntry(apiKey, model, req);
-          return { result: { entries: r.entries }, tokens: r.tokens };
+          return { result: { entries: r.entries, ...(r.heard ? { heard: r.heard } : {}) }, tokens: r.tokens };
         })
       );
     } catch (err) {

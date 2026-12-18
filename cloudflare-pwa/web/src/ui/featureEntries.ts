@@ -746,6 +746,15 @@ export const FEATURE_ACTIONS = [
     needsAi: true,
   },
   {
+    id: 'ai_voice',
+    label: '錄音記帳',
+    area: 'record',
+    summary: '用說的記帳，AI 聽完幫你帶入帳目',
+    keywords: ['語音', '錄音', '說話', '麥克風', 'AI'],
+    help: 'quick_capture',
+    needsAi: true,
+  },
+  {
     id: 'ai_ask',
     label: '問問帳本',
     area: 'review',

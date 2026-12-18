@@ -10,6 +10,7 @@ import {
   GEMINI_QUICK_ENTRY_SCHEMA,
   buildQuickEntrySystemPrompt,
   parseGeminiEntries,
+  parseGeminiHeard,
   type AiQuickEntryRequest,
   type AiRawEntry,
 } from '../shared/aiQuickEntry';
@@ -476,6 +477,8 @@ async function readGeminiStream(res: Response, startedAt: number): Promise<Gemin
 
 export interface QuickEntryResult {
   entries: AiRawEntry[];
+  /** v2.73.0（Pkg V1）：錄音記帳時 AI 聽到的內容 */
+  heard?: string;
   tokens: number;
 }
 
@@ -489,19 +492,23 @@ export async function geminiQuickEntry(
     apiKey,
     model,
     {
-      system: buildQuickEntrySystemPrompt(req.context, { hasImage: Boolean(req.image) }),
-      // image first, then the (optional) hint text
+      system: buildQuickEntrySystemPrompt(req.context, { hasImage: Boolean(req.image), hasAudio: Boolean(req.audio) }),
+      // image or recording first, then the (optional) hint text
       parts: [
         ...(req.image ? [{ inlineData: { mimeType: req.image.mimeType, data: req.image.data } }] : []),
-        { text: req.text || '請依照圖片記帳。' },
+        ...(req.audio ? [{ inlineData: { mimeType: req.audio.mimeType, data: req.audio.data } }] : []),
+        { text: req.text || (req.audio ? '請依照錄音記帳。' : '請依照圖片記帳。') },
       ],
       schema: GEMINI_QUICK_ENTRY_SCHEMA,
       // 拍照記帳：讀收據較費時，等待上限 60 秒並用最低思考程度（等 Gemini 不算 Worker 的 CPU 時間）
-      timeoutMs: req.image ? 60_000 : 30_000,
-      label: req.image ? 'quick-entry-photo' : 'quick-entry',
+      // 錄音記帳（v2.73.0）：最長 20 秒的錄音，等待上限 45 秒
+      timeoutMs: req.image ? 60_000 : req.audio ? 45_000 : 30_000,
+      label: req.image ? 'quick-entry-photo' : req.audio ? 'quick-entry-voice' : 'quick-entry',
       thinking: req.image ? 'minimal' : 'low',
     },
     fetchImpl
   );
-  return { entries: parseGeminiEntries(r.text), tokens: r.tokens };
+  // 只有錄音記帳才回傳聽到的內容（不寫進記錄）
+  const heard = req.audio ? parseGeminiHeard(r.text) : undefined;
+  return { entries: parseGeminiEntries(r.text), ...(heard ? { heard } : {}), tokens: r.tokens };
 }

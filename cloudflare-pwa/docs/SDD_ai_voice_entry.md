@@ -2,12 +2,12 @@
 
 > **適用範圍**：僅限 `cloudflare-pwa/`（不動根目錄 GAS 專案）
 > **基準版本**：`v2.72.0`（`DB_SCHEMA_VERSION = '0043'`）
-> **版本號**：暫定 Pkg V1 `v2.73.0`、Pkg V2 `v2.74.0`；找功能 Pkg R2 也暫定 `v2.73.0`，依實作順序調整。
+> **版本號**：Pkg V1 `v2.73.0`；Pkg V2 未定（選做）。
 > **涵蓋主題**：
 > 1. Pkg V1：AI 記帳旁新增 🎤，錄一段話（最長 20 秒），在手機上轉成 WAV 後送給 Gemini，回傳和打字記帳相同的草稿，並附上「AI 聽到的內容」
 > 2. Pkg V2（選做）：從「語音備忘錄」等 App 把錄音檔分享進來記帳
 >
-> **狀態**：草稿，待審核
+> **狀態**：Pkg V1 已實作（`v2.73.0`）；Pkg V2 尚未實作。§8 未決事項已依建議定案
 > **前置閱讀**：
 > - `shared/aiQuickEntry.ts`（請求整理、系統提示、回應結構）、`worker/ai.ts` 的 `geminiQuickEntry`
 > - `web/src/ui/aiUi.ts` 的 `initAiQuickEntry`（AI 記帳區塊、拍照記帳流程）
@@ -72,8 +72,8 @@ Gemini 一般的多模態模型（目前預設 `gemini-2.5-flash`）可以直接
 
 | Pkg | 版本 | 內容 | 主要檔案 | Migration |
 | :--- | :--- | :--- | :--- | :--- |
-| V1 | `v2.73.0`（暫定） | 麥克風權限、錄音與 WAV 轉換、`audio` 請求、`heard` 回應、🎤 畫面、找功能與說明 | `web/public/_headers`、`shared/aiQuickEntry.ts`、`worker/ai.ts`、`web/src/ui/voiceRecorder.ts`（新增）、`web/src/ui/voiceWav.ts`（新增）、`web/src/ui/aiUi.ts`、`featureEntries.ts` | 無 |
-| V2 | `v2.74.0`（暫定，選做） | `share_target` 接受音訊檔，轉成 WAV 後走 V1 的流程 | `manifest*.webmanifest`、Service Worker 的 `/share-target`、`aiUi.ts` | 無 |
+| V1 | `v2.73.0` | 麥克風權限、錄音與 WAV 轉換、`audio` 請求、`heard` 回應、🎤 畫面、找功能與說明 | `web/public/_headers`、`shared/aiQuickEntry.ts`、`worker/ai.ts`、`web/src/ui/voiceRecorder.ts`（新增）、`web/src/ui/voiceWav.ts`（新增）、`web/src/ui/aiUi.ts`、`featureEntries.ts` | 無 |
+| V2 | 未定（選做） | `share_target` 接受音訊檔，轉成 WAV 後走 V1 的流程 | `manifest*.webmanifest`、Service Worker 的 `/share-target`、`aiUi.ts` | 無 |
 
 ---
 
@@ -230,7 +230,7 @@ heard: { type: 'STRING', nullable: true, description: '語音記帳時，聽到�
 }
 ```
 
-  `FEATURE_ACTION_HANDLERS.ai_voice` 打開 AI 記帳區塊並開始錄音。iOS 規定 `getUserMedia` 必須在使用者點擊的當下呼叫：找功能先關閉視窗再開功能，中間隔了一個 `setTimeout`，可能不算使用者的點擊。如果被擋，就改成捲到 AI 記帳區塊，並把 🎤 閃一下（同 `openAiPhotoPrompt` 的做法）。
+  `FEATURE_ACTION_HANDLERS.ai_voice` 打開 AI 記帳區塊，捲到 🎤 並閃一下，提示「按 🎤 開始說」，**不自動開始錄音**。原因：iOS 規定 `getUserMedia` 要在使用者點擊的當下呼叫，找功能先關閉視窗再開功能，中間隔了一個 `setTimeout`，不一定算使用者的點擊；被擋下時會誤報成「沒有麥克風權限」。（實作時定案，同 `openAiPhotoPrompt` 的做法。）
 
 - 小平安的快速選單：§7 未決事項 5。
 - `aiUi.ts` 的隱私說明加上：「錄音記帳會把你的錄音送給 Gemini 聽，錄音不會存在伺服器或這台裝置；免費方案的金鑰可能讓 Google 用這些內容改善產品。」
@@ -320,7 +320,7 @@ Permissions-Policy: camera=(), microphone=(self), geolocation=(), payment=()
 
 ---
 
-## 8. 未決事項（審核時決定）
+## 8. 未決事項（已依建議定案）
 
 1. **點一下開始／結束，還是按住說話？** 建議點一下：iOS 長按容易誤觸，而且說話時手可以放開。
 2. **上限 20 秒夠不夠？** 一般一兩筆帳 5～10 秒就說完。拉長到 30 秒，大小約 1.3 MB base64，仍在上限內，但說太長時 AI 容易漏記。
