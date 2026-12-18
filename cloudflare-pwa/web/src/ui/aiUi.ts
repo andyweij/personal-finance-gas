@@ -307,7 +307,7 @@ export function buildAiSettingsCard(): HTMLDivElement {
 
   const privacy = () =>
     note(
-      '送出的內容：你輸入的那句話或拍的照片、今天日期、分類名稱與活存／信用卡的名稱（不含餘額或其他帳目）；照片只轉交給 Gemini，不會存在伺服器。記帳時自動分類規則沒對到的品名，會請 Gemini Decision 從你的分類中挑一個，這時只送出品名與分類名稱（不占每日 AI 次數）。Google AI Studio 的免費方案可能會用這些內容改善 Google 的產品，介意的話請使用付費方案的金鑰。'
+      '送出的內容：你輸入的那句話或拍的照片、今天日期、分類名稱與活存／信用卡的名稱（不含餘額或其他帳目）；照片只轉交給 Gemini，不會存在伺服器。記帳時自動分類規則沒對到的品名，會請 Gemini Decision 從你的分類中挑一個，這時只送出品名與分類名稱（不占每日 AI 次數）；匯入電子發票時按「✨ 用 AI 分類」，只送出店名與分類名稱，不送金額與品項明細。Google AI Studio 的免費方案可能會用這些內容改善 Google 的產品，介意的話請使用付費方案的金鑰。'
     );
 
   const keyForm = (s: AiStatus) => {

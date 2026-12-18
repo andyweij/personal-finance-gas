@@ -6,7 +6,7 @@
 > 1. Pkg AC1：Decisions API 的 Worker 端串接；記帳表單在規則沒命中時，自動列出 AI 建議的分類
 > 2. Pkg AC2：電子發票匯入時，把「未分類」的列一次交給 AI 分類
 >
-> **狀態**：Pkg AC1 已實作（`v2.70.0`）；Pkg AC2 尚未實作
+> **狀態**：Pkg AC1 已實作（`v2.70.0`）；Pkg AC2 已實作（`v2.72.0`）
 > **前置閱讀**：
 > - `docs/SDD_quick_capture_and_auto_category.md`（Pkg B 自動分類規則、Pkg C 發票匯入）
 > - Google 官方文件：Decisions API（`https://aistudio.google.com/docs/decisions-api`）、Gemini Decision 2 的模型、定價與速率限制頁
@@ -88,7 +88,7 @@ Google 的 Decisions API（模型 `gemini-decision-2`）專門回答「從固定
 | 工作包 | 版本 | 核心內容 | 主要模組 | Migration |
 | :--- | :--- | :--- | :--- | :--- |
 | AC1 | `v2.70.0` | Decisions API 串接、共用純函式、`/api/ai/categorize`；記帳表單的 AI 建議 | `worker/aiDecision.ts`（新增）、`shared/aiCategorize.ts`（新增）、`worker/index.ts`、`web/src/ui/aiClient.ts`、`web/src/ui/logTab.ts` | 無 |
-| AC2 | 未定（`v2.71.0` 已由找功能 Pkg R1 使用） | 發票匯入「未分類」列的批次 AI 分類 | `shared/einvoice.ts`、`web/src/ui/einvoiceImportUi.ts` | 無 |
+| AC2 | `v2.72.0` | 發票匯入「未分類」列的批次 AI 分類 | `shared/einvoice.ts`、`web/src/ui/einvoiceImportUi.ts` | 無 |
 
 AC2 依賴 AC1 的端點，可以分開出版，也可以合併成一版。
 
@@ -377,6 +377,8 @@ aiCandidates?: Array<{ type: string; category: string; p: number }>;
 新增純函式 `applyAiPicksToDrafts(rows, picks)`：只更新符合條件的列，其他列原樣回傳。
 
 ### 4.3 匯入後建議規則
+
+> **實作註記（v2.72.0）**：精靈目前沒有「匯入完成後建議規則」的畫面，而是每一列都有「建立規則」按鈕（`einvoiceImportUi.ts`）。實作時改成：`categorySource === 'ai'` 的列也顯示這個按鈕（文字為「存成規則」），由使用者自己按才建立，效果等同下文的「預設不勾選」。
 
 匯入完成畫面已經會建議把「店名 → 分類」存成規則（`einvoiceImportUi.ts` 約第 644～654 行，目前只看原本未分類、之後被手動改過的列）。AC2 把 `categorySource === 'ai'` 而且使用者沒有再改的列也列入建議，標示「AI 分類」。**預設不勾選**：AI 猜的結果不應該未經確認就變成永久規則。
 

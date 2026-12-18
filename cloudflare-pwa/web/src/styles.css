@@ -826,11 +826,20 @@ body.lock-open > #toast, body.lock-open > #swUpdateBanner { visibility: hidden; 
 .auth-error { font-size: 13px; color: var(--danger); font-weight: 600; text-align: center; min-height: 20px; margin-bottom: 8px; }
 
 .lock-badge { width: 50px; height: 50px; border-radius: 15px; background: var(--fill); color: var(--text); display: flex; align-items: center; justify-content: center; margin-bottom: 12px; }
-.pin-dots { display: flex; gap: 14px; margin: 22px 0 10px; min-height: 16px; }
+.pin-dots { display: flex; gap: 18px; margin: 22px 0 10px; min-height: 16px; }
 .pin-dot { width: 13px; height: 13px; border-radius: 999px; border: 1.5px solid var(--text-secondary); transition: all 0.14s ease; }
 .pin-dot.filled { background: var(--text); border-color: var(--text); transform: scale(1.08); }
-.pin-pad { display: grid; grid-template-columns: repeat(3, 72px); gap: 14px; margin-top: 12px; }
-.pin-key { width: 72px; height: 72px; border-radius: 999px; border: none; background: var(--fill); color: var(--text); font-size: 27px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; user-select: none; }
+/* v2.72.0: 比例照 iOS 輸入密碼畫面 —— 鍵約 78pt，左右間距約鍵寬的 1/3、上下間距約 1/5，整塊比較方；
+   鍵的大小跟著螢幕寬高縮放（窄或矮的螢幕自動變小） */
+.pin-pad {
+  --pin-key: clamp(56px, min(20vw, 10.4vh), 80px);
+  display: grid;
+  grid-template-columns: repeat(3, var(--pin-key));
+  column-gap: calc(var(--pin-key) * 0.34);
+  row-gap: calc(var(--pin-key) * 0.2);
+  margin-top: 16px;
+}
+.pin-key { width: var(--pin-key, 72px); height: var(--pin-key, 72px); border-radius: 999px; border: none; background: var(--fill); color: var(--text); font-size: calc(var(--pin-key, 72px) * 0.44); font-weight: 400; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; user-select: none; }
 .pin-key:active, .pin-key.pressed { background: var(--primary); color: #FFFFFF; transform: scale(0.94); }
 .pin-key.ghost { background: transparent; font-size: 15px; font-weight: 600; color: var(--text-secondary); }
 .pin-key.submit { color: var(--primary); }
@@ -4750,8 +4759,8 @@ body { isolation: isolate; }
 }
 @media (max-height: 700px) {
   .lock-screen { padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); }
-  .pin-pad { grid-template-columns: repeat(3, 54px); gap: 8px; margin-top: 6px; }
-  .pin-key { width: 54px; height: 54px; font-size: 23px; }
+  /* 矮螢幕（iPhone SE 等）還要放守護角色大圖，鍵再小一點 */
+  .pin-pad { --pin-key: clamp(54px, 9vh, 62px); margin-top: 6px; }
   .lock-content .pin-dots { margin-top: 12px; }
   .lock-content .lock-badge[data-guardian] { width: 76px; height: 76px; }
   .lock-content .lock-badge[data-guardian="chen"] { width: 120px; height: 94px; }
@@ -4840,13 +4849,10 @@ body { isolation: isolate; }
   margin: 10px 0 8px;
 }
 .theme-lock-preview-pad {
-  grid-template-columns: repeat(3, 44px);
-  gap: 8px;
+  --pin-key: 44px;
   margin-top: 4px;
 }
 .theme-lock-preview-pad .pin-key {
-  width: 44px;
-  height: 44px;
   font-size: 17px;
   cursor: default;
   pointer-events: none;
@@ -5229,6 +5235,26 @@ body { isolation: isolate; }
   border-radius: 10px;
   background: var(--surface-alt);
   border: 0.5px solid var(--sep);
+  font-size: 12px;
+}
+/* v2.72.0（Pkg AC2）：未分類的列一次交給 AI；AI 不太確定時的候選 */
+.einv-ai-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 0.5px solid var(--sep);
+  font-size: 13px;
+}
+.einv-ai-suggest {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
   font-size: 12px;
 }
 .einv-file-row {
