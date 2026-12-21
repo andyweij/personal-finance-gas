@@ -3477,7 +3477,7 @@ try {
       }
     }
 
-    // 7. P1 regression: chunked HTML split 200 bytes after id="launchSplashStage" still binds all 6 chen images
+    // 7. P1 regression: chunked HTML split 200 bytes after id="launchSplashStage" binds during parsing (before DOMContentLoaded)
     {
       const htmlStr = rawHtml.toString('utf8');
       const markerIdx = htmlStr.indexOf('id="launchSplashStage"');
@@ -3503,21 +3503,200 @@ try {
       await context.addInitScript(() => {
         localStorage.setItem('finance_theme_pack', 'chen');
         localStorage.setItem('finance_launch_splash', '1');
+        window.__splashSrcTimes = {};
+        window.__dclAt = null;
+        const obs = new MutationObserver(() => {
+          document.querySelectorAll('[data-splash-pack="chen"] img[data-splash-src]').forEach((img) => {
+            const key = img.getAttribute('data-splash-src');
+            if (key && img.getAttribute('src') && !(key in window.__splashSrcTimes)) {
+              window.__splashSrcTimes[key] = performance.now();
+            }
+          });
+        });
+        obs.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+        document.addEventListener('DOMContentLoaded', () => {
+          window.__dclAt = performance.now();
+          obs.disconnect();
+        }, { once: true });
       });
       const page = await context.newPage();
       try {
         await page.goto(chunkBase + '/', { waitUntil: 'domcontentloaded' });
-        const srcs = await page.evaluate(() =>
-          Array.from(document.querySelectorAll('[data-splash-pack="chen"] img[data-splash-src]')).map((img) => ({
+        const result = await page.evaluate(() => ({
+          dclAt: window.__dclAt,
+          times: window.__splashSrcTimes,
+          srcs: Array.from(document.querySelectorAll('[data-splash-pack="chen"] img[data-splash-src]')).map((img) => ({
             expected: img.getAttribute('data-splash-src'),
             actual: img.getAttribute('src'),
-          }))
-        );
-        const allSet = srcs.length === 6 && srcs.every((x) => x.actual === x.expected);
-        check('splash: chunked HTML sets src on all 6 chen images', allSet, JSON.stringify(srcs));
+          })),
+        }));
+        const allSet = result.srcs.length === 6 && result.srcs.every((x) => x.actual === x.expected);
+        const wallTime = result.times['/splash/chen/wall_backdrop.webp'];
+        const boundBeforeDcl = typeof wallTime === 'number' && typeof result.dclAt === 'number' && wallTime < result.dclAt - 100;
+        check('splash: chunked HTML sets src on all 6 chen images', allSet, JSON.stringify(result.srcs));
+        check('splash: MutationObserver binds first-chunk image before DOMContentLoaded', boundBeforeDcl, JSON.stringify({ wallTime, dclAt: result.dclAt }));
       } finally {
         await context.close();
         chunkServer.close();
+      }
+    }
+
+    // 8. Main JS returns 404 (SDD §7.2 #10): CSS cap hides splash and stops intercepting clicks within MAX_MS + 200ms
+    {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+      await context.addInitScript(() => {
+        window.__errClicks = 0;
+        document.addEventListener('DOMContentLoaded', () => {
+          const btn = document.createElement('button');
+          btn.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;z-index:1;opacity:0;';
+          btn.addEventListener('click', () => { window.__errClicks += 1; });
+          document.body.appendChild(btn);
+        });
+      });
+      const page = await context.newPage();
+      await page.route('**/assets/index-*.js', (route) => route.fulfill({ status: 404, body: 'not found' }));
+      try {
+        await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
+        await page.waitForTimeout(MAX_MS + 200);
+        await page.mouse.click(195, 422);
+        const state = await page.evaluate(() => {
+          const el = document.getElementById('launchSplash');
+          return { hidden: !el || getComputedStyle(el).visibility === 'hidden', clicks: window.__errClicks };
+        });
+        check('splash: CSS cap frees clicks when main JS returns 404', state.hidden && state.clicks === 1, JSON.stringify(state));
+      } finally {
+        await context.close();
+      }
+    }
+
+    // 9. Slow/failed splash image does not block DOM or App init, and falls back to /icons/icon-192.png (SDD §7.2 #16)
+    {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+      await context.addInitScript(() => {
+        localStorage.setItem('finance_theme_pack', 'pug');
+      });
+      const page = await context.newPage();
+      let imageResponded = false;
+      await page.route('**/splash/pug/waving.webp', async (route) => {
+        await new Promise((r) => setTimeout(r, 3000));
+        imageResponded = true;
+        await route.continue().catch(() => {});
+      });
+      try {
+        await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
+        const domReadyBeforeImg = await page.evaluate(() => Boolean(document.getElementById('tab-home')));
+        check('splash: delayed image does not block main DOM parsing', domReadyBeforeImg && !imageResponded);
+        await page.waitForFunction(() => !document.getElementById('launchSplash'), null, { timeout: MAX_MS + 400 });
+        check('splash: delayed image does not block splash removal', true);
+      } finally {
+        await context.close();
+      }
+    }
+    {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+      await context.addInitScript(() => {
+        localStorage.setItem('finance_theme_pack', 'pug');
+        window.__pugImgLog = [];
+        const obs = new MutationObserver(() => {
+          const img = document.getElementById('launchSplashIcon');
+          if (!img || window.__pugImgTracked) return;
+          window.__pugImgTracked = img;
+          img.addEventListener('error', () => {
+            window.__pugImgLog.push('error:' + (img.getAttribute('src') || ''));
+          });
+          img.addEventListener('load', () => {
+            window.__pugImgLog.push('load:' + (img.getAttribute('src') || ''));
+          });
+        });
+        obs.observe(document.documentElement, { childList: true, subtree: true });
+      });
+      const page = await context.newPage();
+      await page.route('**/splash/pug/waving.webp', (route) => route.fulfill({ status: 404, body: '' }));
+      try {
+        await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
+        await page.waitForFunction(() => window.__pugImgLog.some((e) => e === 'load:/icons/icon-192.png'), null, { timeout: 3000 });
+        const log = await page.evaluate(() => window.__pugImgLog);
+        check('splash: failed pug image falls back to /icons/icon-192.png', log.includes('load:/icons/icon-192.png'), JSON.stringify(log));
+      } finally {
+        await context.close();
+      }
+    }
+
+    // 10. PIN cold-start (stays visible over app-concealed) and grace-period cold-start (SDD §7.2 #7 & #8)
+    {
+      const saltHex = '0123456789abcdef0123456789abcdef';
+      const pinId = 'e2e0splash0pin01';
+      const iterations = 1000;
+      const hashHex = pbkdf2Sync('2580', Buffer.from(saltHex, 'hex'), iterations, 32, 'sha256').toString('hex');
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+      const page = await context.newPage();
+      try {
+        await page.goto(base + '/', { waitUntil: 'networkidle' });
+        await page.waitForFunction(() => !document.getElementById('launchSplash'), null, { timeout: MAX_MS + 400 });
+        await page.evaluate(
+          async ({ saltHex, pinId, iterations, hashHex }) => {
+            await new Promise((resolve, reject) => {
+              const req = indexedDB.open('personal-finance-pwa-db', 1);
+              req.onupgradeneeded = () => {
+                const db = req.result;
+                if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+                if (!db.objectStoreNames.contains('outbox')) db.createObjectStore('outbox', { keyPath: 'mutationId' });
+              };
+              req.onsuccess = () => {
+                const db = req.result;
+                const tx = db.transaction('kv', 'readwrite');
+                tx.objectStore('kv').put(
+                  {
+                    lastSyncedAt: new Date().toISOString(),
+                    pinEnabled: true,
+                    pinId,
+                    pinRev: 1,
+                    pinCheckedAt: Date.now(),
+                    offlinePinEnabled: true,
+                    pinLocal: { v: 1, pinId, salt: saltHex, iterations, hash: hashHex, length: 4, failCount: 0 },
+                  },
+                  'meta'
+                );
+                tx.oncomplete = () => { db.close(); resolve(); };
+                tx.onerror = () => reject(tx.error);
+              };
+              req.onerror = () => reject(req.error);
+            });
+          },
+          { saltHex, pinId, iterations, hashHex }
+        );
+
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await page.waitForTimeout(200);
+        const duringPin = await page.evaluate(() => {
+          const splash = document.getElementById('launchSplash');
+          const el = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
+          return {
+            exists: Boolean(splash),
+            visible: Boolean(splash && getComputedStyle(splash).visibility === 'visible'),
+            isTop: Boolean(splash && el && (el === splash || splash.contains(el))),
+          };
+        });
+        check('splash: stays visible and topmost during PIN cold start', duringPin.exists && duringPin.visible && duringPin.isTop, JSON.stringify(duringPin));
+
+        await page.waitForFunction(() => !document.getElementById('launchSplash'), null, { timeout: MAX_MS + 400 });
+        const afterPin = await page.evaluate(() => ({
+          lockOpen: Boolean(document.getElementById('lockScreen')?.classList.contains('open')),
+          appHidden: getComputedStyle(document.getElementById('tab-log')).visibility === 'hidden',
+        }));
+        check('splash: reveals lock screen with main UI concealed after fade', afterPin.lockOpen && afterPin.appHidden, JSON.stringify(afterPin));
+
+        // Unlock with PIN, then reload within grace period
+        for (const d of ['2', '5', '8', '0']) {
+          await page.click(`#pinPad [data-k="${d}"]`);
+        }
+        await page.waitForFunction(() => !document.getElementById('lockScreen')?.classList.contains('open'), null, { timeout: 5000 });
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await page.waitForFunction(() => !document.getElementById('launchSplash'), null, { timeout: MAX_MS + 400 });
+        const graceLockOpen = await page.evaluate(() => Boolean(document.getElementById('lockScreen')?.classList.contains('open')));
+        check('splash: grace-period cold start goes straight to app without lock screen', !graceLockOpen);
+      } finally {
+        await context.close();
       }
     }
   }

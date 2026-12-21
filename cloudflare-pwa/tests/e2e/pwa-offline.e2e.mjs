@@ -64,10 +64,21 @@ try {
   await page.goto(base + '/');
   await page.waitForFunction(() => !document.getElementById('launchSplash'), null, { timeout: 5000 });
   await suppressAuthOverlay(page);
+  // Pkg LS1 (SDD §4.3): verify non-default App icon is stored in persistent cache and served offline
+  results.optionalIconCached = await page.evaluate(async () => {
+    const res = await fetch('/icons/app/pug/icon-192.png');
+    if (!res.ok) return false;
+    const cache = await caches.open('finance-app-icon-v1');
+    return Boolean(await cache.match('/icons/app/pug/icon-192.png'));
+  });
   await page.click('#logSubtabBar [data-log-sub="ledger"]');
   const ask = page.locator('#ledgerAiAskBtn');
   await ask.waitFor();
   await context.setOffline(true);
+  results.optionalIconOffline = await page.evaluate(async () => {
+    const res = await fetch('/icons/app/pug/icon-192.png');
+    return res.ok;
+  });
   await ask.click();
   await page.locator('#aiAskInput').waitFor();
   results.offlineAiDialog = true;
@@ -220,6 +231,8 @@ const ok =
   results.featureChunksPrecached &&
   results.featureChunksAbsentAtStartup &&
   results.offlineAiDialog &&
+  results.optionalIconCached &&
+  results.optionalIconOffline &&
   results.offlineAffordability &&
   results.offlineAssets &&
   results.offlineStocks &&
