@@ -3477,18 +3477,22 @@ try {
       }
     }
 
-    // 7. P1 regression: chunked HTML split 200 bytes after id="launchSplashStage" binds during parsing (before DOMContentLoaded)
+    // 7. P1 regression: 3-chunk HTML ensures chunk-2 images (hero + 4 swords) bind via MutationObserver before DOMContentLoaded
     {
       const htmlStr = rawHtml.toString('utf8');
-      const markerIdx = htmlStr.indexOf('id="launchSplashStage"');
-      const splitAt = markerIdx + 200;
+      const stageIdx = htmlStr.indexOf('id="launchSplashStage"');
+      const split1 = stageIdx + 200;
+      const split2 = htmlStr.indexOf('<div id="themeBgLayer"');
       const chunkServer = createServer((req, res) => {
         const u = new URL(req.url, 'http://localhost');
         if (u.pathname === '/') {
           res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-          res.write(htmlStr.slice(0, splitAt));
+          res.write(htmlStr.slice(0, split1));
           setTimeout(() => {
-            res.end(htmlStr.slice(splitAt));
+            res.write(htmlStr.slice(split1, split2));
+            setTimeout(() => {
+              res.end(htmlStr.slice(split2));
+            }, 400);
           }, 400);
           return;
         }
@@ -3513,7 +3517,7 @@ try {
             }
           });
         });
-        obs.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+        obs.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
         document.addEventListener('DOMContentLoaded', () => {
           window.__dclAt = performance.now();
           obs.disconnect();
@@ -3531,10 +3535,19 @@ try {
           })),
         }));
         const allSet = result.srcs.length === 6 && result.srcs.every((x) => x.actual === x.expected);
-        const wallTime = result.times['/splash/chen/wall_backdrop.webp'];
-        const boundBeforeDcl = typeof wallTime === 'number' && typeof result.dclAt === 'number' && wallTime < result.dclAt - 100;
+        const chunk2Keys = [
+          '/splash/chen/sword_chuyi.webp',
+          '/splash/chen/sword_shiwu.webp',
+          '/splash/chen/sword_cage.webp',
+          '/splash/chen/sword_silver.webp',
+          '/splash/chen/hero_standing.webp',
+        ];
+        const allChunk2BeforeDcl = typeof result.dclAt === 'number' && chunk2Keys.every((k) => {
+          const t = result.times[k];
+          return typeof t === 'number' && t < result.dclAt - 100;
+        });
         check('splash: chunked HTML sets src on all 6 chen images', allSet, JSON.stringify(result.srcs));
-        check('splash: MutationObserver binds first-chunk image before DOMContentLoaded', boundBeforeDcl, JSON.stringify({ wallTime, dclAt: result.dclAt }));
+        check('splash: MutationObserver binds hero and 4 swords before DOMContentLoaded', allChunk2BeforeDcl, JSON.stringify({ times: result.times, dclAt: result.dclAt }));
       } finally {
         await context.close();
         chunkServer.close();
@@ -3597,26 +3610,42 @@ try {
       await context.addInitScript(() => {
         localStorage.setItem('finance_theme_pack', 'pug');
         window.__pugImgLog = [];
-        const obs = new MutationObserver(() => {
-          const img = document.getElementById('launchSplashIcon');
-          if (!img || window.__pugImgTracked) return;
-          window.__pugImgTracked = img;
-          img.addEventListener('error', () => {
-            window.__pugImgLog.push('error:' + (img.getAttribute('src') || ''));
-          });
-          img.addEventListener('load', () => {
-            window.__pugImgLog.push('load:' + (img.getAttribute('src') || ''));
-          });
-        });
-        obs.observe(document.documentElement, { childList: true, subtree: true });
+        document.addEventListener('error', (e) => {
+          const t = e.target;
+          if (t && t.id === 'launchSplashIcon') {
+            window.__pugImgTracked = t;
+            window.__pugImgLog.push('error:' + (t.getAttribute('src') || ''));
+          }
+        }, true);
+        document.addEventListener('load', (e) => {
+          const t = e.target;
+          if (t && t.id === 'launchSplashIcon') {
+            window.__pugImgTracked = t;
+            window.__pugImgLog.push('load:' + (t.getAttribute('src') || ''));
+          }
+        }, true);
       });
       const page = await context.newPage();
       await page.route('**/splash/pug/waving.webp', (route) => route.fulfill({ status: 404, body: '' }));
       try {
         await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
-        await page.waitForFunction(() => window.__pugImgLog.some((e) => e === 'load:/icons/icon-192.png'), null, { timeout: 3000 });
-        const log = await page.evaluate(() => window.__pugImgLog);
-        check('splash: failed pug image falls back to /icons/icon-192.png', log.includes('load:/icons/icon-192.png'), JSON.stringify(log));
+        await page.waitForFunction(() => {
+          const img = window.__pugImgTracked || document.getElementById('launchSplashIcon');
+          return window.__pugImgLog.includes('load:/icons/icon-192.png') ||
+            Boolean(img && img.getAttribute('src') === '/icons/icon-192.png' && img.complete && img.naturalWidth > 0);
+        }, null, { timeout: 5000 }).catch(() => undefined);
+        const state = await page.evaluate(() => {
+          const img = window.__pugImgTracked || document.getElementById('launchSplashIcon');
+          return {
+            log: window.__pugImgLog,
+            src: img ? img.getAttribute('src') : null,
+            complete: img ? img.complete : null,
+            naturalWidth: img ? img.naturalWidth : null,
+          };
+        });
+        const ok = state.log.includes('load:/icons/icon-192.png') ||
+          (state.src === '/icons/icon-192.png' && state.complete === true && state.naturalWidth > 0);
+        check('splash: failed pug image falls back to /icons/icon-192.png', ok, JSON.stringify(state));
       } finally {
         await context.close();
       }
