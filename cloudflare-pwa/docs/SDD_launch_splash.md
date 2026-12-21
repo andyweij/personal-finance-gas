@@ -241,10 +241,9 @@ export function initLaunchSplash(): void;
     …佔位內容（§4.3）…
   </div>
 </div>
-<script src="/launch-splash-init.js"></script>
 ```
 
-- `#launchSplash` 後面緊接一個**同步**的外部 script `/launch-splash-init.js`（§4.3），在第一次繪製前套用 App 圖示。它是 `'self'` 的外部檔，CSP 允許；放在 `web/public/`，會自動加入 precache。
+- `<body>` 裡**不新增任何 `<script>`**。同步的外部 script 會在快取未命中時擋住後面 HTML 的解析，開場畫面淡出後可能露出空白，關閉開場動畫也躲不掉。開場圖示改由既有的 `theme-init.js` 處理（§4.3）。
 
 - `aria-hidden="true"`：開場畫面只是裝飾，螢幕閱讀器直接讀背後的畫面。
 - `theme-init.js` 最後加一行 `root.setAttribute('data-launching', '')`，`launchSplash.ts` 移除開場畫面時一起移除。用途：開場期間需要暫停的其他動畫（例如寵物登場）可以用 `:root[data-launching]` 選擇器延後，不用改 JS。本期只加屬性，不強制其他元件使用。
@@ -288,25 +287,27 @@ export function initLaunchSplash(): void;
 - 下方「金流嶼」文字，`font-size: 20px; font-weight: 700`。
 - 不加任何動畫。
 
-**圖示的套用時機**：`theme-init.js` 在 `<head>` 執行時 `<body>` 還沒解析（§3.8），拿不到 `<img>`，不能直接設 `src`。所以分兩步：
+**圖示的套用時機**：`theme-init.js` 在 `<head>` 執行時 `<body>` 還沒解析（§3.8），拿不到 `<img>`，不能直接設 `src`。做法是由 `theme-init.js` 先註冊一次性的 `MutationObserver`，等圖示節點建立後再設定，**不新增任何網路請求或同步 script**：
 
-1. `theme-init.js` 依已經算好的 `icon`（沿用 `icons` 對照表）在根元素記錄圖示路徑：`root.setAttribute('data-launch-icon', icons[icon].dir + '/icon-192.png')`（`classic` 時是 `/icons/icon-192.png`）。
-2. `/launch-splash-init.js`（§4.1，緊接在 `#launchSplash` 後面，同步執行，此時 `<img>` 已建立、還沒繪製）：
-   - 讀取 `data-launch-icon`，沒有或不是以 `/icons/` 開頭時用 `/icons/icon-192.png`；
-   - **先**用 `addEventListener('error', …, { once: true })` 綁好替代機制：載入失敗時把 `src` 換成 `/icons/icon-192.png`（已經是預設圖示時不再換，避免無限重試）；
-   - **再**設定 `img.src`。先綁事件再設 `src`，快取未命中時的 `error` 一定接得到，不會因為 `launchSplash.ts` 還沒載入而錯過。
-   - 整個檔案用 `try/catch` 包住，失敗時什麼都不做（開場畫面只是少了圖示，不影響播放與 CSS 上限）。
-   - 不使用 `document.write`、不依賴其他模組。
+1. `theme-init.js` 依已經算好的 `icon`（沿用 `icons` 對照表）決定路徑 `iconSrc = icons[icon].dir + '/icon-192.png'`（`classic` 時是 `/icons/icon-192.png`）。
+2. 開場畫面沒有被 §3.8 關閉時，`theme-init.js` 對 `document.documentElement` 註冊 `MutationObserver`（`childList: true, subtree: true`）。callback 用 `document.getElementById('launchSplashIcon')` 找圖示節點，找到時：
+   - **先**解除觀察（`disconnect()`）；
+   - **再**用 `addEventListener('error', …, { once: true })` 綁好替代機制：載入失敗時把 `src` 換成 `/icons/icon-192.png`（已經是預設圖示時不再換，避免無限重試）；
+   - **最後**設定 `img.src = iconSrc`。先綁事件再設 `src`，快取未命中時的 `error` 一定接得到，不必等 `launchSplash.ts` 載入。
+3. 保險：`DOMContentLoaded` 時無論如何 `disconnect()`，避免頁面沒有 `#launchSplashIcon`（例如測試頁）時一直觀察。
+4. 這段整個用 `try/catch` 包住，失敗時什麼都不做（開場畫面只是少了圖示，不影響播放與 CSS 上限）。
 
-結果：快取命中時，第一格就是使用者選的圖示，不會先閃出預設圖示；沒有快取時，改顯示預設圖示，而不是破圖。
+`MutationObserver` 的 callback 在解析器插入節點的那個工作結束時（microtask）執行，早於下一次繪製，所以圖示節點第一次被畫出來時已經有使用者選的 `src`。已在 Chromium 以最小重現確認：`<body>` 後面有一個延遲 1.5 秒的同步 script 時，`src` 在約 46ms 設定，第一個 `requestAnimationFrame` 讀到的已經是選的圖示；選的圖示回傳 404 時改顯示預設圖示；整個過程沒有額外的 script 請求。
+
+結果：快取命中時，第一格就是使用者選的圖示，不會先閃出預設圖示；沒有快取時，改顯示預設圖示，而不是破圖；圖示載入快慢都不會擋住 HTML 解析與 App 初始化。
 
 **非預設圖示的離線可用性**：`vite.config.ts` 的 `sw-precache` 刻意排除 `icons/app/`（v2.48.0：選了才下載），而一般資產的執行期快取（`CACHE_VERSION`）在 App 更新時會被清掉。所以不能假設非預設圖示一定離線可用。處理方式：
 
 1. **持久快取**：`sw.js` 比照現有的 `handleOptionalGuardian`，把 `/icons/app/<id>/icon-192.png` 改由一個跨版本保留的快取（例如 `OPTIONAL_ICON_CACHE`，`activate` 時只刪舊的同前綴快取，與 `OPTIONAL_GUARDIAN_PREFIX` 相同做法）處理：有快取就用快取，沒有才連網並存起來。
 2. **選圖示時先存好**：在「外觀與個人主題」選擇非預設 App 圖示時，主動 `fetch` 一次 `/icons/app/<id>/icon-192.png`，讓 SW 存進持久快取；`bootstrap()` 時若目前圖示不是預設、且有網路，也背景 `fetch` 一次（已快取時不會連網）。
-3. **快取未命中時改用預設圖示**：由上方 `/launch-splash-init.js` 的 `error` 監聽器處理，換成已 precache 的 `/icons/icon-192.png`（用 `addEventListener` 綁定，不能用 inline `onerror`，CSP 不允許）。
+3. **快取未命中時改用預設圖示**：由上方 `theme-init.js` 綁的 `error` 監聽器處理，換成已 precache 的 `/icons/icon-192.png`（用 `addEventListener` 綁定，不能用 inline `onerror`，CSP 不允許）。
 
-佔位內容只能用 HTML、inline style、上述圖檔與 `/launch-splash-init.js`。
+佔位內容只能用 HTML、inline style 與上述圖檔；不能在 `<body>` 裡加 `<script>`。
 
 ### 4.4 Android 系統啟動畫面的底色（manifest `background_color`）
 
@@ -339,7 +340,7 @@ export function initLaunchSplash(): void;
 | 離線 | 外部檔案必須放在 `web/public/` 下、且不在 `sw-precache` 的排除規則內（例如不能放在 `icons/app/`、`pet/<skin>/`），才會自動加入 precache；不能引用外部網址。依主題或圖示切換的素材比照 §4.3 的持久快取與預設替代做法 |
 | 第一格 | 動畫的第一格必須在檔案還沒載完時也能顯示（例如 inline SVG 或純 CSS 圖形），不能先出現破圖或空白 |
 | 主題 | 必須在淺色／深色、四種主題配色下都看得清楚；顏色請用 §4.2 的 `--launch-bg` 搭配主題變數，或在 `theme-init.js` 另外設定的 `--launch-*` 變數 |
-| App 圖示 | 若動畫使用 App 圖示，必須依使用者選的圖示切換：比照 §4.3，HTML 不寫預設 `src`，由 `/launch-splash-init.js` 依 `data-launch-icon` 設定並保留載入失敗時改用預設圖示的機制 |
+| App 圖示 | 若動畫使用 App 圖示，必須依使用者選的圖示切換：比照 §4.3，HTML 不寫預設 `src`，由 `theme-init.js` 的 `MutationObserver` 設定並保留載入失敗時改用預設圖示的機制；不能為此在 `<body>` 加同步 script |
 | 減少動態效果 | §3.7 已強制停用插槽內的 CSS 動畫；動畫內容必須確保「停在初始狀態」時仍是一張完整、好看的畫面（例如把最終狀態寫成預設樣式）。**動態圖片（APNG、動態 WebP、GIF）必須另外提供靜態版本**，用 `<picture>` 的 `media="(prefers-reduced-motion: reduce)"` 在減少動態效果時改載靜態版（§3.7）；靜態版同樣要放在 `web/public/` 並列入預快取 |
 | 效能 | 只用 `transform`、`opacity`、`filter` 做動畫；不要動 `width`／`height`／`top`／`left` 等會觸發重排的屬性；不使用大型 `box-shadow`／`backdrop-filter` 動畫 |
 | 無障礙 | 不能有閃爍頻率高於每秒 3 次的效果；不能有文字是唯一的資訊來源（開場畫面整個 `aria-hidden`） |
@@ -348,9 +349,8 @@ export function initLaunchSplash(): void;
 
 | 檔案 | 修改 |
 | :--- | :--- |
-| `web/index.html` | `<head>` 加入 §4.2 inline `<style>`；`<body>` 最前面加入 §4.1 的 `#launchSplash`、§4.3 佔位內容（圖示 `<img>` 不寫 `src`），以及緊接其後的 `<script src="/launch-splash-init.js">` |
-| `web/public/launch-splash-init.js`（新檔） | 依 `data-launch-icon` 設定開場圖示，先綁 `error` 替代機制再設 `src`（§4.3） |
-| `web/public/theme-init.js` | 設定 `--launch-bg`（沿用 `colors` 表，依主題配色與淺色／深色）；加上 `data-launching` 屬性；讀取 `finance_launch_splash`，關閉時加上 `data-launch-splash="off"`（§3.8）；在根元素設定 `data-launch-icon`（目前 App 圖示的 `icon-192.png` 路徑，§4.3） |
+| `web/index.html` | `<head>` 加入 §4.2 inline `<style>`；`<body>` 最前面加入 §4.1 的 `#launchSplash`、§4.3 佔位內容（圖示 `<img>` 不寫 `src`）；`<body>` 不新增任何 `<script>` |
+| `web/public/theme-init.js` | 設定 `--launch-bg`（沿用 `colors` 表，依主題配色與淺色／深色）；加上 `data-launching` 屬性；讀取 `finance_launch_splash`，關閉時加上 `data-launch-splash="off"`（§3.8）；註冊一次性 `MutationObserver`，等 `#launchSplashIcon` 出現後先綁 `error` 替代機制再設 `src`（§4.3） |
 | `web/src/ui/themeStudioUi.ts` | 「外觀與個人主題」加入「開啟 App 時播放開場動畫」開關與「下次開啟 App 時生效」說明（§3.8）；選擇非預設 App 圖示時主動 `fetch` 一次 `/icons/app/<id>/icon-192.png`（§4.3） |
 | `web/src/styles.css` | `body.app-concealed > …` 選擇器加上 `:not(#launchSplash)`；`body.app-backgrounded` 不變（§4.1） |
 | `web/public/sw.js` | `/icons/app/<id>/icon-192.png` 改用跨版本保留的持久快取，比照 `handleOptionalGuardian`（§4.3） |
@@ -390,8 +390,8 @@ export function initLaunchSplash(): void;
 6. 讀取 `web/index.html` 原始碼，確認 inline `<style>` 裡 `launch-splash-cap` 動畫的延遲等於 `LAUNCH_SPLASH_LATEST_FADE_START_MS`、時間等於 `LAUNCH_SPLASH_FADE_MS`，`.launch-splash--leaving` 的 `transition` 時間等於 `LAUNCH_SPLASH_FADE_MS`，且 `.launch-splash--leaving` 有 `animation: none`；`@keyframes` 名稱等於 `LAUNCH_SPLASH_CAP_ANIMATION`。
 7. `LAUNCH_SPLASH_MIN_MS < LAUNCH_SPLASH_LATEST_FADE_START_MS`，且 `LAUNCH_SPLASH_LATEST_FADE_START_MS + LAUNCH_SPLASH_FADE_MS === LAUNCH_SPLASH_MAX_MS`。
 8. 每個 `manifest*.webmanifest` 的 `background_color` 等於 `theme-init.js` 的 `colors` 表裡、該 manifest 對應圖示所屬主題的 light 顏色（§4.4）。
-9. `#launchSplash` 是 `<body>` 的第一個元素子節點，且有 `aria-hidden="true"`；它的下一個元素兄弟是 `<script src="/launch-splash-init.js">`；`#launchSplashIcon` 沒有 `src` 屬性；`index.html` 裡沒有 inline `<script>` 與 inline 事件屬性（`on*=`）（CSP）。
-12. 讀取 `web/public/launch-splash-init.js`：`addEventListener('error'` 出現在設定 `src` 之前；替代圖示是 `/icons/icon-192.png`。
+9. `#launchSplash` 是 `<body>` 的第一個元素子節點，且有 `aria-hidden="true"`；`#launchSplashIcon` 沒有 `src` 屬性；`index.html` 的 `<script>` 仍只有 `<head>` 裡的 `theme-init.js` 與 Vite 的 module script，`<body>` 裡沒有 `<script>`；`index.html` 裡沒有 inline `<script>` 與 inline 事件屬性（`on*=`）（CSP）。
+12. 讀取 `web/public/theme-init.js`：有 `MutationObserver`，callback 內 `disconnect` 與 `addEventListener('error'` 都出現在設定 `src` 之前；替代圖示是 `/icons/icon-192.png`；有 `DOMContentLoaded` 時 `disconnect` 的保險。
 10. 讀取 `web/src/styles.css`，`body.app-concealed > …` 選擇器含 `:not(#launchSplash)`，`body.app-backgrounded > …` 選擇器**不含**（§4.1）。
 11. 插槽內容（`#launchSplashStage` 的 HTML）沒有 SVG SMIL 元素（`<animate`、`<animateTransform`、`<animateMotion`、`<set`）；每個 `<img>` 若指向 `.apng`／`.gif`／`.webp` 動態圖，必須包在有 `media="(prefers-reduced-motion: reduce)"` `<source>` 的 `<picture>` 裡（§3.7、§5）。
 
@@ -427,6 +427,10 @@ await page.waitForFunction(() => !document.getElementById('launchSplash'), null,
     - 按 Enter，測試按鈕的 `click` 次數變成 1；再按 Space，變成 2（鍵盤監聽已解除，不再攔截）；
     - 在 `document` 冒泡階段記錄 `keydown`，Enter、Esc 都收得到。
 15. 插槽內的動畫結束不會提早清理：在 `#launchSplashStage` 裡放一個 100ms 就結束的測試動畫，重新載入後 300ms 時 `#launchSplash` 仍存在，鍵盤跳過仍有效。
+16. **圖示資源很慢或失敗時不擋住主畫面**：用 `page.route` 讓 `/icons/app/pug/icon-192.png` 分別「延遲 3 秒才回應」與「直接失敗」，選 `pug` 圖示後重新載入，開場動畫**開啟**與**關閉**（§3.8）各跑一次：
+    - 圖示回應前，主畫面 DOM 已建立（例如 `#tab-home` 已存在），`DOMContentLoaded` 已觸發；
+    - App 初始化不必等圖示：開場動畫開啟時，`markLaunchReady()` 照常執行，開場畫面在 `MAX_MS + 200ms` 內移除；關閉時頁面可以立即點擊；
+    - 延遲情境下圖示最後是 `pug` 的圖，失敗情境下是預設圖示。
 
 ### 7.3 手動驗收（手機實機，至少 iOS Safari 與 Android Chrome 各一，都要「加到主畫面」後測）
 
