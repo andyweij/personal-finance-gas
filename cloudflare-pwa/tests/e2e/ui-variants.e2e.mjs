@@ -3657,15 +3657,18 @@ try {
       const pinId = 'e2e0splash0pin01';
       const iterations = 1000;
       const hashHex = pbkdf2Sync('2580', Buffer.from(saltHex, 'hex'), iterations, 32, 'sha256').toString('hex');
+      const userId = 'e2e-user';
       const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
       const page = await context.newPage();
       try {
         await page.goto(base + '/', { waitUntil: 'networkidle' });
         await page.waitForFunction(() => !document.getElementById('launchSplash'), null, { timeout: MAX_MS + 400 });
         await page.evaluate(
-          async ({ saltHex, pinId, iterations, hashHex }) => {
+          async ({ saltHex, pinId, iterations, hashHex, userId }) => {
+            localStorage.setItem('finance_last_account_v1', JSON.stringify({ id: userId, username: 'e2e', displayName: 'E2E' }));
+            localStorage.removeItem('finance_unlocked_activity');
             await new Promise((resolve, reject) => {
-              const req = indexedDB.open('personal-finance-pwa-db', 1);
+              const req = indexedDB.open(`personal-finance-pwa-db:${userId}`, 1);
               req.onupgradeneeded = () => {
                 const db = req.result;
                 if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
@@ -3692,7 +3695,7 @@ try {
               req.onerror = () => reject(req.error);
             });
           },
-          { saltHex, pinId, iterations, hashHex }
+          { saltHex, pinId, iterations, hashHex, userId }
         );
 
         await page.reload({ waitUntil: 'domcontentloaded' });
@@ -3715,11 +3718,14 @@ try {
         }));
         check('splash: reveals lock screen with main UI concealed after fade', afterPin.lockOpen && afterPin.appHidden, JSON.stringify(afterPin));
 
-        // Unlock with PIN, then reload within grace period
+        // Unlock with PIN, then record unlocked activity for this account and reload within grace period
         for (const d of ['2', '5', '8', '0']) {
           await page.click(`#pinPad [data-k="${d}"]`);
         }
         await page.waitForFunction(() => !document.getElementById('lockScreen')?.classList.contains('open'), null, { timeout: 5000 });
+        await page.evaluate((uid) => {
+          localStorage.setItem('finance_unlocked_activity', JSON.stringify({ userId: uid, at: Date.now() }));
+        }, userId);
         await page.reload({ waitUntil: 'domcontentloaded' });
         await page.waitForFunction(() => !document.getElementById('launchSplash'), null, { timeout: MAX_MS + 400 });
         const graceLockOpen = await page.evaluate(() => Boolean(document.getElementById('lockScreen')?.classList.contains('open')));
