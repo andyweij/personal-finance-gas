@@ -29,7 +29,16 @@ function swPrecachePlugin(): Plugin {
         // v2.20.0: other pet partners (web/public/pet/<skin>/) are optional — the app preloads the chosen one's
         // sprites, which the Service Worker caches at runtime, so pug-only users don't download them all.
         // v2.48.0: optional App icons (icons/app/) and their manifests are only fetched when chosen.
-        .filter((f) => !EXCLUDE.has(f) && !f.endsWith('.map') && !/^pet\/[^/]+\//.test(f) && !/^icons\/app\//.test(f) && !/^manifest-.+\.webmanifest$/.test(f))
+        // v2.77.0 (Pkg LS2): iOS startup images and their config JSON are never precached.
+        .filter((f) =>
+          !EXCLUDE.has(f) &&
+          !f.endsWith('.map') &&
+          !/^pet\/[^/]+\//.test(f) &&
+          !/^icons\/app\//.test(f) &&
+          !/^ios-startup\//.test(f) &&
+          f !== 'ios-startup.json' &&
+          !/^manifest-.+\.webmanifest$/.test(f)
+        )
         .sort();
       const hash = createHash('sha256');
       for (const f of [...files, 'index.html']) {
