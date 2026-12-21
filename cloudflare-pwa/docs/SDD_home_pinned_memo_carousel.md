@@ -80,11 +80,12 @@ const pinned = liveMemos(memos).filter((m) => m.pinned).slice(0, HOME_MAX);
 | 0（或首頁顯示開關關閉） | 整塊隱藏（`block.hidden = true`），與現在相同 |
 | 1 | 單欄滿版卡片（現有 `.memo-grid.single`），沒有圓點與箭頭 |
 | 2 | 兩欄卡片，沒有圓點與箭頭（與現在外觀完全相同） |
-| ≥ 3 | 兩欄一頁的橫向輪播，共 `ceil(N / 2)` 頁；顯示頁碼圓點；桌機顯示箭頭按鈕 |
+| ≥ 3 | 兩欄一頁的橫向輪播；顯示頁碼圓點；桌機顯示箭頭按鈕 |
 
-- 標題改成：`📌 置頂 Memo` 後面接數量，N ≥ 3 時顯示，例如「📌 置頂 Memo · 5」。N ≤ 2 時不顯示數量。
+- **頁數依實際渲染的卡片數（slot）計算**：`slots = min(N, 20) + (N > 20 ? 1 : 0)`（多出的 1 是 §3.5 的「還有 N 則」卡片），頁數 `= ceil(slots / 2)`。例：N = 5 → 3 頁；N = 20 → 10 頁；N = 21、25 → 11 頁（第 11 頁只有「還有 N 則」卡片）。
+- 標題改成：`📌 置頂 Memo` 後面接數量，N ≥ 3 時顯示，例如「📌 置頂 Memo · 5」。數量一律是**置頂總數 N**（不是渲染張數），N ≤ 2 時不顯示數量。
 - 右側「＋ 新增」「全部 Memo」兩個按鈕維持不變。
-- 最後一頁只有 1 則時，該則只佔左半欄，右半欄留白（不要拉成滿版，否則滑動時卡片寬度會變，視覺不一致）。
+- 最後一頁只有 1 張時，該張只佔左半欄，右半欄留白（不要拉成滿版，否則滑動時卡片寬度會變，視覺不一致）。由 §3.4 的頁容器兩欄 Grid 自然達成。
 
 ### 3.2 版面（DOM 結構）
 
@@ -101,10 +102,19 @@ const pinned = liveMemos(memos).filter((m) => m.pinned).slice(0, HOME_MAX);
   <!-- N ≥ 3 時才加 carousel 相關 class 與屬性 -->
   <div class="memo-carousel-wrap">
     <button type="button" class="memo-carousel-arrow prev" id="homeMemoPrev" aria-label="上一頁置頂 Memo">‹</button>
-    <div class="memo-grid memo-carousel" id="homeMemoScroller"
+    <div class="memo-carousel" id="homeMemoScroller"
          role="region" aria-roledescription="carousel" aria-label="置頂 Memo，共 5 則" tabindex="0">
-      <div class="memo-card ..." data-memo-open="…" aria-label="第 1 則，共 5 則：採買">…</div>
-      …
+      <!-- 每頁一個寬 100% 的頁容器，snap 點設在頁容器上；頁內兩欄 Grid -->
+      <div class="memo-carousel-page" data-page="0">
+        <div class="memo-card ..." data-memo-open="…" aria-label="第 1 則，共 5 則：採買">…</div>
+        <div class="memo-card ..." data-memo-open="…" aria-label="第 2 則，共 5 則：…">…</div>
+      </div>
+      <div class="memo-carousel-page" data-page="1">…</div>
+      <div class="memo-carousel-page" data-page="2">
+        <div class="memo-card ..." data-memo-open="…">…</div>   <!-- 末頁單張自然靠左 -->
+      </div>
+      <!-- N > 20 時，最後一張是「更多」卡片（§3.5），沒有 data-memo-open -->
+      <!-- <div class="memo-card memo-c-none memo-more-card" data-home-more="1" role="button" tabindex="0">還有 5 則置頂 Memo →</div> -->
     </div>
     <button type="button" class="memo-carousel-arrow next" id="homeMemoNext" aria-label="下一頁置頂 Memo">›</button>
   </div>
@@ -124,39 +134,57 @@ const pinned = liveMemos(memos).filter((m) => m.pinned).slice(0, HOME_MAX);
 
 1. **模組層級狀態**（放在 `memoWidgets.ts`）：
    ```ts
-   let homeOrder: string[] = [];        // 首頁顯示期間凍結的 memo id 順序
-   let homeAnchorId: string | null = null; // 目前頁面最左邊那張卡片的 memo id
+   /** 首頁顯示期間凍結的「全部」置頂 memo id 順序（不截斷到 20，見下方說明） */
+   let homeOrder: string[] = [];
+   /** 目前頁面最左邊那張卡片：一則 memo，或「更多」卡片 */
+   type HomeAnchor = { kind: 'memo'; id: string } | { kind: 'more' };
+   let homeAnchor: HomeAnchor | null = null;
+   /** 最後一次停下來的頁碼；anchor 找不到時的退路 */
+   let homePage = 0;
    ```
 2. **計算順序**（純函式，放 `shared/memo.ts`，方便單元測試）：
    ```ts
    /**
-    * v2.75.0（Pkg MM1）: 首頁置頂 Memo 的顯示順序。
+    * v2.75.0（Pkg MM1）: 首頁置頂 Memo 的完整顯示順序（不截斷）。
     * - previousOrder 裡還在置頂的 id 維持原本順序；
     * - 新出現的置頂 memo 依 compareMemos 排在最前面；
-    * - 已取消置頂或刪除的移除；
-    * - 最多 max 則。
+    * - 已取消置頂或刪除的移除。
     */
-   export function orderHomePinnedMemos(memos: readonly Memo[] | undefined, previousOrder: readonly string[], max: number): Memo[]
+   export function orderHomePinnedMemos(memos: readonly Memo[] | undefined, previousOrder: readonly string[]): Memo[]
    ```
-   `previousOrder` 為空陣列時，結果等於 `liveMemos(memos).filter((m) => m.pinned).slice(0, max)`（即今天的排序）。
-3. **何時清空 `homeOrder`**（恢復成最新的 `updatedAt` 排序、回到第 1 頁）：
+   - `previousOrder` 為空陣列時，結果等於 `liveMemos(memos).filter((m) => m.pinned)`（即今天的排序）。
+   - **函式回傳完整順序，`homeOrder` 也存完整順序**；只在渲染時取前 `HOME_PINNED_MAX` 則。不可把截斷後的 20 筆存回 `homeOrder`：否則置頂 25 則時，第 21～25 則每次重畫都會被當成「新置頂」移到最前面，資料沒變順序卻一直變。
+   - 渲染用的 slot 清單：
+     ```ts
+     type HomeSlot = { kind: 'memo'; memo: Memo } | { kind: 'more'; count: number };
+     const ordered = orderHomePinnedMemos(memos, homeOrder);
+     homeOrder = ordered.map((m) => m.id);
+     const slots: HomeSlot[] = ordered.slice(0, HOME_PINNED_MAX).map((memo) => ({ kind: 'memo', memo }));
+     if (ordered.length > HOME_PINNED_MAX) slots.push({ kind: 'more', count: ordered.length - HOME_PINNED_MAX });
+     const pageCount = Math.ceil(slots.length / 2);
+     ```
+3. **何時清空 `homeOrder`**（恢復成最新的 `updatedAt` 排序、回到第 1 頁；`resetHomeMemoOrder()` 同時把 `homeOrder = []`、`homeAnchor = null`、`homePage = 0`）：
    - 使用者從其他分頁切回首頁時。實作：在 `homeTab.ts` 呼叫 `renderHomeMemos(ctx)` 的地方判斷「這次是不是剛進入首頁」，或提供 `resetHomeMemoOrder()` 給切換分頁的邏輯呼叫。切換分頁集中在 `web/src/main.ts` 的 `ctx.navigateToTab = (tab) => { … }`（簡潔版底部導覽列 `#simpleNav [data-simple-tab]` 也呼叫它），在 `target === 'home'` 且 `ctx.state.activeTab !== 'home'` 時呼叫 `resetHomeMemoOrder()`。
    - 切換使用者、登出（`ctx.engine` 換掉時）。可比照 `openMemoSheet` 用 engine 參照判斷：記住 `homeEngine`，不同時清空。
 4. **保留捲動位置**：
-   - 首次建立時建立 `#homeMemoScroller` 等元素；之後重畫**只替換卡片與圓點**（`scroller.replaceChildren(...)` 或 `scroller.innerHTML = cards`），不要換掉 scroller 本身。
+   - 首次建立時建立 `#homeMemoScroller` 等元素；之後重畫**只替換頁容器與圓點**（`scroller.replaceChildren(...)`），不要換掉 scroller 本身。
    - N 從 ≤ 2 變成 ≥ 3（或反過來）時，可以整塊重建，此時回到第 1 頁即可。
-   - 替換卡片前不需要讀 `scrollLeft`；替換後依 `homeAnchorId` 找到卡片，算出它所在的頁 `floor(index / 2)`，設定 `scroller.scrollLeft = page * scroller.clientWidth`（用 `scrollTo({ left, behavior: 'instant' })`，不要有動畫）。找不到 anchor（已取消置頂）時，停在原本的頁碼，若超過最後一頁就停在最後一頁。
-   - `homeAnchorId` 在每次捲動停止時更新（見 §3.4）。
+   - 替換後決定要停的頁 `target`：
+     1. `homeAnchor.kind === 'memo'` 且該 id 還在 `slots` 裡 → `target = floor(slotIndex / 2)`；
+     2. `homeAnchor.kind === 'more'` 且 `slots` 最後一張還是「更多」卡片 → `target = floor((slots.length - 1) / 2)`；
+     3. 其他（anchor 的 memo 已取消置頂、或「更多」卡片已消失）→ `target = homePage`；
+     4. 最後 `target = clamp(target, 0, pageCount - 1)`。
+   - 設定 `scroller.scrollTo({ left: target * scroller.clientWidth, behavior: 'instant' })`（不要有動畫），並更新 `homePage = target`、`homeAnchor = slots[target * 2]` 對應的 anchor。
+   - 例：置頂 21 則、停在第 11 頁（只有「更多」卡片），此時另一台裝置同步進來但資料沒變 → 規則 2，仍停在第 11 頁；若取消置頂一則剩 20 則 → 「更多」卡片消失，規則 3 的 `homePage = 10` 被規則 4 夾到 9，即回到第 10 頁。
+   - `homeAnchor`、`homePage` 在每次捲動停止時更新（見 §3.4）。
 
 ### 3.4 捲動、頁碼與箭頭
 
 - **CSS**（加在 `styles.css` 的 `.memo-grid` 附近）：
   ```css
   .memo-carousel {
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: calc((100% - 10px) / 2); /* 一頁兩欄，gap 10px 與 .memo-grid 一致 */
-    grid-template-columns: none;
+    display: flex;
+    gap: 0;                           /* 頁與頁之間不留間距，第 k 頁剛好在 k × clientWidth */
     overflow-x: auto;
     overscroll-behavior-x: contain;   /* 滑到底不要觸發瀏覽器上一頁 */
     scroll-snap-type: x mandatory;
@@ -165,15 +193,26 @@ const pinned = liveMemos(memos).filter((m) => m.pinned).slice(0, HOME_MAX);
     -webkit-overflow-scrolling: touch;
   }
   .memo-carousel::-webkit-scrollbar { display: none; }
-  .memo-carousel > .memo-card:nth-child(odd) { scroll-snap-align: start; scroll-snap-stop: always; }
+  .memo-carousel-page {
+    flex: 0 0 100%;                   /* 每頁剛好一個容器寬 */
+    min-width: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;   /* 頁內兩欄，gap 10px 與 .memo-grid 一致；末頁單張自然靠左 */
+    gap: 10px;
+    align-items: stretch;
+    scroll-snap-align: start;         /* snap 點設在頁容器上，不設在卡片上 */
+    scroll-snap-stop: always;
+  }
   @media (prefers-reduced-motion: reduce) { .memo-carousel { scroll-behavior: auto; } }
   ```
-  - 只在奇數張（每頁第一張）設 snap 點，一次滑一頁。
+  - 為什麼不用「卡片直接排在 scroller 裡＋`grid-auto-columns: calc((100% - 10px) / 2)`」：卡片之間的 10px gap 會讓兩張卡的距離變成 `clientWidth + 10px`（容器 350px 時是 360px），第 k 頁不在 `k × clientWidth`；奇數張時末頁又少了右側空欄，瀏覽器捲不到最後一張的左緣（實測 3 則第 2 頁停在 180px、5 則第 3 頁停在 540px，預期是 350px、700px）。改用寬 100%、頁間無間距的頁容器後，第 k 頁的 `offsetLeft` 一定等於 `k × clientWidth`，末頁只有一張也撐滿 100% 寬，可以捲到。
   - 圓點：小圓點、目前頁用 `var(--primary)`，其他用 `var(--fill)`，置中、在卡片下方 6px。
   - 卡片寬度不可因 N 改變，最後一頁單張也維持半欄。
-- **目前頁碼**：`page = Math.round(scroller.scrollLeft / scroller.clientWidth)`。
+- **目前頁碼**：`page = clamp(Math.round(scroller.scrollLeft / scroller.clientWidth), 0, pageCount - 1)`。
   - 監聽 `scroll`（`{ passive: true }`），用 `requestAnimationFrame` 節流，更新圓點的 `active` 與箭頭的 `disabled`（第一頁停用 ‹、最後一頁停用 ›）。
-  - 有 `scrollend` 事件的瀏覽器在 `scrollend` 更新 `homeAnchorId = order[page * 2].id`；沒有的（舊版 Safari）用 `scroll` 後 150ms 沒有新事件視為停止。
+  - 捲動停止時更新 `homePage = page`，`homeAnchor` 取該頁第一個 slot：`slots[page * 2]` 是 memo 就存 `{ kind: 'memo', id }`，是「更多」卡片就存 `{ kind: 'more' }`。**不要用 memo 陣列 `order[page * 2].id`**：第 11 頁只有「更多」卡片，memo 陣列在那個位置沒有元素（或是一則不在畫面上的第 21 則）。
+  - 有 `scrollend` 事件的瀏覽器用 `scrollend` 判斷停止；沒有的（舊版 Safari）用 `scroll` 後 150ms 沒有新事件視為停止。
+- **旋轉螢幕、視窗改變寬度**：`clientWidth` 變了，原本的 `scrollLeft` 不再對齊頁邊界。用 `ResizeObserver` 觀察 scroller，寬度改變時 `scrollTo({ left: homePage * clientWidth, behavior: 'instant' })`，頁碼不變。
 - **箭頭按鈕**：
   - 只在 `@media (hover: hover) and (pointer: fine)`（桌機滑鼠）顯示；手機隱藏（`display: none`），手機靠滑動。
   - 點 ‹ / › 時 `scroller.scrollBy({ left: ∓scroller.clientWidth })`。
@@ -185,7 +224,9 @@ const pinned = liveMemos(memos).filter((m) => m.pinned).slice(0, HOME_MAX);
 ### 3.5 上限
 
 - 新常數 `HOME_PINNED_MAX = 20`（取代 `HOME_MAX = 2`），避免置頂很多時首頁一次產生大量 DOM。
-- 置頂超過 20 則時，最後面加一張「還有 N 則置頂 Memo →」的卡片（樣式同 `.memo-card`，`memo-c-none`），點了等同「全部 Memo」按鈕。這張卡片不算在標題的數量裡（標題顯示真實總數）。
+- 置頂超過 20 則時，最後面加一張「還有 N 則置頂 Memo →」的卡片（`class="memo-card memo-c-none memo-more-card"`、`data-home-more="1"`、`role="button" tabindex="0"`，**沒有** `data-memo-open`），點了或按 Enter／空白鍵等同「全部 Memo」按鈕。在 `renderHomeMemos` 綁定的 click 處理中與 `#homeMemoAllBtn` 一起判斷 `[data-home-more]`。
+- 這張卡片佔一個 slot，參與頁數計算（§3.1）與定位（§3.3 的 `{ kind: 'more' }` anchor），但不算在標題的數量裡（標題顯示置頂總數 N）。
+- e2e 計算 Memo 卡片數時用 `.memo-card[data-memo-open]`，不會算到這張。
 
 ### 3.6 其他互動維持不變
 
@@ -198,7 +239,7 @@ const pinned = liveMemos(memos).filter((m) => m.pinned).slice(0, HOME_MAX);
 
 | 檔案 | 修改 |
 | :--- | :--- |
-| `shared/memo.ts` | 新增 `orderHomePinnedMemos()`（§3.3） |
+| `shared/memo.ts` | 新增 `orderHomePinnedMemos()`（回傳完整順序）、`buildHomeMemoSlots()`、`resolveHomeMemoPage()`（§3.3、§6.1） |
 | `web/src/ui/memoWidgets.ts` | `HOME_MAX` → `HOME_PINNED_MAX = 20`；`renderHomeMemos()` 改用 `orderHomePinnedMemos`、輪播 DOM、保留位置、圓點、箭頭、鍵盤；新增 `resetHomeMemoOrder()` 並 export |
 | `web/src/main.ts`（`ctx.navigateToTab`） | 切到首頁時呼叫 `resetHomeMemoOrder()` |
 | `web/src/styles.css` | `.memo-carousel`、`.memo-carousel-wrap`、`.memo-carousel-arrow`、`.memo-carousel-dots`、`.home-memo-count` |
@@ -228,7 +269,15 @@ const pinned = liveMemos(memos).filter((m) => m.pinned).slice(0, HOME_MAX);
 4. 新置頂 `d`：結果是 `d, a, b, c`。
 5. `b` 取消置頂：結果是 `a, c`。
 6. `previousOrder` 裡有不存在的 id：忽略，不丟錯。
-7. 25 則置頂、`max = 20`：回傳 20 則。
+7. 25 則置頂：回傳全部 25 則（函式不截斷）。
+8. **25 則置頂、資料不變、連續重畫**：模擬 `renderHomeMemos` 的流程，`order1 = orderHomePinnedMemos(memos, [])`，`order2 = orderHomePinnedMemos(memos, order1.map(id))`，`order3` 同理；三次的 id 與順序完全相同，且取前 20 筆的結果也完全相同（防止第 21～25 則被當成新置頂移到最前面）。
+
+slot 與頁碼的計算也抽成純函式（建議放在 `shared/memo.ts`，例如 `buildHomeMemoSlots(ordered, max)` 與 `resolveHomeMemoPage(slots, anchor, lastPage)`），一起測：
+
+9. 頁數：N = 20 → 10 頁；N = 21 → 11 頁（第 11 頁只有「更多」卡片，`count = 1`）；N = 25 → 11 頁（`count = 5`）；N = 3 → 2 頁；N = 5 → 3 頁。
+10. anchor 是「更多」、資料不變重畫（N = 21）→ 第 11 頁（index 10）。
+11. anchor 是「更多」、取消置頂一則剩 20 則、`lastPage = 10` → 第 10 頁（index 9）。
+12. anchor 是 memo `x`，`x` 已取消置頂 → 退回 `lastPage`，超過最後一頁時夾到最後一頁。
 
 ### 6.2 e2e（`tests/e2e/ui-variants.e2e.mjs`，簡潔版 Memo 區段之後）
 
@@ -244,8 +293,15 @@ const pinned = liveMemos(memos).filter((m) => m.pinned).slice(0, HOME_MAX);
    - `#homeMemoScroller.scrollLeft` 仍約等於 `clientWidth`（容許 ±2px）；
    - 第 2 頁兩張卡片的 `data-memo-open` 與勾選前相同（順序沒被打亂）。
 4. 切到其他分頁再回首頁：`scrollLeft === 0`，且剛勾選的那則排在第 1 張（恢復 `updatedAt` 排序）。
-5. 取消置頂到剩 2 則：沒有 `#homeMemoDots`，與現有兩欄外觀相同。
-6. 原有的首頁 Memo 檢查（勾選、📋、點標題開啟）全部要繼續通過。
+5. **末頁位置**（容器寬度用實際的 `clientWidth`，容許 ±2px）：
+   - 5 則：捲到第 3 頁後 `scrollLeft ≈ 2 × clientWidth`，第 3 頁那張卡片的 `getBoundingClientRect().left` 約等於 scroller 的左緣，右半欄留白；第 3 個圓點 `active`。
+   - 取消置頂到剩 3 則：捲到第 2 頁後 `scrollLeft ≈ clientWidth`，第 2 頁單張卡片靠左。
+6. **改變寬度（模擬旋轉螢幕）**：停在第 2 頁時 `page.setViewportSize` 改成橫向寬度，等 300ms：`scrollLeft ≈ 1 × 新的 clientWidth`，第 2 個圓點仍是 `active`；再改回直向一樣。
+7. **超過 20 則**（用 `page.evaluate` 透過 engine 批次建立）：
+   - 21 則：圓點 11 個、`.memo-card[data-memo-open]` 20 張、`[data-home-more]` 1 張、標題含「· 21」。捲到第 11 頁，觸發一次重畫（例如勾選後再取消一個不在畫面上的待辦、或呼叫同步）：仍停在第 11 頁。點「更多」卡片：切到 Memo 列表。
+   - 回首頁捲到第 11 頁，取消置頂一則到剩 20 則：沒有 `[data-home-more]`、圓點 10 個、停在第 10 頁。
+8. 取消置頂到剩 2 則：沒有 `#homeMemoDots`，與現有兩欄外觀相同。
+9. 原有的首頁 Memo 檢查（勾選、📋、點標題開啟）全部要繼續通過。
 
 ### 6.3 手動驗收（手機實機，至少 iOS Safari 與 Android Chrome 各一）
 
@@ -256,6 +312,8 @@ const pinned = liveMemos(memos).filter((m) => m.pinned).slice(0, HOME_MAX);
 | 橫滑途中放開在卡片上 | 不會開啟 Memo、不會勾選待辦 |
 | 滑到最後一頁再往左滑 | 不會觸發瀏覽器上一頁 |
 | 第 3 頁勾選待辦 | 停在第 3 頁 |
+| 停在第 2 頁時旋轉螢幕（直→橫→直） | 一直停在第 2 頁，卡片對齊頁邊界 |
+| 置頂 3 則、5 則時滑到最後一頁 | 最後一張靠左、右半欄留白，能完整滑到 |
 | 開啟第 2 頁的 Memo 再關閉 | 停在第 2 頁 |
 | 開啟金額遮罩 | 所有頁的卡片都模糊、📋 隱藏 |
 | 桌機 Chrome | 箭頭可換頁，第一頁 ‹ 停用、最後一頁 › 停用；觸控板橫滑可用 |
