@@ -2464,13 +2464,13 @@ try {
         scrollLeft: s.scrollLeft,
         expected: 2 * s.clientWidth,
         cardLeft: card?.getBoundingClientRect().left ?? -1,
-        scrollerLeft: s.getBoundingClientRect().left,
+        wrapLeft: s.parentElement?.getBoundingClientRect().left ?? s.getBoundingClientRect().left,
         dot3,
       };
     });
     check('memo carousel: 5 memos last page aligns single card left',
       Math.abs(lastPage5.scrollLeft - lastPage5.expected) <= 2
-      && Math.abs(lastPage5.cardLeft - lastPage5.scrollerLeft) <= 2
+      && Math.abs(lastPage5.cardLeft - lastPage5.wrapLeft) <= 2
       && lastPage5.dot3,
       JSON.stringify(lastPage5));
 
@@ -2486,13 +2486,13 @@ try {
         scrollLeft: s.scrollLeft,
         expected: s.clientWidth,
         cardLeft: card?.getBoundingClientRect().left ?? -1,
-        scrollerLeft: s.getBoundingClientRect().left,
+        wrapLeft: s.parentElement?.getBoundingClientRect().left ?? s.getBoundingClientRect().left,
       };
     });
     check('memo carousel: 3 memos last page aligns single card left',
       lastPage3.cards === 3
       && Math.abs(lastPage3.scrollLeft - lastPage3.expected) <= 2
-      && Math.abs(lastPage3.cardLeft - lastPage3.scrollerLeft) <= 2,
+      && Math.abs(lastPage3.cardLeft - lastPage3.wrapLeft) <= 2,
       JSON.stringify(lastPage3));
 
     const prevViewport = page.viewportSize();
