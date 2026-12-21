@@ -1,4 +1,17 @@
-import { buildCashflowMemoIndex, liveMemos, memoCopyText, memoDisplayTitle, memoPreviewLines, memosForCashflow } from '../../../shared/memo';
+import {
+  HOME_PINNED_MAX,
+  buildCashflowMemoIndex,
+  buildHomeMemoSlots,
+  liveMemos,
+  memoCopyText,
+  memoDisplayTitle,
+  memoPreviewLines,
+  memosForCashflow,
+  orderHomePinnedMemos,
+  resolveHomeMemoPage,
+  type HomeMemoAnchor,
+  type HomeMemoSlot,
+} from '../../../shared/memo';
 import { toggleTaskAt } from '../../../shared/memoMarkdown';
 import { DEFAULT_LEDGER_ID } from '../../../shared/constants';
 import { ensureActiveLedgers } from '../../../shared/calculations';
@@ -8,7 +21,6 @@ import { copyTextToClipboard, escapeHtml, showToast } from './helpers';
 import type { UiContext } from './state';
 
 export const HOME_PREF_KEY = 'finance_home_memos';
-const HOME_MAX = 2;
 export const memoModule = lazyModule(() => import('./memoUi'));
 
 export function openMemoSheet(ctx: UiContext, memoId: string | null, options?: import('./memoUi').SheetOptions): void {
@@ -159,43 +171,271 @@ export function bindCardClicks(container: HTMLElement, ctx: UiContext): void {
 // ---------------------------------------------------------------- 簡潔版首頁置頂卡片
 
 let homeBound = false;
+let homeEngine: UiContext['engine'] | null = null;
+/** 首頁顯示期間凍結的「全部」置頂 memo id 順序（不截斷到 20） */
+let homeOrder: string[] = [];
+/** 目前頁面最左邊那張卡片：一則 memo，或「更多」卡片 */
+let homeAnchor: HomeMemoAnchor | null = null;
+/** 最後一次停下來的頁碼；anchor 找不到時的退路 */
+let homePage = 0;
+let homeSlots: HomeMemoSlot[] = [];
+let homePageCount = 0;
+let homeResizeObserver: ResizeObserver | null = null;
+let homeScrollTimer: number | null = null;
+let homeScrollRaf = 0;
+let homeLastWidth = 0;
+
+/** v2.75.0（Pkg MM1）: 離開首頁再回來、或切換帳號時重設順序與頁碼 */
+export function resetHomeMemoOrder(): void {
+  homeOrder = [];
+  homeAnchor = null;
+  homePage = 0;
+  homeLastWidth = 0;
+}
+
+function slotToAnchor(slot: HomeMemoSlot | undefined): HomeMemoAnchor | null {
+  if (!slot) return null;
+  return slot.kind === 'memo' ? { kind: 'memo', id: slot.memo.id } : { kind: 'more' };
+}
+
+function teardownHomeCarousel(): void {
+  if (homeResizeObserver) {
+    homeResizeObserver.disconnect();
+    homeResizeObserver = null;
+  }
+  if (homeScrollTimer !== null) {
+    window.clearTimeout(homeScrollTimer);
+    homeScrollTimer = null;
+  }
+  if (homeScrollRaf) {
+    window.cancelAnimationFrame(homeScrollRaf);
+    homeScrollRaf = 0;
+  }
+  homeLastWidth = 0;
+}
+
+function navigateToAllMemos(ctx: UiContext): void {
+  ctx.navigateToTab('tools');
+  document.querySelector<HTMLButtonElement>('#toolsSubtabBar [data-tools-sub="memo"]')?.click();
+}
+
+function updateCarouselControls(block: HTMLElement, page: number, pageCount: number): void {
+  const dots = block.querySelectorAll<HTMLElement>('#homeMemoDots .dot');
+  dots.forEach((dot, idx) => {
+    dot.classList.toggle('active', idx === page);
+  });
+  const prev = block.querySelector<HTMLButtonElement>('#homeMemoPrev');
+  const next = block.querySelector<HTMLButtonElement>('#homeMemoNext');
+  if (prev) prev.disabled = page <= 0;
+  if (next) next.disabled = page >= pageCount - 1;
+}
+
+function computeScrollerPage(scroller: HTMLElement, pageCount: number): number {
+  const width = scroller.clientWidth;
+  if (width <= 0 || pageCount <= 1) return 0;
+  return Math.max(0, Math.min(Math.round(scroller.scrollLeft / width), pageCount - 1));
+}
+
+function commitCarouselStop(block: HTMLElement, scroller: HTMLElement): void {
+  if (homePageCount <= 1) return;
+  const page = computeScrollerPage(scroller, homePageCount);
+  homePage = page;
+  homeAnchor = slotToAnchor(homeSlots[page * 2]);
+  updateCarouselControls(block, page, homePageCount);
+}
+
+function bindCarouselScroller(block: HTMLElement, scroller: HTMLElement): void {
+  teardownHomeCarousel();
+  homeLastWidth = scroller.clientWidth;
+  const onScrollStop = () => {
+    if (homeScrollTimer !== null) {
+      window.clearTimeout(homeScrollTimer);
+      homeScrollTimer = null;
+    }
+    commitCarouselStop(block, scroller);
+  };
+  scroller.addEventListener(
+    'scroll',
+    () => {
+      if (!homeScrollRaf) {
+        homeScrollRaf = window.requestAnimationFrame(() => {
+          homeScrollRaf = 0;
+          const page = computeScrollerPage(scroller, homePageCount);
+          updateCarouselControls(block, page, homePageCount);
+        });
+      }
+      if (!('onscrollend' in scroller)) {
+        if (homeScrollTimer !== null) window.clearTimeout(homeScrollTimer);
+        homeScrollTimer = window.setTimeout(onScrollStop, 150);
+      }
+    },
+    { passive: true }
+  );
+  if ('onscrollend' in scroller) {
+    scroller.addEventListener('scrollend', onScrollStop, { passive: true });
+  }
+  if (typeof ResizeObserver !== 'undefined') {
+    homeResizeObserver = new ResizeObserver(() => {
+      const width = scroller.clientWidth;
+      if (width > 0 && width !== homeLastWidth) {
+        homeLastWidth = width;
+        scroller.scrollTo({ left: homePage * width, behavior: 'instant' });
+        updateCarouselControls(block, homePage, homePageCount);
+      }
+    });
+    homeResizeObserver.observe(scroller);
+  }
+}
+
+function renderHomeSlotHtml(ctx: UiContext, slot: HomeMemoSlot, index: number, total: number, isCarousel: boolean): string {
+  if (slot.kind === 'more') {
+    return `<div class="memo-card memo-c-none memo-more-card" data-home-more="1" role="button" tabindex="0">還有 ${slot.count} 則置頂 Memo →</div>`;
+  }
+  const m = slot.memo;
+  const aria = isCarousel ? ` aria-label="第 ${index + 1} 則，共 ${total} 則：${escapeHtml(memoDisplayTitle(m))}"` : '';
+  return `
+      <div class="memo-card memo-c-${m.color || 'none'}${ctx.state.masked ? ' memo-masked' : ''}" data-memo-open="${escapeHtml(m.id)}" role="button" tabindex="0"${aria}>
+        <div class="memo-card-head"><div class="memo-title">${escapeHtml(memoDisplayTitle(m))}</div>${copyMemoButtonHtml(ctx, m)}</div>
+        <div class="memo-card-lines">${previewHtml(m, 3, canWriteMemo(ctx, m))}</div>
+        <div class="memo-meta">${escapeHtml(memoMetaText(ctx, m))}</div>
+      </div>`;
+}
 
 export function renderHomeMemos(ctx: UiContext): void {
   const block = document.getElementById('homeMemoBlock');
   if (!block) return;
+  if (homeEngine !== ctx.engine) {
+    homeEngine = ctx.engine;
+    resetHomeMemoOrder();
+  }
   if (!homeBound) {
     homeBound = true;
     bindCardClicks(block, ctx);
     block.addEventListener('click', (e) => {
       const t = e.target as HTMLElement;
       if (t.closest('#homeMemoAddBtn')) openMemoSheet(ctx, null);
-      else if (t.closest('#homeMemoAllBtn')) {
-        ctx.navigateToTab('tools');
-        document.querySelector<HTMLButtonElement>('#toolsSubtabBar [data-tools-sub="memo"]')?.click();
+      else if (t.closest('#homeMemoAllBtn') || t.closest('[data-home-more]')) navigateToAllMemos(ctx);
+      else if (t.closest('#homeMemoPrev')) {
+        const scroller = block.querySelector<HTMLElement>('#homeMemoScroller');
+        if (scroller) scroller.scrollBy({ left: -scroller.clientWidth });
+      } else if (t.closest('#homeMemoNext')) {
+        const scroller = block.querySelector<HTMLElement>('#homeMemoScroller');
+        if (scroller) scroller.scrollBy({ left: scroller.clientWidth });
+      }
+    });
+    block.addEventListener('keydown', (e) => {
+      const target = e.target as HTMLElement;
+      const more = target.closest<HTMLElement>('[data-home-more]');
+      if (more && target === more && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        navigateToAllMemos(ctx);
+        return;
+      }
+      const scroller = block.querySelector<HTMLElement>('#homeMemoScroller');
+      if (scroller && target === scroller && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault();
+        scroller.scrollBy({ left: e.key === 'ArrowLeft' ? -scroller.clientWidth : scroller.clientWidth });
       }
     });
   }
-  const pinned = isHomeMemosEnabled() ? liveMemos(ctx.engine.getSnapshot().memos).filter((m) => m.pinned).slice(0, HOME_MAX) : [];
+  if (!isHomeMemosEnabled()) {
+    teardownHomeCarousel();
+    resetHomeMemoOrder();
+    homeSlots = [];
+    homePageCount = 0;
+    block.replaceChildren();
+    block.hidden = true;
+    return;
+  }
+  const existingScroller = block.querySelector<HTMLElement>('#homeMemoScroller');
+  if (homeOrder.length > 0 && existingScroller && existingScroller.clientWidth > 0 && homePageCount > 1 && homeSlots.length > 0) {
+    const livePage = computeScrollerPage(existingScroller, homePageCount);
+    homePage = livePage;
+    homeAnchor = slotToAnchor(homeSlots[livePage * 2]);
+  }
+  const ordered = orderHomePinnedMemos(ctx.engine.getSnapshot().memos, homeOrder);
+  homeOrder = ordered.map((m) => m.id);
   // v2.63.0（Pkg M2 §4.4）: 沒有置頂 Memo（或關閉首頁顯示）時整塊不佔位，新增改從「更多 → Memo」
-  if (!pinned.length) {
+  if (!ordered.length) {
+    teardownHomeCarousel();
+    homeAnchor = null;
+    homePage = 0;
+    homeSlots = [];
+    homePageCount = 0;
     block.replaceChildren();
     block.hidden = true;
     return;
   }
   block.hidden = false;
-  const cards = pinned
-    .map(
-      (m) => `
-      <div class="memo-card memo-c-${m.color || 'none'}${ctx.state.masked ? ' memo-masked' : ''}" data-memo-open="${escapeHtml(m.id)}" role="button" tabindex="0">
-        <div class="memo-card-head"><div class="memo-title">${escapeHtml(memoDisplayTitle(m))}</div>${copyMemoButtonHtml(ctx, m)}</div>
-        <div class="memo-card-lines">${previewHtml(m, 3, canWriteMemo(ctx, m))}</div>
-        <div class="memo-meta">${escapeHtml(memoMetaText(ctx, m))}</div>
-      </div>`
-    )
-    .join('');
-  block.innerHTML = `
-    <div class="section-heading"><span>📌 置頂 Memo</span><span class="home-memo-actions"><button type="button" class="link-btn" id="homeMemoAddBtn">＋ 新增</button><button type="button" class="link-btn" id="homeMemoAllBtn">全部 Memo</button></span></div>
-    <div class="memo-grid${pinned.length === 1 ? ' single' : ''}">${cards}</div>`;
+  const total = ordered.length;
+  const slots = buildHomeMemoSlots(ordered, HOME_PINNED_MAX);
+  homeSlots = slots;
+  const isCarousel = total >= 3;
+  const headingActions = `<span class="home-memo-actions"><button type="button" class="link-btn" id="homeMemoAddBtn">＋ 新增</button><button type="button" class="link-btn" id="homeMemoAllBtn">全部 Memo</button></span>`;
+
+  if (!isCarousel) {
+    teardownHomeCarousel();
+    homeAnchor = null;
+    homePage = 0;
+    homePageCount = 0;
+    const cards = slots.map((s, i) => renderHomeSlotHtml(ctx, s, i, total, false)).join('');
+    block.innerHTML = `
+      <div class="section-heading"><span>📌 置頂 Memo</span>${headingActions}</div>
+      <div class="memo-grid${total === 1 ? ' single' : ''}">${cards}</div>`;
+    return;
+  }
+
+  const pageCount = Math.ceil(slots.length / 2);
+  homePageCount = pageCount;
+  let scroller = block.querySelector<HTMLElement>('#homeMemoScroller');
+  let dotsEl = block.querySelector<HTMLElement>('#homeMemoDots');
+  if (!scroller || !dotsEl) {
+    block.innerHTML = `
+      <div class="section-heading"><span>📌 置頂 Memo<span class="home-memo-count"> · ${total}</span></span>${headingActions}</div>
+      <div class="memo-carousel-wrap">
+        <button type="button" class="memo-carousel-arrow prev" id="homeMemoPrev" aria-label="上一頁置頂 Memo">‹</button>
+        <div class="memo-carousel" id="homeMemoScroller" role="region" aria-roledescription="carousel" aria-label="置頂 Memo，共 ${total} 則" tabindex="0"></div>
+        <button type="button" class="memo-carousel-arrow next" id="homeMemoNext" aria-label="下一頁置頂 Memo">›</button>
+      </div>
+      <div class="memo-carousel-dots" id="homeMemoDots" aria-hidden="true"></div>`;
+    scroller = block.querySelector<HTMLElement>('#homeMemoScroller')!;
+    dotsEl = block.querySelector<HTMLElement>('#homeMemoDots')!;
+    bindCarouselScroller(block, scroller);
+  } else {
+    const countEl = block.querySelector<HTMLElement>('.home-memo-count');
+    if (countEl) countEl.textContent = ` · ${total}`;
+    scroller.setAttribute('aria-label', `置頂 Memo，共 ${total} 則`);
+  }
+
+  let pagesHtml = '';
+  for (let p = 0; p < pageCount; p++) {
+    const s0 = slots[p * 2];
+    const s1 = slots[p * 2 + 1];
+    pagesHtml += `<div class="memo-carousel-page" data-page="${p}">${renderHomeSlotHtml(ctx, s0, p * 2, total, true)}${s1 ? renderHomeSlotHtml(ctx, s1, p * 2 + 1, total, true) : ''}</div>`;
+  }
+  const pagesTmp = document.createElement('div');
+  pagesTmp.innerHTML = pagesHtml;
+  scroller.replaceChildren(...Array.from(pagesTmp.childNodes));
+
+  const target = resolveHomeMemoPage(slots, homeAnchor, homePage);
+  homePage = target;
+  homeAnchor = slotToAnchor(slots[target * 2]);
+
+  let dotsHtml = '';
+  for (let p = 0; p < pageCount; p++) {
+    dotsHtml += `<span class="dot${p === target ? ' active' : ''}"></span>`;
+  }
+  dotsEl.innerHTML = dotsHtml;
+
+  const width = scroller.clientWidth;
+  if (target === 0) {
+    scroller.scrollTo({ left: 0, behavior: 'instant' });
+    if (width > 0) homeLastWidth = width;
+  } else if (width > 0) {
+    homeLastWidth = width;
+    scroller.scrollTo({ left: target * width, behavior: 'instant' });
+  }
+  updateCarouselControls(block, target, pageCount);
 }
 
 // ---------------------------------------------------------------- 明細標記與編輯流水帳視窗
