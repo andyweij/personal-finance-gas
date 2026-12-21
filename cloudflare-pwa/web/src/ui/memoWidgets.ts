@@ -346,6 +346,12 @@ export function renderHomeMemos(ctx: UiContext): void {
     block.hidden = true;
     return;
   }
+  const existingScroller = block.querySelector<HTMLElement>('#homeMemoScroller');
+  if (homeOrder.length > 0 && existingScroller && existingScroller.clientWidth > 0 && homePageCount > 1 && homeSlots.length > 0) {
+    const livePage = computeScrollerPage(existingScroller, homePageCount);
+    homePage = livePage;
+    homeAnchor = slotToAnchor(homeSlots[livePage * 2]);
+  }
   const ordered = orderHomePinnedMemos(ctx.engine.getSnapshot().memos, homeOrder);
   homeOrder = ordered.map((m) => m.id);
   // v2.63.0（Pkg M2 §4.4）: 沒有置頂 Memo（或關閉首頁顯示）時整塊不佔位，新增改從「更多 → Memo」

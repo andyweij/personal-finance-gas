@@ -942,6 +942,7 @@ function bindEvents(ctx: UiContext): void {
     const target = resolveTabForVariant(tab, variant);
     if (target === 'home' && ctx.state.activeTab !== 'home') {
       resetHomeMemoOrder();
+      dirtyTabs.add('home');
     }
     if (target === 'accounts' && ctx.state.activeTab !== 'accounts') {
       accountsReturnTab = ctx.state.activeTab;
