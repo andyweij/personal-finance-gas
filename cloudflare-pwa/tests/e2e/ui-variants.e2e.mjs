@@ -13,7 +13,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../dist/web');
 if (!existsSync(resolve(root, 'index.html'))) throw new Error('run `npm run build:web` first');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
 
 const server = createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -44,6 +44,7 @@ async function openApp(browser, variant, contextOptions = {}) {
   page.on('pageerror', (e) => errors.push(e.message));
   await mockAi(page);
   await page.goto(base + '/', { waitUntil: 'networkidle' });
+  await page.waitForFunction(() => !document.getElementById('launchSplash'), null, { timeout: 5000 });
   // no backend in this test: hide the sign-in / lock overlays and use the app on its local data
   await page.addStyleTag({ content: '#authScreen,#lockScreen,.loading-bar{display:none!important}' });
   await page.waitForTimeout(300);

@@ -8,6 +8,7 @@
 import type { OpenOutcome } from '../db/localDb';
 import type { UpgradeFailedError } from '../db/dbLayout';
 import { showToast } from './helpers';
+import { dismissLaunchSplash } from './launchSplash';
 
 export const DB_UPGRADE_BANNER_ID = 'dbUpgradeBanner';
 export const DB_OPEN_BLOCKED_ID = 'dbOpenBlockedNotice';
@@ -15,6 +16,7 @@ export const DB_OPEN_ERROR_ID = 'dbOpenError';
 
 /** §2.2：不可關閉，只有「重新整理」 */
 export function showDbClosedByUpgradeBanner(): void {
+  dismissLaunchSplash('prompt');
   if (document.getElementById(DB_UPGRADE_BANNER_ID)) return;
   const bar = document.createElement('div');
   bar.id = DB_UPGRADE_BANNER_ID;
@@ -43,6 +45,7 @@ export function setDbOpenBlockedNotice(blocked: boolean): void {
     return;
   }
   if (existing) return;
+  dismissLaunchSplash('prompt');
   const bar = document.createElement('div');
   bar.id = DB_OPEN_BLOCKED_ID;
   bar.className = 'update-banner db-upgrade-banner';
@@ -62,6 +65,7 @@ export function notifyDbOpenOutcome(outcome: OpenOutcome): void {
 
 /** 顯示開啟失敗畫面，等使用者選擇「重試」或（確認後的）「清除快取並重新下載」 */
 export function promptDbOpenFailure(err: UpgradeFailedError): Promise<'retry' | 'clear'> {
+  dismissLaunchSplash('prompt');
   document.getElementById(DB_OPEN_ERROR_ID)?.remove();
   return new Promise((resolve) => {
     const overlay = document.createElement('div');

@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../dist/web');
 if (!existsSync(resolve(root, 'sw.js'))) throw new Error('run `npm run build:web` first');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
 let swSuffix = '';
 const server = createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -62,6 +62,7 @@ try {
 
   // Leave the invitation sign-in screen and retain the online key status before going offline.
   await page.goto(base + '/');
+  await page.waitForFunction(() => !document.getElementById('launchSplash'), null, { timeout: 5000 });
   await suppressAuthOverlay(page);
   await page.click('#logSubtabBar [data-log-sub="ledger"]');
   const ask = page.locator('#ledgerAiAskBtn');

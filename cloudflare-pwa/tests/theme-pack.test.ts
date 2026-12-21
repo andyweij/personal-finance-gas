@@ -19,7 +19,10 @@ function fixture(pack: string, mode: string) {
     defaultView: { localStorage },
     documentElement: {
       dataset,
-      setAttribute: (key: string, value: string) => { dataset[key === 'data-theme-pack' ? 'themePack' : 'theme'] = value; },
+      setAttribute: (key: string, value: string) => {
+        if (key === 'data-theme-pack') dataset.themePack = value;
+        else if (key === 'data-theme') dataset.theme = value;
+      },
     },
     querySelectorAll: () => metas,
   };
