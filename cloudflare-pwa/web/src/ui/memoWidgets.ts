@@ -190,6 +190,7 @@ export function resetHomeMemoOrder(): void {
   homeOrder = [];
   homeAnchor = null;
   homePage = 0;
+  homeLastWidth = 0;
 }
 
 function slotToAnchor(slot: HomeMemoSlot | undefined): HomeMemoAnchor | null {
@@ -427,7 +428,10 @@ export function renderHomeMemos(ctx: UiContext): void {
   dotsEl.innerHTML = dotsHtml;
 
   const width = scroller.clientWidth;
-  if (width > 0) {
+  if (target === 0) {
+    scroller.scrollTo({ left: 0, behavior: 'instant' });
+    if (width > 0) homeLastWidth = width;
+  } else if (width > 0) {
     homeLastWidth = width;
     scroller.scrollTo({ left: target * width, behavior: 'instant' });
   }
