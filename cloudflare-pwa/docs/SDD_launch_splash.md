@@ -390,7 +390,7 @@ export function initLaunchSplash(): void;
 6. 讀取 `web/index.html` 原始碼，確認 inline `<style>` 裡 `launch-splash-cap` 動畫的延遲等於 `LAUNCH_SPLASH_LATEST_FADE_START_MS`、時間等於 `LAUNCH_SPLASH_FADE_MS`，`.launch-splash--leaving` 的 `transition` 時間等於 `LAUNCH_SPLASH_FADE_MS`，且 `.launch-splash--leaving` 有 `animation: none`；`@keyframes` 名稱等於 `LAUNCH_SPLASH_CAP_ANIMATION`。
 7. `LAUNCH_SPLASH_MIN_MS < LAUNCH_SPLASH_LATEST_FADE_START_MS`，且 `LAUNCH_SPLASH_LATEST_FADE_START_MS + LAUNCH_SPLASH_FADE_MS === LAUNCH_SPLASH_MAX_MS`。
 8. 每個 `manifest*.webmanifest` 的 `background_color` 等於 `theme-init.js` 的 `colors` 表裡、該 manifest 對應圖示所屬主題的 light 顏色（§4.4）。
-9. `#launchSplash` 是 `<body>` 的第一個元素子節點，且有 `aria-hidden="true"`；`#launchSplashIcon` 沒有 `src` 屬性；`index.html` 的 `<script>` 仍只有 `<head>` 裡的 `theme-init.js` 與 Vite 的 module script，`<body>` 裡沒有 `<script>`；`index.html` 裡沒有 inline `<script>` 與 inline 事件屬性（`on*=`）（CSP）。
+9. `#launchSplash` 是 `<body>` 的第一個元素子節點，且有 `aria-hidden="true"`；`#launchSplashIcon` 沒有 `src` 屬性；`index.html` 的 `<script>` 與現在相同（`<head>` 的 `theme-init.js`、`<body>` 既有的 `/src/main.ts` 模組腳本），沒有新增會阻塞解析的同步腳本（不帶 `type="module"`、`defer`、`async` 的 `<script src>`）；`index.html` 裡沒有 inline `<script>` 與 inline 事件屬性（`on*=`）（CSP）。
 12. 讀取 `web/public/theme-init.js`：有 `MutationObserver`，callback 內 `disconnect` 與 `addEventListener('error'` 都出現在設定 `src` 之前；替代圖示是 `/icons/icon-192.png`；有 `DOMContentLoaded` 時 `disconnect` 的保險。
 10. 讀取 `web/src/styles.css`，`body.app-concealed > …` 選擇器含 `:not(#launchSplash)`，`body.app-backgrounded > …` 選擇器**不含**（§4.1）。
 11. 插槽內容（`#launchSplashStage` 的 HTML）沒有 SVG SMIL 元素（`<animate`、`<animateTransform`、`<animateMotion`、`<set`）；每個 `<img>` 若指向 `.apng`／`.gif`／`.webp` 動態圖，必須包在有 `media="(prefers-reduced-motion: reduce)"` `<source>` 的 `<picture>` 裡（§3.7、§5）。
@@ -430,7 +430,8 @@ await page.waitForFunction(() => !document.getElementById('launchSplash'), null,
 16. **圖示資源很慢或失敗時不擋住主畫面**：用 `page.route` 讓 `/icons/app/pug/icon-192.png` 分別「延遲 3 秒才回應」與「直接失敗」，選 `pug` 圖示後重新載入，開場動畫**開啟**與**關閉**（§3.8）各跑一次：
     - 圖示回應前，主畫面 DOM 已建立（例如 `#tab-home` 已存在），`DOMContentLoaded` 已觸發；
     - App 初始化不必等圖示：開場動畫開啟時，`markLaunchReady()` 照常執行，開場畫面在 `MAX_MS + 200ms` 內移除；關閉時頁面可以立即點擊；
-    - 延遲情境下圖示最後是 `pug` 的圖，失敗情境下是預設圖示。
+    - 只在開場動畫**開啟**時檢查圖示：開場畫面可能在圖示回應前就被移除，所以要用 `page.addInitScript` 在 `#launchSplashIcon` 出現時就保留它的參照，並記錄 `load`／`error` 事件與每次的 `src`，事後用保留的參照與紀錄判斷，不能事後再用 `getElementById` 查詢。延遲情境下最後載入的是 `pug` 的圖，失敗情境下最後載入的是預設圖示；
+    - 開場動畫**關閉**時只驗證主畫面能正常操作，不要求開場圖示載入。
 
 ### 7.3 手動驗收（手機實機，至少 iOS Safari 與 Android Chrome 各一，都要「加到主畫面」後測）
 
