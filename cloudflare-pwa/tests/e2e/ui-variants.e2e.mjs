@@ -3279,6 +3279,249 @@ try {
   }
   await checkMcpTokens('classic');
   await checkMcpTokens('simple');
+
+  // Pkg LS1 (SDD §7.2): launch splash playback, skip, reduced-motion, CSS cap, stalled bootstrap, and chunked HTML
+  async function checkLaunchSplash() {
+    const MAX_MS = 1600;
+    const rawHtml = readFileSync(resolve(root, 'index.html'));
+
+    // 1. Default classic: topmost on load, auto-removed with data-launching within MAX_MS + 200ms, no replay
+    {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      try {
+        await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
+        const top = await page.evaluate(() => {
+          const el = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
+          const splash = document.getElementById('launchSplash');
+          return { exists: Boolean(splash), isTop: Boolean(splash && el && (el === splash || splash.contains(el))) };
+        });
+        check('splash: present and topmost on load', top.exists && top.isTop, JSON.stringify(top));
+        await page.waitForFunction(() => !document.getElementById('launchSplash') && !document.documentElement.hasAttribute('data-launching'), null, { timeout: MAX_MS + 400 });
+        check('splash: removed and data-launching cleared within MAX_MS', true);
+        const replayed = await page.evaluate(() => {
+          document.dispatchEvent(new Event('visibilitychange'));
+          window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+          return Boolean(document.getElementById('launchSplash'));
+        });
+        check('splash: does not replay on visibilitychange/pageshow', !replayed);
+        check('splash: no page errors on default load', errors.length === 0, errors.join(' | '));
+      } finally {
+        await context.close();
+      }
+    }
+
+    // 2. Tap skip swallows click so button underneath gets 0 clicks
+    {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+      await context.addInitScript(() => {
+        window.__underClicks = 0;
+        document.addEventListener('DOMContentLoaded', () => {
+          const btn = document.createElement('button');
+          btn.id = '__splashUnderBtn';
+          btn.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;z-index:1;opacity:0;';
+          btn.addEventListener('click', () => { window.__underClicks += 1; });
+          document.body.appendChild(btn);
+        });
+      });
+      const page = await context.newPage();
+      try {
+        await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
+        await page.mouse.click(195, 422);
+        await page.waitForTimeout(350);
+        const state = await page.evaluate(() => ({
+          goneOrLeaving: !document.getElementById('launchSplash') || document.getElementById('launchSplash').classList.contains('launch-splash--leaving'),
+          underClicks: window.__underClicks,
+        }));
+        check('splash: tap skips and swallows click', state.goneOrLeaving && state.underClicks === 0, JSON.stringify(state));
+      } finally {
+        await context.close();
+      }
+    }
+
+    // 3. Keyboard skip (Enter/Space/Escape skip & stop propagation; 'a' does not skip)
+    for (const key of ['Enter', ' ', 'Escape']) {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+      await context.addInitScript(() => {
+        window.__bubbledKeys = [];
+        document.addEventListener('keydown', (e) => { window.__bubbledKeys.push(e.key); });
+      });
+      const page = await context.newPage();
+      try {
+        await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
+        await page.keyboard.press(key === ' ' ? 'Space' : key);
+        await page.waitForTimeout(350);
+        const state = await page.evaluate((k) => ({
+          goneOrLeaving: !document.getElementById('launchSplash') || document.getElementById('launchSplash').classList.contains('launch-splash--leaving'),
+          bubbled: window.__bubbledKeys.includes(k),
+        }), key);
+        check(`splash: key ${key === ' ' ? 'Space' : key} skips without bubbling`, state.goneOrLeaving && !state.bubbled, JSON.stringify(state));
+      } finally {
+        await context.close();
+      }
+    }
+    {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+      const page = await context.newPage();
+      try {
+        await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
+        await page.keyboard.press('a');
+        await page.waitForTimeout(100);
+        const stillThere = await page.evaluate(() => {
+          const el = document.getElementById('launchSplash');
+          return Boolean(el && !el.classList.contains('launch-splash--leaving'));
+        });
+        check('splash: unrelated key "a" does not skip', stillThere);
+      } finally {
+        await context.close();
+      }
+    }
+
+    // 4. Reduced motion & theme colors (chen) & toggle off
+    {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
+      await context.addInitScript(() => { localStorage.setItem('finance_theme_pack', 'chen'); });
+      const page = await context.newPage();
+      try {
+        await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
+        const info = await page.evaluate(() => {
+          const splash = document.getElementById('launchSplash');
+          const bg = splash ? getComputedStyle(splash).backgroundColor : '';
+          const stageNodes = Array.from(document.querySelectorAll('#launchSplashStage, #launchSplashStage *'));
+          const anyAnim = stageNodes.some((n) => getComputedStyle(n).animationName !== 'none');
+          return { bg, anyAnim };
+        });
+        check('splash: chen background color is #080F17', info.bg === 'rgb(8, 15, 23)', JSON.stringify(info));
+        check('splash: reduced motion disables stage animations', !info.anyAnim, JSON.stringify(info));
+      } finally {
+        await context.close();
+      }
+    }
+    {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+      await context.addInitScript(() => { localStorage.setItem('finance_launch_splash', '0'); });
+      const page = await context.newPage();
+      try {
+        await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
+        const hidden = await page.evaluate(() => {
+          const el = document.getElementById('launchSplash');
+          return !el || getComputedStyle(el).display === 'none';
+        });
+        check('splash: toggle off hides splash immediately', hidden);
+      } finally {
+        await context.close();
+      }
+    }
+
+    // 5. Main JS delayed 3s: CSS cap hides splash and stops intercepting clicks within MAX_MS + 200ms
+    {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+      await context.addInitScript(() => {
+        window.__capClicks = 0;
+        document.addEventListener('DOMContentLoaded', () => {
+          const btn = document.createElement('button');
+          btn.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;z-index:1;opacity:0;';
+          btn.addEventListener('click', () => { window.__capClicks += 1; });
+          document.body.appendChild(btn);
+        });
+      });
+      const page = await context.newPage();
+      await page.route('**/assets/index-*.js', async (route) => {
+        await new Promise((r) => setTimeout(r, 3000));
+        await route.continue().catch(() => {});
+      });
+      try {
+        await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
+        await page.waitForTimeout(MAX_MS + 200);
+        await page.mouse.click(195, 422);
+        const state = await page.evaluate(() => {
+          const el = document.getElementById('launchSplash');
+          return { hidden: !el || getComputedStyle(el).visibility === 'hidden', clicks: window.__capClicks };
+        });
+        check('splash: CSS cap frees clicks when main JS is delayed 3s', state.hidden && state.clicks === 1, JSON.stringify(state));
+      } finally {
+        await context.close();
+      }
+    }
+
+    // 6. Stalled bootstrap (indexedDB.open never resolves): animationend cleans up DOM & keyboard listener
+    {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+      await context.addInitScript(() => {
+        indexedDB.open = () => ({ addEventListener() {}, removeEventListener() {}, result: undefined });
+        window.__stallClicks = 0;
+        document.addEventListener('DOMContentLoaded', () => {
+          const btn = document.createElement('button');
+          btn.id = '__stallBtn';
+          btn.textContent = 'ok';
+          btn.addEventListener('click', () => { window.__stallClicks += 1; });
+          document.body.appendChild(btn);
+          btn.focus();
+        });
+      });
+      const page = await context.newPage();
+      try {
+        await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
+        await page.waitForFunction(() => !document.getElementById('launchSplash'), null, { timeout: MAX_MS + 1000 });
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('Space');
+        const state = await page.evaluate(() => ({
+          noAttr: !document.documentElement.hasAttribute('data-launching'),
+          clicks: window.__stallClicks,
+        }));
+        check('splash: stalled bootstrap cleans up DOM and keyboard listener', state.noAttr && state.clicks === 2, JSON.stringify(state));
+      } finally {
+        await context.close();
+      }
+    }
+
+    // 7. P1 regression: chunked HTML split 200 bytes after id="launchSplashStage" still binds all 6 chen images
+    {
+      const htmlStr = rawHtml.toString('utf8');
+      const markerIdx = htmlStr.indexOf('id="launchSplashStage"');
+      const splitAt = markerIdx + 200;
+      const chunkServer = createServer((req, res) => {
+        const u = new URL(req.url, 'http://localhost');
+        if (u.pathname === '/') {
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+          res.write(htmlStr.slice(0, splitAt));
+          setTimeout(() => {
+            res.end(htmlStr.slice(splitAt));
+          }, 400);
+          return;
+        }
+        let f = resolve(root, '.' + u.pathname);
+        if (!f.startsWith(root) || !existsSync(f) || statSync(f).isDirectory()) f = resolve(root, 'index.html');
+        res.writeHead(200, { 'content-type': TYPES[extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
+        res.end(readFileSync(f));
+      });
+      await new Promise((r) => chunkServer.listen(0, '127.0.0.1', r));
+      const chunkBase = `http://localhost:${chunkServer.address().port}`;
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+      await context.addInitScript(() => {
+        localStorage.setItem('finance_theme_pack', 'chen');
+        localStorage.setItem('finance_launch_splash', '1');
+      });
+      const page = await context.newPage();
+      try {
+        await page.goto(chunkBase + '/', { waitUntil: 'domcontentloaded' });
+        const srcs = await page.evaluate(() =>
+          Array.from(document.querySelectorAll('[data-splash-pack="chen"] img[data-splash-src]')).map((img) => ({
+            expected: img.getAttribute('data-splash-src'),
+            actual: img.getAttribute('src'),
+          }))
+        );
+        const allSet = srcs.length === 6 && srcs.every((x) => x.actual === x.expected);
+        check('splash: chunked HTML sets src on all 6 chen images', allSet, JSON.stringify(srcs));
+      } finally {
+        await context.close();
+        chunkServer.close();
+      }
+    }
+  }
+  await checkLaunchSplash();
 } finally {
   await browser.close();
   server.close();

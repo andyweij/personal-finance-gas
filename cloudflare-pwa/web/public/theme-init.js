@@ -106,15 +106,12 @@
   if (!launchOff && pack !== 'classic' && typeof MutationObserver === 'function') {
     try {
       var fallbackIcon = '/icons/icon-192.png';
-      var splashObserver = new MutationObserver(function () {
-        var stage = document.getElementById('launchSplashStage');
-        if (!stage) return;
-        // Disconnect first before setting any src
-        splashObserver.disconnect();
-        var selector = '[data-splash-pack="' + pack + '"] img[data-splash-src]';
+      var bindSplashImages = function () {
+        var selector = '[data-splash-pack="' + pack + '"] img[data-splash-src]:not([data-splash-bound])';
         var imgs = document.querySelectorAll(selector);
         for (var j = 0; j < imgs.length; j++) {
           (function (img) {
+            img.setAttribute('data-splash-bound', '1');
             var targetSrc = img.getAttribute('data-splash-src');
             if (!targetSrc) return;
             var useFallback = img.getAttribute('data-splash-fallback') === '1';
@@ -126,9 +123,19 @@
             img.src = targetSrc;
           })(imgs[j]);
         }
+      };
+      var splashObserver = new MutationObserver(function () {
+        bindSplashImages();
+        var splash = document.getElementById('launchSplash');
+        // Wait until #launchSplash finishes parsing (i.e. #themeBgLayer follows it) before disconnecting
+        if (splash && splash.nextElementSibling) {
+          splashObserver.disconnect();
+        }
       });
       splashObserver.observe(root, { childList: true, subtree: true });
+      bindSplashImages();
       document.addEventListener('DOMContentLoaded', function () {
+        bindSplashImages();
         splashObserver.disconnect();
       }, { once: true });
     } catch (e) {

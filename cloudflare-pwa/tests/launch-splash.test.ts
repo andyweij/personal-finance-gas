@@ -76,19 +76,32 @@ describe('launchSplash constants & markup consistency (SDD §7.1 #6–#12)', () 
     expect(LAUNCH_SPLASH_LATEST_FADE_START_MS + LAUNCH_SPLASH_FADE_MS).toBe(LAUNCH_SPLASH_MAX_MS);
   });
 
-  it('#8: manifest background_color matches theme-init.js light colors', () => {
-    const expected: Record<string, string> = {
-      'manifest.webmanifest': '#F2F2F7',
-      'manifest-pug.webmanifest': '#F8EFE5',
-      'manifest-pug-paint.webmanifest': '#F8EFE5',
-      'manifest-shiba.webmanifest': '#FFF0F3',
-      'manifest-shiba-paint.webmanifest': '#FFF0F3',
-      'manifest-chen.webmanifest': '#EDF4EF',
-      'manifest-chen-paint.webmanifest': '#EDF4EF',
+  it('#8: manifest background_color matches theme-init.js launchPalettes light/default colors', () => {
+    const match = themeInitJs.match(/var launchPalettes = (\{[\s\S]*?\n  \});/);
+    expect(match).not.toBeNull();
+    const parseBg = (theme: string): string => {
+      const section = match![1].match(new RegExp(`${theme}:\\s*(?:isDark[\\s\\S]*?:\\s*)?\\{\\s*bg:\\s*'([^']+)'`));
+      expect(section, theme).not.toBeNull();
+      return section![1];
     };
-    for (const [file, color] of Object.entries(expected)) {
+    const themeBg: Record<string, string> = {
+      classic: parseBg('classic'),
+      pug: parseBg('pug'),
+      shiba: parseBg('shiba'),
+      chen: parseBg('chen'),
+    };
+    const manifestThemes: Record<string, string> = {
+      'manifest.webmanifest': 'classic',
+      'manifest-pug.webmanifest': 'pug',
+      'manifest-pug-paint.webmanifest': 'pug',
+      'manifest-shiba.webmanifest': 'shiba',
+      'manifest-shiba-paint.webmanifest': 'shiba',
+      'manifest-chen.webmanifest': 'chen',
+      'manifest-chen-paint.webmanifest': 'chen',
+    };
+    for (const [file, theme] of Object.entries(manifestThemes)) {
       const json = JSON.parse(readFileSync(resolve(webDir, 'public', file), 'utf8')) as { background_color: string };
-      expect(json.background_color, file).toBe(color);
+      expect(json.background_color, file).toBe(themeBg[theme]);
     }
   });
 
@@ -113,16 +126,22 @@ describe('launchSplash constants & markup consistency (SDD §7.1 #6–#12)', () 
     }
   });
 
-  it('#12: theme-init.js disconnects MutationObserver and binds error fallback before setting src', () => {
+  it('#12: theme-init.js binds unbound imgs with error fallback before setting src and only disconnects after #launchSplash finishes parsing', () => {
     expect(themeInitJs).toContain('MutationObserver');
     expect(themeInitJs).toContain('/icons/icon-192.png');
     expect(themeInitJs).toContain('DOMContentLoaded');
-    const disconnectIdx = themeInitJs.indexOf('splashObserver.disconnect();');
+    expect(themeInitJs).toContain('data-splash-bound');
+    expect(themeInitJs).toContain('nextElementSibling');
+    const boundIdx = themeInitJs.indexOf("setAttribute('data-splash-bound', '1')");
     const errorIdx = themeInitJs.indexOf("addEventListener('error'");
     const setSrcIdx = themeInitJs.indexOf('img.src = targetSrc;');
-    expect(disconnectIdx).toBeGreaterThan(-1);
-    expect(errorIdx).toBeGreaterThan(disconnectIdx);
+    const nextSibIdx = themeInitJs.indexOf('splash.nextElementSibling');
+    const disconnectIdx = themeInitJs.indexOf('splashObserver.disconnect();');
+    expect(boundIdx).toBeGreaterThan(-1);
+    expect(errorIdx).toBeGreaterThan(boundIdx);
     expect(setSrcIdx).toBeGreaterThan(errorIdx);
+    expect(nextSibIdx).toBeGreaterThan(setSrcIdx);
+    expect(disconnectIdx).toBeGreaterThan(nextSibIdx);
   });
 
   it('#10: styles.css excludes #launchSplash from app-concealed but NOT from app-backgrounded', () => {
