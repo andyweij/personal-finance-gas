@@ -309,16 +309,18 @@ export function initLaunchSplash(): void;
 
 佔位內容只能用 HTML、inline style 與上述圖檔；不能在 `<body>` 裡加 `<script>`。
 
+> **實作補充（`theme.zip`）**：正式開場內容已改為依主題包（`data-theme-pack`：`classic`、`pug`、`shiba`、`chen`）切換，圖片仍維持不寫死 `src`，由 `theme-init.js` 一次性 `MutationObserver` 在每次 DOM 變動時綁定未處理的圖片（`data-splash-bound`），直到 `#launchSplash` 後方的元素（`#themeBgLayer`）出現才 `disconnect()`，避免 HTML 分段到達時漏設 `src`。
+
 ### 4.4 Android 系統啟動畫面的底色（manifest `background_color`）
 
-目前 7 個 manifest 的 `background_color` 都是 `#F2F2F7`。改成對應 App 圖示的主題淺色底色（數值取自 `theme-init.js` 的 `colors` 表，兩邊要一致）：
+目前 7 個 manifest 的 `background_color` 改成對應開場畫面 `launchPalettes` 的淺色／預設底色（兩邊必須一致，由 §7.1 #8 驗證）：
 
 | manifest | 對應 App 圖示 | `background_color` |
 | :--- | :--- | :--- |
-| `manifest.webmanifest` | `classic` | `#F2F2F7`（不變） |
+| `manifest.webmanifest` | `classic` | `#F8F4E8` |
 | `manifest-pug.webmanifest`、`manifest-pug-paint.webmanifest` | `pug`、`pug-paint` | `#F8EFE5` |
 | `manifest-shiba.webmanifest`、`manifest-shiba-paint.webmanifest` | `shiba`、`shiba-paint` | `#FFF0F3` |
-| `manifest-chen.webmanifest`、`manifest-chen-paint.webmanifest` | `chen`、`chen-paint` | `#EDF4EF` |
+| `manifest-chen.webmanifest`、`manifest-chen-paint.webmanifest` | `chen`、`chen-paint` | `#080F17`（城頭夜景為深色底） |
 
 **限制（要寫進說明，避免使用者以為是 bug）**：
 
@@ -330,7 +332,7 @@ export function initLaunchSplash(): void;
 
 ## 5. 動畫插槽的規範（給日後的動畫內容）
 
-**本節不規定動畫長什麼樣子**，只規定任何放進 `#launchSplashStage` 的動畫都必須遵守的限制，避免換動畫時破壞播放機制或開啟速度。
+**本節不規定動畫長什麼樣子**，只規定任何放進 `#launchSplashStage` 的動畫都必須遵守的限制，避免換動畫時破壞播放機制或開啟速度。全螢幕背景層（如 `chen` 主題的 `.chen-backdrop-wrap`）屬於例外，可置於 `#launchSplash` 內、`#launchSplashStage` 之外，以便鋪滿視窗且不干擾置中舞台排版；同樣須遵守本節的 CSP、體積、離線與減少動態效果規範。
 
 | 項目 | 規範 |
 | :--- | :--- |

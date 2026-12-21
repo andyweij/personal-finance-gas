@@ -14,9 +14,151 @@
   <link rel="icon" id="faviconSvgLink" type="image/svg+xml" href="/icons/icon.svg" />
   <!-- v2.12.0 外觀：在畫面出來前套用淺色／深色設定與 App 圖示（CSP 不允許 inline script；要放在圖示連結之後） -->
   <script src="/theme-init.js"></script>
+  <style id="launchSplashStyle">
+    .launch-splash {
+      position: fixed; inset: 0; z-index: 9500;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--launch-bg, #F8F4E8);
+      overflow: hidden; opacity: 1;
+      user-select: none; -webkit-tap-highlight-color: transparent;
+      animation: launch-splash-cap 220ms ease 1380ms forwards;
+    }
+    :root[data-launch-splash="off"] .launch-splash { display: none; }
+    @keyframes launch-splash-cap { to { opacity: 0; visibility: hidden; pointer-events: none; } }
+    .launch-splash--leaving { animation: none; opacity: 0; transition: opacity 220ms ease; pointer-events: none; }
+    .launch-splash-stage { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+    .ls-variant { display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+    :root:not([data-theme-pack]) .ls-v-classic,
+    :root[data-theme-pack="classic"] .ls-v-classic { display: flex; }
+    :root[data-theme-pack="pug"] .ls-v-pug { display: flex; }
+    :root[data-theme-pack="shiba"] .ls-v-shiba { display: flex; }
+    :root[data-theme-pack="chen"] .ls-v-chen { display: flex; }
+    .ls-title-row { display: flex; align-items: center; gap: 8px; animation: ls-text-up 540ms cubic-bezier(0.22, 1, 0.36, 1) 300ms backwards; }
+    .ls-wordmark { margin: 0; font-family: "Noto Serif TC", "Songti TC", Georgia, serif; font-size: 25px; font-weight: 700; letter-spacing: 0.22em; padding-left: 0.22em; color: var(--launch-ink, #282624); }
+    .ls-wordmark.on-dark { text-shadow: 0 2px 12px rgba(0,0,0,.65); }
+    .ls-seal { display: inline-flex; align-items: center; justify-content: center; width: 21px; height: 21px; border-radius: 4px; background: var(--launch-seal, #C6613F); color: #FAF6EC; font-family: "Noto Serif TC", "Songti TC", serif; font-size: 11.5px; font-weight: 700; line-height: 1; transform: rotate(-3deg); animation: ls-seal-stamp 420ms cubic-bezier(0.2, 1.35, 0.36, 1) 620ms backwards; }
+    .ls-subtitle { margin: -8px 0 0; font-size: 11px; letter-spacing: 0.24em; padding-left: 0.24em; color: var(--launch-sub, #76746D); animation: ls-text-up 500ms cubic-bezier(0.22, 1, 0.36, 1) 440ms backwards; }
+    /* classic */
+    .ls-classic-box { position: relative; width: 196px; height: 162px; display: flex; align-items: center; justify-content: center; }
+    .ls-classic-svg { width: 196px; height: 162px; }
+    .ls-classic-ring { transform-origin: 98px 81px; animation: ls-ring-expand 760ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+    .ls-classic-coin { transform-origin: 98px 81px; animation: ls-center-in 640ms cubic-bezier(0.2, 1.2, 0.36, 1) 120ms backwards; }
+    /* pug & shiba */
+    .ls-dog-box { position: relative; width: 196px; height: 166px; display: flex; align-items: center; justify-content: center; }
+    .ls-dog-svg { position: absolute; inset: 0; width: 196px; height: 166px; pointer-events: none; }
+    .ls-dog-halo { transform-origin: 98px 83px; opacity: 0.26; animation: ls-halo-pop 700ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+    .ls-dog-ring { transform-origin: 98px 83px; opacity: 0.52; animation: ls-ring-expand 760ms cubic-bezier(0.22, 1, 0.36, 1) 60ms backwards; }
+    .ls-dog-dot { transform-origin: center; transform-box: fill-box; opacity: 0.9; animation: ls-spark-pop 520ms cubic-bezier(0.2, 1.3, 0.36, 1) 340ms backwards; }
+    .ls-dog-dot.d2 { animation-delay: 420ms; }
+    .ls-dog-dot.d3 { animation-delay: 500ms; }
+    .ls-dog-sprite { position: relative; width: 118px; height: 118px; object-fit: contain; display: block; animation: ls-dog-bounce 680ms cubic-bezier(0.2, 1.24, 0.36, 1) 80ms backwards; }
+    /* chen */
+    .chen-backdrop-wrap { display: none; position: fixed; inset: 0; pointer-events: none; z-index: 1; }
+    :root[data-theme-pack="chen"] .chen-backdrop-wrap { display: block; }
+    .chen-backdrop-img { width: 100%; height: 100%; object-fit: cover; object-position: center bottom; display: block; animation: chen-bg-in 900ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+    .chen-scrim { position: absolute; inset: 0; background: linear-gradient(to bottom, rgba(8,15,23,.28) 0%, rgba(8,15,23,.08) 44%, rgba(8,15,23,.62) 100%); }
+    .chen-hero-stage { position: relative; width: 260px; height: 224px; }
+    .chen-hero-img { position: absolute; left: 50%; bottom: 8px; width: 138px; height: auto; transform: translateX(-50%); animation: chen-hero-in 700ms cubic-bezier(0.18, 1.06, 0.32, 1) 80ms backwards; }
+    .chen-sword { position: absolute; height: auto; pointer-events: none; }
+    .sw-chuyi { width: 96px; left: 2px; top: 34px; transform: rotate(-28deg); animation: sw-in-1 740ms cubic-bezier(0.18, 0.9, 0.25, 1) 140ms backwards; }
+    .sw-shiwu { width: 96px; right: 2px; top: 24px; transform: rotate(206deg); animation: sw-in-2 760ms cubic-bezier(0.18, 0.9, 0.25, 1) 200ms backwards; }
+    .sw-cage { width: 82px; left: 8px; bottom: 58px; transform: rotate(16deg); animation: sw-in-3 720ms cubic-bezier(0.18, 0.9, 0.25, 1) 280ms backwards; }
+    .sw-silver { width: 82px; right: 8px; bottom: 54px; transform: rotate(162deg); animation: sw-in-4 740ms cubic-bezier(0.18, 0.9, 0.25, 1) 340ms backwards; }
+    .ls-v-chen .ls-subtitle { font-family: "Noto Serif TC", "Songti TC", serif; }
+    @keyframes ls-halo-pop { 0% { opacity: 0; transform: scale(0.5); } 100% { opacity: 0.26; transform: scale(1); } }
+    @keyframes ls-ring-expand { 0% { opacity: 0; transform: scale(0.72) rotate(-14deg); } 100% { opacity: 0.52; transform: scale(1) rotate(0deg); } }
+    @keyframes ls-center-in { 0% { opacity: 0; transform: translateY(12px) scale(0.84); } 100% { opacity: 1; transform: translateY(0) scale(1); } }
+    @keyframes ls-spark-pop { 0% { opacity: 0; transform: scale(0.2) rotate(-25deg); } 68% { opacity: 1; transform: scale(1.16) rotate(4deg); } 100% { opacity: 0.9; transform: scale(1) rotate(0deg); } }
+    @keyframes ls-dog-bounce { 0% { opacity: 0; transform: translateY(22px) scale(0.76); } 62% { opacity: 1; transform: translateY(-6px) scale(1.05); } 100% { opacity: 1; transform: translateY(0) scale(1); } }
+    @keyframes ls-text-up { 0% { opacity: 0; transform: translateY(10px); } 100% { opacity: 1; transform: translateY(0); } }
+    @keyframes ls-seal-stamp { 0% { opacity: 0; transform: scale(1.75) rotate(10deg); } 75% { opacity: 1; transform: scale(0.92) rotate(-4deg); } 100% { opacity: 1; transform: scale(1) rotate(-3deg); } }
+    @keyframes chen-bg-in { 0% { opacity: 0; transform: scale(1.06); } 100% { opacity: 1; transform: scale(1); } }
+    @keyframes chen-hero-in { 0% { opacity: 0; transform: translateX(-50%) translateY(18px) scale(0.92); } 100% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); } }
+    @keyframes sw-in-1 { 0% { opacity: 0; transform: translate(-48px, 32px) rotate(-42deg) scale(0.75); } 70% { opacity: 1; transform: translate(3px, -2px) rotate(-26deg) scale(1.04); } 100% { opacity: 1; transform: translate(0, 0) rotate(-28deg) scale(1); } }
+    @keyframes sw-in-2 { 0% { opacity: 0; transform: translate(48px, -26px) rotate(220deg) scale(0.75); } 70% { opacity: 1; transform: translate(-3px, 2px) rotate(204deg) scale(1.04); } 100% { opacity: 1; transform: translate(0, 0) rotate(206deg) scale(1); } }
+    @keyframes sw-in-3 { 0% { opacity: 0; transform: translate(-42px, -10px) rotate(4deg) scale(0.78); } 100% { opacity: 1; transform: translate(0, 0) rotate(16deg) scale(1); } }
+    @keyframes sw-in-4 { 0% { opacity: 0; transform: translate(42px, 16px) rotate(174deg) scale(0.78); } 100% { opacity: 1; transform: translate(0, 0) rotate(162deg) scale(1); } }
+    @media (prefers-reduced-motion: reduce) {
+      .launch-splash-stage, .launch-splash-stage *, .chen-backdrop-img { animation: none !important; transition: none !important; }
+    }
+  </style>
   <title>金流嶼 | 離線優先個人現金流與資產</title>
 </head>
 <body>
+  <div id="launchSplash" class="launch-splash" aria-hidden="true">
+    <div class="chen-backdrop-wrap" data-splash-pack="chen">
+      <img class="chen-backdrop-img" id="chenBackdropImg" alt="" data-splash-src="/splash/chen/wall_backdrop.webp" />
+      <div class="chen-scrim" id="chenScrim"></div>
+    </div>
+    <!-- 動畫插槽：只換這個 div 裡面的內容（SDD §5）；播放機制與外框不要改 -->
+    <div class="launch-splash-stage" id="launchSplashStage">
+      <div class="ls-variant ls-v-classic" data-splash-pack="classic">
+        <div class="ls-classic-box">
+          <svg class="ls-classic-svg" viewBox="0 0 196 162" fill="none" aria-hidden="true">
+            <circle class="ls-classic-ring" cx="98" cy="81" r="54" stroke="var(--launch-ink, #282624)" stroke-opacity="0.18" stroke-width="1.5" stroke-dasharray="12 8" />
+            <g class="ls-classic-coin">
+              <circle cx="98" cy="81" r="34" fill="var(--launch-seal, #C6613F)" opacity="0.14" />
+              <circle cx="98" cy="81" r="24" stroke="var(--launch-seal, #C6613F)" stroke-width="2.5" />
+              <path d="M98 67 V95 M90 74 H106 M90 88 H106" stroke="var(--launch-seal, #C6613F)" stroke-width="2.6" stroke-linecap="round" />
+            </g>
+          </svg>
+        </div>
+        <div class="ls-title-row">
+          <p class="ls-wordmark">金流嶼</p>
+          <span class="ls-seal">嶼</span>
+        </div>
+        <p class="ls-subtitle">PERSONAL FINANCE</p>
+      </div>
+      <div class="ls-variant ls-v-pug" data-splash-pack="pug">
+        <div class="ls-dog-box">
+          <svg class="ls-dog-svg" viewBox="0 0 196 166" fill="none" aria-hidden="true">
+            <circle class="ls-dog-halo" cx="98" cy="83" r="56" fill="var(--launch-soft, #D8A878)" />
+            <circle class="ls-dog-ring" cx="98" cy="83" r="65" stroke="var(--launch-soft, #D8A878)" stroke-width="2" stroke-dasharray="9 9" stroke-linecap="round" />
+            <path class="ls-dog-dot" d="M150 42 L152.2 47.4 L157.6 49.6 L152.2 51.8 L150 57.2 L147.8 51.8 L142.4 49.6 L147.8 47.4 Z" fill="var(--launch-seal, #C9822B)" />
+            <path class="ls-dog-dot d2" d="M44 52 L45.6 56 L49.6 57.6 L45.6 59.2 L44 63.2 L42.4 59.2 L38.4 57.6 L42.4 56 Z" fill="var(--launch-soft, #D8A878)" />
+            <circle class="ls-dog-dot d3" cx="152" cy="114" r="4" fill="var(--launch-soft, #D8A878)" />
+          </svg>
+          <img class="ls-dog-sprite" id="launchSplashIcon" alt="" width="118" height="118" data-splash-src="/splash/pug/waving.webp" data-splash-fallback="1" />
+        </div>
+        <div class="ls-title-row">
+          <p class="ls-wordmark">金流嶼</p>
+          <span class="ls-seal">巴</span>
+        </div>
+        <p class="ls-subtitle">今日也要好好記帳</p>
+      </div>
+      <div class="ls-variant ls-v-shiba" data-splash-pack="shiba">
+        <div class="ls-dog-box">
+          <svg class="ls-dog-svg" viewBox="0 0 196 166" fill="none" aria-hidden="true">
+            <circle class="ls-dog-halo" cx="98" cy="83" r="56" fill="var(--launch-soft, #E8A298)" />
+            <circle class="ls-dog-ring" cx="98" cy="83" r="65" stroke="var(--launch-soft, #E8A298)" stroke-width="2" stroke-dasharray="9 9" stroke-linecap="round" />
+            <path class="ls-dog-dot" d="M150 42 L152.2 47.4 L157.6 49.6 L152.2 51.8 L150 57.2 L147.8 51.8 L142.4 49.6 L147.8 47.4 Z" fill="var(--launch-seal, #D96B43)" />
+            <path class="ls-dog-dot d2" d="M44 52 L45.6 56 L49.6 57.6 L45.6 59.2 L44 63.2 L42.4 59.2 L38.4 57.6 L42.4 56 Z" fill="var(--launch-soft, #E8A298)" />
+            <circle class="ls-dog-dot d3" cx="152" cy="114" r="4" fill="var(--launch-soft, #E8A298)" />
+          </svg>
+          <img class="ls-dog-sprite" alt="" width="118" height="118" data-splash-src="/splash/shiba/waving.webp" data-splash-fallback="1" />
+        </div>
+        <div class="ls-title-row">
+          <p class="ls-wordmark">金流嶼</p>
+          <span class="ls-seal">柴</span>
+        </div>
+        <p class="ls-subtitle">今日也要好好記帳</p>
+      </div>
+      <div class="ls-variant ls-v-chen" data-splash-pack="chen">
+        <div class="chen-hero-stage">
+          <img class="chen-sword sw-chuyi" alt="" data-splash-src="/splash/chen/sword_chuyi.webp" />
+          <img class="chen-sword sw-shiwu" alt="" data-splash-src="/splash/chen/sword_shiwu.webp" />
+          <img class="chen-sword sw-cage" alt="" data-splash-src="/splash/chen/sword_cage.webp" />
+          <img class="chen-sword sw-silver" alt="" data-splash-src="/splash/chen/sword_silver.webp" />
+          <img class="chen-hero-img" id="chenHeroImg" alt="" data-splash-src="/splash/chen/hero_standing.webp" />
+        </div>
+        <div class="ls-title-row">
+          <p class="ls-wordmark on-dark">金流嶼</p>
+          <span class="ls-seal">劍</span>
+        </div>
+        <p class="ls-subtitle">城頭獨守 · 四劍齊出</p>
+      </div>
+    </div>
+  </div>
   <div id="themeBgLayer" class="theme-bg-layer" aria-hidden="true"></div>
   <div class="loading-bar" id="loadingBar"></div>
 

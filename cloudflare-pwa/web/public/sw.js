@@ -17,6 +17,10 @@ const SHELL_URL = '/';
 const OPTIONAL_GUARDIAN_PREFIX = 'finance-theme-guardian-';
 const OPTIONAL_GUARDIAN_CACHE = OPTIONAL_GUARDIAN_PREFIX + 'v2';
 const CHEN_GUARDIAN_URL = '/pet/chen/lock-avatar.webp';
+// Pkg LS1 (SDD §4.3): keep selected non-default App icons offline across app-shell updates.
+const OPTIONAL_ICON_PREFIX = 'finance-app-icon-';
+const OPTIONAL_ICON_CACHE = OPTIONAL_ICON_PREFIX + 'v1';
+const OPTIONAL_ICON_PATH_RE = /^\/icons\/app\/[^/]+\/icon-192\.png$/;
 // v2.49.0: Web Share Target inbox — NEVER prefix with CACHE_PREFIX ('finance-pwa'), otherwise activate() will delete it!
 const SHARE_INBOX_CACHE = 'finance-share-inbox';
 const SHARE_LATEST_IMAGE_URL = '/__share/latest';
@@ -60,7 +64,8 @@ self.addEventListener('activate', (event) => {
         Promise.all(
           keys.filter((key) =>
             (key.startsWith(CACHE_PREFIX) && key !== CACHE_VERSION) ||
-            (key.startsWith(OPTIONAL_GUARDIAN_PREFIX) && key !== OPTIONAL_GUARDIAN_CACHE)
+            (key.startsWith(OPTIONAL_GUARDIAN_PREFIX) && key !== OPTIONAL_GUARDIAN_CACHE) ||
+            (key.startsWith(OPTIONAL_ICON_PREFIX) && key !== OPTIONAL_ICON_CACHE)
           ).map((key) => caches.delete(key))
         )
       )
@@ -132,6 +137,18 @@ async function handleOptionalGuardian(request) {
   const cached = await cache.match(request);
   if (cached) return cached;
   // The portrait URL is stable, so bypass any HTTP-cached copy when populating a new cache version.
+  const response = await fetch(request, { cache: 'reload' });
+  if (response.ok && response.headers.get('content-type')?.startsWith('image/')) {
+    try { await cache.put(request, response.clone()); } catch { /* display even if caching fails */ }
+  }
+  return response;
+}
+
+async function handleOptionalIcon(request) {
+  // Only a chosen non-default App icon requests this; keep it available offline across app-shell updates.
+  const cache = await caches.open(OPTIONAL_ICON_CACHE);
+  const cached = await cache.match(request);
+  if (cached) return cached;
   const response = await fetch(request, { cache: 'reload' });
   if (response.ok && response.headers.get('content-type')?.startsWith('image/')) {
     try { await cache.put(request, response.clone()); } catch { /* display even if caching fails */ }
@@ -223,7 +240,15 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(handleNavigation(req));
     return;
   }
-  event.respondWith(url.pathname === CHEN_GUARDIAN_URL && !url.search ? handleOptionalGuardian(req) : handleAsset(req));
+  if (url.pathname === CHEN_GUARDIAN_URL && !url.search) {
+    event.respondWith(handleOptionalGuardian(req));
+    return;
+  }
+  if (OPTIONAL_ICON_PATH_RE.test(url.pathname) && !url.search) {
+    event.respondWith(handleOptionalIcon(req));
+    return;
+  }
+  event.respondWith(handleAsset(req));
 });
 
 /*

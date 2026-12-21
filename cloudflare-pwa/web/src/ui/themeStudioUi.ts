@@ -17,6 +17,7 @@ import { THEME_OPTIONS, readTheme, writeTheme } from './themeLogic';
 import {
   STICKER_PACK_KEY, THEME_PACK_BAR_COLORS, THEME_PACK_IDS, THEME_PACK_KEY, THEME_PACKS, readStickerPack, readThemePack, writeAppearanceValue,
 } from './themePackLogic';
+import { isLaunchSplashEnabled, setLaunchSplashEnabled } from './launchSplash';
 
 function addButton(parent: HTMLElement, label: string, action: () => void): HTMLButtonElement {
   const button = document.createElement('button');
@@ -136,6 +137,9 @@ function renderAppIconPicker(region: HTMLElement): void {
     const card = addButton(grid, '', () => {
       writeAppIcon(icon);
       applyAppIcon(document, icon);
+      if (icon !== 'classic' && typeof fetch === 'function') {
+        void fetch(appIconAssets(icon).icon192).catch(() => undefined);
+      }
       sync();
       showToast(`已選擇「${APP_ICONS[icon].name}」圖示，重新加入主畫面後生效`, 'success');
     });
@@ -210,6 +214,24 @@ export function renderThemeStudio(region: HTMLElement): void {
     return { id, button };
   });
   region.appendChild(mode);
+
+  const splashToggle = document.createElement('label');
+  splashToggle.className = 'theme-switch';
+  const splashCheckbox = document.createElement('input');
+  splashCheckbox.type = 'checkbox';
+  splashCheckbox.id = 'launchSplashToggle';
+  splashCheckbox.checked = isLaunchSplashEnabled();
+  splashCheckbox.addEventListener('change', () => {
+    setLaunchSplashEnabled(splashCheckbox.checked);
+  });
+  splashToggle.appendChild(splashCheckbox);
+  splashToggle.appendChild(document.createTextNode('開啟 App 時播放開場動畫'));
+  region.appendChild(splashToggle);
+  const splashHint = document.createElement('p');
+  splashHint.className = 'muted';
+  splashHint.style.marginTop = '-4px';
+  splashHint.textContent = '下次開啟 App 時生效';
+  region.appendChild(splashHint);
 
   heading(region, '個人主題包');
   const cards = document.createElement('div');

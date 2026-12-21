@@ -101,6 +101,8 @@ import {
   UNLOCKED_ACTIVITY_WRITE_THROTTLE_MS,
   writeUnlockedActivity,
 } from './ui/lockGrace';
+import { initLaunchSplash, markLaunchReady } from './ui/launchSplash';
+import { appIconAssets, readAppIcon } from './ui/appIconLogic';
 import { initAiHomeEntry, initAiQuickEntry, isAiQuickEntryReady, maybeRefreshAiStatus, openAiQuickEntry } from './ui/aiUi';
 import {
   clearPendingQuickAction,
@@ -326,6 +328,8 @@ function concealAppWhileOverlayOpen(): void {
     'toast',
     'loadingBar',
     'swUpdateBanner',
+    // Pkg LS1: keep launch splash interactive so tap-to-skip still works while lock screen opens behind it
+    'launchSplash',
     // Pkg I1: database conversion prompts carry no financial data and must stay usable
     DB_UPGRADE_BANNER_ID,
     DB_OPEN_BLOCKED_ID,
@@ -356,6 +360,7 @@ function concealAppWhileOverlayOpen(): void {
 }
 
 async function bootstrap(): Promise<void> {
+  initLaunchSplash();
   bindDeferredUiRecovery(() => {
     showUpdateBanner(null, 'chunk');
     void navigator.serviceWorker?.getRegistration().then((registration) => {
@@ -757,6 +762,11 @@ async function bootstrap(): Promise<void> {
     } else {
       openLockScreen(ctx, '');
     }
+  }
+  markLaunchReady();
+  const chosenAppIcon = readAppIcon();
+  if (chosenAppIcon !== 'classic' && navigator.onLine !== false && typeof fetch === 'function') {
+    void fetch(appIconAssets(chosenAppIcon).icon192).catch(() => undefined);
   }
 
   // 申請瀏覽器持久化儲存（降低 iOS 清理機率）

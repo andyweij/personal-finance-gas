@@ -67,4 +67,79 @@
     set('faviconSvgLink', 'href', dir + '/icon-192.png');
     set('faviconSvgLink', 'type', 'image/png');
   }
+  // Pkg LS1: launch splash palette (from theme.zip), off switch, and one-shot MutationObserver image loader
+  var launchOff = false;
+  try {
+    launchOff = localStorage.getItem('finance_launch_splash') === '0';
+  } catch (e) {
+    /* blocked storage: default to enabled */
+  }
+  if (launchOff) {
+    root.setAttribute('data-launch-splash', 'off');
+  } else {
+    root.setAttribute('data-launching', '');
+  }
+  var isDark = fixed
+    ? theme === 'dark'
+    : Boolean(typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  var launchPalettes = {
+    classic: isDark
+      ? { bg: '#1F1E1C', ink: '#F3F1EA', sub: '#A29F96', seal: '#DE8565' }
+      : { bg: '#F8F4E8', ink: '#282624', sub: '#76746D', seal: '#C6613F' },
+    pug: isDark
+      ? { bg: '#1E1813', ink: '#F5ECE2', sub: '#B8A695', seal: '#E5A24A', soft: '#B08458' }
+      : { bg: '#F8EFE5', ink: '#3B2C20', sub: '#7B6654', seal: '#C9822B', soft: '#D8A878' },
+    shiba: isDark
+      ? { bg: '#1F1518', ink: '#FCECEF', sub: '#C4A2AA', seal: '#EE8A63', soft: '#BD7E76' }
+      : { bg: '#FFF0F3', ink: '#3D2429', sub: '#825F67', seal: '#D96B43', soft: '#E8A298' },
+    chen: { bg: '#080F17', ink: '#F3F1EA', sub: '#D5D0C3', seal: '#DE8565' },
+  };
+  var lp = launchPalettes[pack];
+  if (root.style && typeof root.style.setProperty === 'function') {
+    root.style.setProperty('--launch-bg', lp.bg);
+    root.style.setProperty('--launch-ink', lp.ink);
+    root.style.setProperty('--launch-sub', lp.sub);
+    root.style.setProperty('--launch-seal', lp.seal);
+    if (lp.soft) root.style.setProperty('--launch-soft', lp.soft);
+  }
+
+  if (!launchOff && pack !== 'classic' && typeof MutationObserver === 'function') {
+    try {
+      var fallbackIcon = '/icons/icon-192.png';
+      var bindSplashImages = function () {
+        var selector = '[data-splash-pack="' + pack + '"] img[data-splash-src]:not([data-splash-bound])';
+        var imgs = document.querySelectorAll(selector);
+        for (var j = 0; j < imgs.length; j++) {
+          (function (img) {
+            img.setAttribute('data-splash-bound', '1');
+            var targetSrc = img.getAttribute('data-splash-src');
+            if (!targetSrc) return;
+            var useFallback = img.getAttribute('data-splash-fallback') === '1';
+            img.addEventListener('error', function () {
+              if (useFallback && img.getAttribute('src') !== fallbackIcon) {
+                img.src = fallbackIcon;
+              }
+            }, { once: true });
+            img.src = targetSrc;
+          })(imgs[j]);
+        }
+      };
+      var splashObserver = new MutationObserver(function () {
+        bindSplashImages();
+        var splash = document.getElementById('launchSplash');
+        // Wait until #launchSplash finishes parsing (i.e. #themeBgLayer follows it) before disconnecting
+        if (splash && splash.nextElementSibling) {
+          splashObserver.disconnect();
+        }
+      });
+      splashObserver.observe(root, { childList: true, subtree: true });
+      bindSplashImages();
+      document.addEventListener('DOMContentLoaded', function () {
+        bindSplashImages();
+        splashObserver.disconnect();
+      }, { once: true });
+    } catch (e) {
+      /* splash still plays and obeys CSS cap without images */
+    }
+  }
 })();

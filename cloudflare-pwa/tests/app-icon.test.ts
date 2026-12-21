@@ -93,8 +93,8 @@ describe('App 圖示', () => {
         expect(readFileSync(file).subarray(1, 4).toString()).toBe('PNG');
       }
       const manifest = JSON.parse(readFileSync(new URL(APP_ICONS[icon].manifest.slice(1), publicDir), 'utf8'));
-      const { icons, ...rest } = manifest;
-      const { icons: _baseIcons, ...baseRest } = base;
+      const { icons, background_color: _bg, ...rest } = manifest;
+      const { icons: _baseIcons, background_color: _baseBg, ...baseRest } = base;
       expect(rest).toEqual(baseRest);
       if (icon !== 'classic') {
         expect(icons.map((i: { src: string }) => i.src)).toEqual(expect.arrayContaining([assets.icon192, assets.icon512]));
