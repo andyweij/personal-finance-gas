@@ -31,9 +31,9 @@ PWA 從主畫面點開時，系統會先顯示自己的啟動畫面：Android �
 - 每次**冷啟動**（App 被關閉、從多工畫面滑掉、被系統回收後再打開）都播放一次開場動畫。
 - 從背景切回 App（App 沒有被關閉）**不**播放。
 - 動畫最長不超過固定上限；App 準備好且動畫已達最短時間就結束，不讓使用者為了看動畫而等。
-- 點一下開場畫面可以立即跳過。
+- 點一下開場畫面，或按 Enter／Space／Esc，可以立即跳過。
 - 系統開啟「減少動態效果」時，不播放動畫，只做短暫淡出。
-- JS 載入失敗或 `bootstrap()` 卡住時，開場畫面也一定會自己消失，不會擋住畫面（§3.4 保險機制）。
+- 開場畫面出現後最多 `MAX_MS`（含淡出）就一定不再擋住操作；這個上限由 CSS 單獨保證，JS 載入很慢、失敗或 `bootstrap()` 卡住時也一樣（§3.4）。
 - 結束後接到正確的畫面：主畫面、鎖定畫面或登入畫面，中間不閃爍。
 - 提供一個固定的「動畫插槽」與素材規範（§5），之後換動畫內容只要改插槽，不用動播放機制。
 
@@ -50,7 +50,7 @@ PWA 從主畫面點開時，系統會先顯示自己的啟動畫面：Android �
 | 比較面向 | **方案 A：`index.html` 裡的靜態 HTML＋CSS（採用）** | 方案 B：等主程式（`main.ts`）載入後再用 JS 建立 |
 | :--- | :--- | :--- |
 | 出現時間 | 第一次繪製就出現，跟系統啟動畫面無縫接上 | 要等 JS 下載、解析、執行，中間會先看到空白版面 |
-| JS 失敗時 | 靠 CSS 保險機制自己消失 | 不會出現，也不會卡住 |
+| JS 失敗時 | 靠 CSS 上限自己消失（§3.4） | 不會出現，也不會卡住 |
 | CSP | `style-src 'unsafe-inline'` 允許 inline style；**不能用 inline script**（`script-src 'self'`） | 沒有限制 |
 
 **結論**：採用方案 A。開場畫面的 HTML 與 CSS 直接寫在 `index.html`；結束的時間點由主程式通知。
@@ -73,29 +73,33 @@ PWA 從主畫面點開時，系統會先顯示自己的啟動畫面：Android �
 ### 3.1 時間參數（集中在 `web/src/ui/launchSplash.ts`）
 
 ```ts
-/** 動畫至少播這麼久（毫秒），避免一閃即逝；App 比這更早準備好時，等到這個時間 */
+/** 動畫至少播這麼久（毫秒），避免一閃即逝；App 比這更早準備好時，等到這個時間才開始淡出 */
 export const LAUNCH_SPLASH_MIN_MS = 600;
-/** 動畫最多播這麼久（毫秒）；超過就結束，不管動畫有沒有播完 */
+/** 開場畫面最多擋住操作這麼久（毫秒）：到這個時間點一定已經淡出完畢、不再攔截點擊（含淡出時間） */
 export const LAUNCH_SPLASH_MAX_MS = 1600;
 /** 淡出時間（毫秒） */
 export const LAUNCH_SPLASH_FADE_MS = 220;
-/** CSS 保險機制：JS 完全沒有通知時，這麼久後開場畫面自己淡出（毫秒） */
-export const LAUNCH_SPLASH_FAILSAFE_MS = 4000;
+/** 最晚開始淡出的時間點（毫秒）＝ MAX_MS − FADE_MS */
+export const LAUNCH_SPLASH_LATEST_FADE_START_MS = LAUNCH_SPLASH_MAX_MS - LAUNCH_SPLASH_FADE_MS; // 1380
 ```
 
-- 這四個數字是**機制的上下限**，不是動畫的長度。動畫內容的實際長度由使用者決定，但必須在 `MIN_MS` 到 `MAX_MS` 之間播完重點（§5）。
-- 如果正式動畫需要不同的上下限，只改這裡和 §3.4 的 CSS 數值，兩邊要一致（測試會檢查，§7.1）。
+- 這些數字是**機制的上下限**，不是動畫的長度。動畫內容的實際長度由使用者決定，依正式動畫調整（§8 第 4 項）。
+- 改數值時，§3.4 的 CSS 數值要一起改，兩邊要一致（測試會檢查，§7.1）。
+
+**計時起點與兩個時間點（規格、版本說明、驗收一律用這個定義）**：
+
+- **計時起點**：開場畫面第一次出現在畫面上。CSS 動畫的時間軸從這一刻開始；JS 端用 `performance.now()`（從頁面開始載入算起，一定不晚於開場畫面出現），所以 JS 判斷的時間點只會比 CSS 早，不會晚。
+- **開始淡出**：最早在 `MIN_MS`，最晚在 `LATEST_FADE_START_MS`（1380ms）。
+- **不再擋住操作**：淡出結束的那一刻，開場畫面 `visibility: hidden`、`pointer-events: none`。**最晚在 `MAX_MS`（1600ms）**，而且這個上限由 CSS 單獨保證（§3.4），不管 JS 有沒有載入、`bootstrap()` 有沒有卡住。
 
 ### 3.2 結束條件
 
 開場畫面在下列**任一**條件成立時開始淡出：
 
-1. **App 準備好**，而且從頁面開始載入算起已經過了 `MIN_MS`。
-2. 從頁面開始載入算起已經過了 `MAX_MS`（不管 App 有沒有準備好）。
-3. 使用者點一下開場畫面（或按任何鍵）。
+1. **App 準備好**，而且已經過了 `MIN_MS`。
+2. 已經到了 `LATEST_FADE_START_MS`（不管 App 有沒有準備好）。這一條由 CSS 執行（§3.4），JS 不需要另設計時器。
+3. 使用者點一下開場畫面，或按 Enter／Space／Esc（§3.6）。
 4. 需要使用者處理的系統提示出現（§3.5）。
-
-「頁面開始載入」用 `performance.timeOrigin`／`performance.now()` 計算，不是 `bootstrap()` 開始的時間，這樣 JS 下載慢時動畫不會被拉長。
 
 「App 準備好」的定義：`bootstrap()` 執行完 `initCurrentEngine()`、第一次 `ctx.renderAll()`，以及冷啟動上鎖判斷（`openLockScreen` 或 `canSkipColdStartLock`）之後。也就是目前 `main.ts` 中
 
@@ -118,55 +122,85 @@ export const LAUNCH_SPLASH_FAILSAFE_MS = 4000;
 export function markLaunchReady(): void;
 /** 立即開始淡出（§3.2 條件 3、4）；重複呼叫無害 */
 export function dismissLaunchSplash(reason: 'skip' | 'prompt'): void;
-/** bootstrap() 一開始呼叫：綁定點擊跳過、設定 MAX_MS 計時器 */
+/** bootstrap() 一開始呼叫：綁定跳過（§3.6）、檢查佔位圖示（§4.3）；已超過 MAX_MS 時直接移除 */
 export function initLaunchSplash(): void;
 ```
 
 - 找不到 `#launchSplash`（已移除，或在測試環境）時，三個函式都直接返回。
-- 淡出：加上 `.launch-splash--leaving`（CSS `opacity` 轉場 `FADE_MS`），`transitionend` 或 `FADE_MS + 100ms` 後（取先到者）從 DOM 移除整個 `#launchSplash`，並清掉計時器。
-- 計算「何時可以結束」的邏輯抽成純函式，方便單元測試：
+- `initLaunchSplash()` 執行時若 `performance.now() >= MAX_MS`（JS 載入很慢，CSS 已經讓開場畫面消失），直接從 DOM 移除 `#launchSplash`、移除 `data-launching`，不綁任何監聽器。
+- 淡出：加上 `.launch-splash--leaving`。這個 class 會**停用 §3.4 的 CSS 上限動畫**（`animation: none`）並改用 `opacity` 轉場 `FADE_MS`，同時 `pointer-events: none`。`transitionend` 或 `FADE_MS` 計時器到期時（取先到者）從 DOM 移除整個 `#launchSplash`，並清掉計時器與監聽器。
+- 計算「何時可以開始淡出」的邏輯抽成純函式，方便單元測試：
   ```ts
-  /** 回傳還要等幾毫秒才能開始淡出；0 表示現在就可以 */
-  export function launchSplashDelay(now: number, readyAt: number | null, opts?: { min?: number; max?: number }): number;
+  /** 回傳還要等幾毫秒才能開始淡出；0 表示現在就可以；null 表示還沒準備好，交給 CSS 上限處理 */
+  export function launchSplashDelay(now: number, readyAt: number | null, opts?: { min?: number; latest?: number }): number | null;
   ```
-  - `readyAt === null`（還沒準備好）→ `max(0, MAX_MS - now)`
-  - `readyAt !== null` → `max(0, min(MAX_MS, max(MIN_MS, readyAt)) - now)`
+  - `readyAt === null`（還沒準備好）→ `null`
+  - `readyAt !== null` → `max(0, min(LATEST_FADE_START_MS, max(MIN_MS, readyAt)) - now)`
 - 移除後 `document.documentElement` 移除 `data-launching` 屬性（§4.1）。
 
-### 3.4 CSS 保險機制（JS 失敗時）
+### 3.4 CSS 上限（不依賴 JS）
 
-主程式載入失敗、或 `bootstrap()` 卡在某個 `await` 時，開場畫面必須自己消失。只用 CSS 達成，不依賴任何 JS：
+開場畫面「最多擋住操作 `MAX_MS`」由 CSS 單獨保證。主程式載入很慢、回傳 404、或 `bootstrap()` 卡在某個 `await` 時，開場畫面都會照時間消失：
 
 ```css
-#launchSplash {
-  animation: launch-splash-failsafe 220ms ease 4000ms forwards; /* FAILSAFE_MS、FADE_MS */
+.launch-splash {
+  /* LATEST_FADE_START_MS 開始、FADE_MS 內淡出；結束時不再顯示也不攔截點擊 */
+  animation: launch-splash-cap 220ms ease 1380ms forwards;
 }
-@keyframes launch-splash-failsafe {
+@keyframes launch-splash-cap {
   to { opacity: 0; visibility: hidden; pointer-events: none; }
+}
+.launch-splash--leaving {
+  animation: none;
+  opacity: 0;
+  transition: opacity 220ms ease;
+  pointer-events: none;
 }
 ```
 
-- 數值必須與 §3.1 的 `LAUNCH_SPLASH_FAILSAFE_MS`、`LAUNCH_SPLASH_FADE_MS` 一致。
-- 正常情況下 JS 會在 `MAX_MS`（1600ms）前移除元素，這段動畫永遠不會發生。
+- `220ms`、`1380ms` 必須分別等於 `LAUNCH_SPLASH_FADE_MS`、`LAUNCH_SPLASH_LATEST_FADE_START_MS`。
+- `animation-fill-mode` 只用 `forwards`（不用 `both`），延遲期間不影響 `opacity`，JS 加上 `.launch-splash--leaving` 時才能正常轉場。
+- 取代先前的「4 秒保險機制」：CSS 上限就是保險機制，不再另外設定更長的時間。
+- 已在 Chromium 以最小重現確認：不加任何 JS 時，1000ms 點擊被攔截；淡出開始後（約 1500ms）點擊已能到達底下的按鈕；1650ms 時 `visibility: hidden`。加上 `.launch-splash--leaving` 時，即使同時有 `body.app-concealed`（已排除 `#launchSplash`），也能從 `opacity: 1` 正常轉場到 0。
 
 ### 3.5 需要使用者處理的提示
 
 `initCurrentEngine()` 可能停在需要使用者操作的提示（`DB_UPGRADE_BANNER_ID`、`DB_OPEN_BLOCKED_ID`、`DB_OPEN_ERROR_ID`，見 `concealAppWhileOverlayOpen`），此時不會走到 `markLaunchReady()`。
 
 - 這些提示的 `z-index` 是 `10000`、`10001`，開場畫面用 `9500`（§4.2），提示本來就會蓋在開場畫面上面，使用者看得到也點得到。
-- 另外在顯示這些提示的地方呼叫 `dismissLaunchSplash('prompt')`，讓開場畫面立即淡出，不用等 `MAX_MS`。
+- 另外在顯示這些提示的地方呼叫 `dismissLaunchSplash('prompt')`，讓開場畫面立即淡出。
 - 更新提示 `#swUpdateBanner`（`z-index: 9000`）在開場畫面下面，開場結束後才看得到，這是可接受的。
 
 ### 3.6 跳過
 
-- 在 `#launchSplash` 上綁 `pointerdown`（不是 `click`，反應更快），以及 `keydown`，呼叫 `dismissLaunchSplash('skip')`。
-- 跳過的那一下**不能**穿透到底下的元素：`pointerdown` 呼叫 `preventDefault()`；開場畫面在淡出期間仍然 `pointer-events: auto`，直到從 DOM 移除。
+**點擊**：
+
+- 在 `#launchSplash` 上綁 `pointerdown`（不是 `click`，反應更快），呼叫 `dismissLaunchSplash('skip')`，並 `preventDefault()`。
+- 淡出期間開場畫面是 `pointer-events: none`（§3.4），所以同一次點擊的 `click` 可能落到底下的元素。為了不穿透：跳過時在 `document` 的**捕獲階段**註冊一次性的 `click` 監聽器，呼叫 `preventDefault()` 與 `stopPropagation()` 吃掉這一次 `click`；500ms 內沒有 `click` 就自動解除。
+
+**鍵盤**：
+
+- 開場期間焦點在 `<body>`，綁在 `#launchSplash` 上的 `keydown` 收不到事件。改成在 `initLaunchSplash()` 時於 `document` 的**捕獲階段**註冊 `keydown`。
+- 只處理 Enter、Space、Esc：呼叫 `dismissLaunchSplash('skip')`，並 `preventDefault()`、`stopPropagation()`，避免觸發底層的快捷鍵。其他按鍵不處理、照常傳遞。
+- 事件目標在資料庫提示（`#dbUpgradeBanner`、`#dbOpenBlockedNotice`、`#dbOpenError`）裡時不攔截。
+- 開場畫面移除時一併解除這個監聽器。
+
+**其他**：
+
 - 跳過只是提早淡出，不會讓 App 更早準備好；如果背後還是半成品，使用者會看到半成品，這是使用者自己的選擇。
 
 ### 3.7 減少動態效果
 
-- `@media (prefers-reduced-motion: reduce)` 時，插槽內的動畫一律不播放（`animation: none`、`transition: none`，插槽內容停在最後一格或靜態圖），開場畫面仍然存在，只做淡出。
-- 這條規則寫在 §4.2 的基本 CSS 裡，不依賴動畫內容自己處理，避免日後換動畫時漏掉。
+- `@media (prefers-reduced-motion: reduce)` 時，插槽內的 CSS 動畫與轉場一律停用（`animation: none`、`transition: none`），開場畫面仍然存在，只做淡出。這條規則寫在 §4.2 的基本 CSS 裡，不依賴動畫內容自己處理。
+- CSS 規則**停不了**動態圖片（APNG、動態 WebP、GIF）與 SVG SMIL（`<animate>` 等）。所以 §5 規定：
+  - 動態圖片必須同時提供靜態版本，用 `<picture>` 在減少動態效果時改載靜態版：
+    ```html
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="/launch/still.png" />
+      <img src="/launch/anim.webp" alt="" />
+    </picture>
+    ```
+  - 禁止使用 SVG SMIL；SVG 動畫一律用 CSS `@keyframes`，才會被上面的規則停住。
 
 ### 3.8 開關設定（「外觀與個人主題」）
 
@@ -198,7 +232,11 @@ export function initLaunchSplash(): void;
 
 - `aria-hidden="true"`：開場畫面只是裝飾，螢幕閱讀器直接讀背後的畫面。
 - `theme-init.js` 最後加一行 `root.setAttribute('data-launching', '')`，`launchSplash.ts` 移除開場畫面時一起移除。用途：開場期間需要暫停的其他動畫（例如寵物登場）可以用 `:root[data-launching]` 選擇器延後，不用改 JS。本期只加屬性，不強制其他元件使用。
-- `concealAppWhileOverlayOpen()` 的 `keepVisible` 加入 `'launchSplash'`，避免鎖定畫面打開時被設成 `inert`（雖然它本來就 `aria-hidden`，但 `inert` 會擋掉點擊跳過）。
+- 鎖定畫面或登入畫面打開時，現有機制會把其他元素藏起來，開場畫面也會被藏掉，要兩處都排除：
+  - `main.ts` 的 `concealAppWhileOverlayOpen()`：`keepVisible` 加入 `'launchSplash'`，避免被設成 `inert`（`inert` 會擋掉點擊跳過）。
+  - `styles.css` 的 `body.app-concealed > :not(#authScreen):not(#lockScreen)…` 選擇器加上 `:not(#launchSplash)`。否則冷啟動需要 PIN 時，`openLockScreen` 一加上 `app-concealed`，開場畫面就立刻變成 `visibility: hidden`，直接露出鎖定畫面。
+  - `body.app-backgrounded` 的選擇器**不要**排除開場畫面：App 進入背景時照樣全部隱藏（多工畫面截圖的隱私保護），開場畫面本身沒有財務資料，被藏起來也無妨。
+  - 開場畫面是不透明的全螢幕底色，蓋在主畫面上時不會露出任何金額；淡出時背後若是鎖定畫面，主畫面已被 `app-concealed` 藏起，也不會閃出財務資料。
 
 ### 4.2 基本 CSS（寫在 `index.html` 的 inline `<style>`，不放 `styles.css`）
 
@@ -209,11 +247,12 @@ export function initLaunchSplash(): void;
   position: fixed; inset: 0; z-index: 9500;
   display: flex; align-items: center; justify-content: center;
   background: var(--launch-bg, #F2F2F7);
-  opacity: 1; transition: opacity 220ms ease;
-  /* §3.4 保險機制 */
-  animation: launch-splash-failsafe 220ms ease 4000ms forwards;
+  opacity: 1;
+  /* §3.4 CSS 上限 */
+  animation: launch-splash-cap 220ms ease 1380ms forwards;
 }
-.launch-splash--leaving { opacity: 0; }
+@keyframes launch-splash-cap { to { opacity: 0; visibility: hidden; pointer-events: none; } }
+.launch-splash--leaving { animation: none; opacity: 0; transition: opacity 220ms ease; pointer-events: none; }
 .launch-splash-stage { position: relative; display: flex; flex-direction: column; align-items: center; }
 @media (prefers-reduced-motion: reduce) {
   .launch-splash-stage, .launch-splash-stage * { animation: none !important; transition: none !important; }
@@ -229,11 +268,17 @@ export function initLaunchSplash(): void;
 
 正式動畫內容未定，本期先放下列**靜態**內容，只用來驗證播放機制：
 
-- App 目前使用的圖示（依 `data-app-icon` 選對應的 `/icons/...`，`theme-init.js` 已經會切換 `apple-touch-icon` 的路徑，可沿用同一套對照表），96×96，圓角。
+- App 目前使用的圖示，96×96，圓角。預設是 `/icons/icon-192.png`；選了其他圖示時，`theme-init.js` 依 `data-app-icon` 換成 `/icons/app/<id>/icon-192.png`（沿用它已經有的 `icons` 對照表）。
 - 下方「金流嶼」文字，`font-size: 20px; font-weight: 700`。
 - 不加任何動畫。
 
-佔位內容只能用 HTML、inline style 與 `/icons` 下已存在、已 precache 的圖檔。
+**非預設圖示的離線可用性**：`vite.config.ts` 的 `sw-precache` 刻意排除 `icons/app/`（v2.48.0：選了才下載），而一般資產的執行期快取（`CACHE_VERSION`）在 App 更新時會被清掉。所以不能假設非預設圖示一定離線可用。處理方式：
+
+1. **持久快取**：`sw.js` 比照現有的 `handleOptionalGuardian`，把 `/icons/app/<id>/icon-192.png` 改由一個跨版本保留的快取（例如 `OPTIONAL_ICON_CACHE`，`activate` 時只刪舊的同前綴快取，與 `OPTIONAL_GUARDIAN_PREFIX` 相同做法）處理：有快取就用快取，沒有才連網並存起來。
+2. **選圖示時先存好**：在「外觀與個人主題」選擇非預設 App 圖示時，主動 `fetch` 一次 `/icons/app/<id>/icon-192.png`，讓 SW 存進持久快取；`bootstrap()` 時若目前圖示不是預設、且有網路，也背景 `fetch` 一次（已快取時不會連網）。
+3. **快取未命中時改用預設圖示**：`initLaunchSplash()` 檢查佔位圖示 `<img>`，若 `img.complete && img.naturalWidth === 0`（已經載入失敗），或之後觸發 `error` 事件（用 `addEventListener` 綁定，不能用 inline `onerror`，CSP 不允許），就把 `src` 換成已 precache 的 `/icons/icon-192.png`。
+
+佔位內容只能用 HTML、inline style 與上述圖檔。
 
 ### 4.4 Android 系統啟動畫面的底色（manifest `background_color`）
 
@@ -260,14 +305,14 @@ export function initLaunchSplash(): void;
 
 | 項目 | 規範 |
 | :--- | :--- |
-| 技術 | HTML＋CSS（含 `@keyframes`）、inline SVG、圖片（WebP／APNG／SVG 檔）。**不能用 inline script**（CSP）；需要 JS 控制的動畫要放進 `launchSplash.ts`，並且在 JS 失敗時仍有合理的靜態畫面 |
-| 長度 | 動畫重點必須在 `LAUNCH_SPLASH_MIN_MS`（600ms）內就有畫面，並在 `LAUNCH_SPLASH_MAX_MS`（1600ms）前播完；動畫可能在任何時間點被淡出（App 準備好、跳過），被中斷時不能看起來像壞掉 |
+| 技術 | HTML＋CSS（含 `@keyframes`）、inline SVG、圖片（WebP／APNG／SVG 檔）。**不能用 inline script 或 inline 事件屬性**（CSP）；需要 JS 控制的動畫要放進 `launchSplash.ts`，並且在 JS 失敗時仍有合理的靜態畫面。**禁止 SVG SMIL**（`<animate>`、`<animateTransform>`、`<set>` 等），SVG 動畫一律用 CSS |
+| 長度 | 動畫一出現就要有畫面，重點在 `LAUNCH_SPLASH_LATEST_FADE_START_MS`（1380ms）前播完（之後一定開始淡出）；動畫可能在任何時間點被淡出（App 準備好、跳過），被中斷時不能看起來像壞掉 |
 | 檔案大小 | 插槽用到的所有外部檔案合計建議 ≤ 100KB；inline SVG／CSS 建議 ≤ 15KB（會跟著 `index.html` 每次載入） |
-| 離線 | 外部檔案必須放在 `web/public/` 下，由 `sw-precache` 自動加入 precache；不能引用外部網址 |
+| 離線 | 外部檔案必須放在 `web/public/` 下、且不在 `sw-precache` 的排除規則內（例如不能放在 `icons/app/`、`pet/<skin>/`），才會自動加入 precache；不能引用外部網址。依主題或圖示切換的素材比照 §4.3 的持久快取與預設替代做法 |
 | 第一格 | 動畫的第一格必須在檔案還沒載完時也能顯示（例如 inline SVG 或純 CSS 圖形），不能先出現破圖或空白 |
 | 主題 | 必須在淺色／深色、四種主題配色下都看得清楚；顏色請用 §4.2 的 `--launch-bg` 搭配主題變數，或在 `theme-init.js` 另外設定的 `--launch-*` 變數 |
 | App 圖示 | 若動畫使用 App 圖示，必須依使用者選的圖示（`data-app-icon`）切換 |
-| 減少動態效果 | §3.7 已強制停用插槽內動畫；動畫內容必須確保「停在初始狀態」時仍是一張完整、好看的畫面（例如用 `animation-fill-mode` 或把最終狀態寫成預設樣式） |
+| 減少動態效果 | §3.7 已強制停用插槽內的 CSS 動畫；動畫內容必須確保「停在初始狀態」時仍是一張完整、好看的畫面（例如把最終狀態寫成預設樣式）。**動態圖片（APNG、動態 WebP、GIF）必須另外提供靜態版本**，用 `<picture>` 的 `media="(prefers-reduced-motion: reduce)"` 在減少動態效果時改載靜態版（§3.7）；靜態版同樣要放在 `web/public/` 並列入預快取 |
 | 效能 | 只用 `transform`、`opacity`、`filter` 做動畫；不要動 `width`／`height`／`top`／`left` 等會觸發重排的屬性；不使用大型 `box-shadow`／`backdrop-filter` 動畫 |
 | 無障礙 | 不能有閃爍頻率高於每秒 3 次的效果；不能有文字是唯一的資訊來源（開場畫面整個 `aria-hidden`） |
 
@@ -277,24 +322,26 @@ export function initLaunchSplash(): void;
 | :--- | :--- |
 | `web/index.html` | `<head>` 加入 §4.2 inline `<style>`；`<body>` 最前面加入 §4.1 的 `#launchSplash` 與 §4.3 佔位內容 |
 | `web/public/theme-init.js` | 設定 `--launch-bg`（沿用 `colors` 表，依主題配色與淺色／深色）；加上 `data-launching` 屬性；讀取 `finance_launch_splash`，關閉時加上 `data-launch-splash="off"`（§3.8）；依 `data-app-icon` 設定佔位圖示的 `src` |
-| `web/src/ui/themeStudioUi.ts` | 「外觀與個人主題」加入「開啟 App 時播放開場動畫」開關與「下次開啟 App 時生效」說明（§3.8） |
+| `web/src/ui/themeStudioUi.ts` | 「外觀與個人主題」加入「開啟 App 時播放開場動畫」開關與「下次開啟 App 時生效」說明（§3.8）；選擇非預設 App 圖示時主動 `fetch` 一次 `/icons/app/<id>/icon-192.png`（§4.3） |
+| `web/src/styles.css` | `body.app-concealed > …` 選擇器加上 `:not(#launchSplash)`；`body.app-backgrounded` 不變（§4.1） |
+| `web/public/sw.js` | `/icons/app/<id>/icon-192.png` 改用跨版本保留的持久快取，比照 `handleOptionalGuardian`（§4.3） |
 | `web/public/manifest*.webmanifest`（6 個非 classic 的） | `background_color` 改成 §4.4 的顏色 |
 | `web/src/ui/launchSplash.ts`（新檔） | §3.1 常數、§3.3 的 `initLaunchSplash`／`markLaunchReady`／`dismissLaunchSplash`／`launchSplashDelay` |
-| `web/src/main.ts` | `bootstrap()` 開頭呼叫 `initLaunchSplash()`；冷啟動上鎖判斷之後呼叫 `markLaunchReady()`（§3.2）；`concealAppWhileOverlayOpen` 的 `keepVisible` 加入 `'launchSplash'`（§4.1） |
+| `web/src/main.ts` | `bootstrap()` 開頭呼叫 `initLaunchSplash()`；冷啟動上鎖判斷之後呼叫 `markLaunchReady()`（§3.2）；`concealAppWhileOverlayOpen` 的 `keepVisible` 加入 `'launchSplash'`（§4.1）；目前圖示不是預設且有網路時，背景 `fetch` 一次該圖示（§4.3） |
 | `web/src/ui/dbUpgradeUi.ts` | `showDbClosedByUpgradeBanner()`、`setDbOpenBlockedNotice(true)`、`promptDbOpenFailure()` 顯示提示時呼叫 `dismissLaunchSplash('prompt')`（§3.5） |
 | `tests/launch-splash.test.ts`（新檔） | §7.1 |
 | `tests/e2e/pwa-offline.e2e.mjs`、`tests/e2e/ui-variants.e2e.mjs` | §7.2：開頁後等開場畫面移除再操作；新增開場畫面的檢查 |
 | `web/src/ui/helpGuideUi.ts` | 在外觀／個人主題相關段落補上：「開啟 App 時會播放開場動畫，點一下可以跳過；可在『外觀與個人主題』關閉。Android 開啟時最先出現的底色跟安裝時選的 App 圖示有關，深色模式下會先看到淺色再轉深色」 |
 | 版本號（一起改） | `package.json` `version` → `2.76.0`；`web/src/version.ts` 的 `APP_VERSION` fallback → `'2.76.0'`；`VERSION_HIGHLIGHTS` 最前面新增一筆（§6.1）；`docs/DATABASE_SCHEMA.md` 標頭版本 → `v2.76.0`（`DB_SCHEMA_VERSION` 不變，仍是 `0043`） |
 
-不需要修改：`worker/`、`migrations/`、`syncEngine.ts`、`localDb.ts`、`featureEntries.ts`（沒有新入口，也沒有設定項）、`vite.config.ts`（`web/public/` 下的新檔案會自動 precache）。
+不需要修改：`worker/`、`migrations/`、`syncEngine.ts`、`localDb.ts`、`featureEntries.ts`（沒有新入口，也沒有設定項）、`vite.config.ts`（`web/public/` 下的新檔案會自動 precache；`icons/app/` 維持排除，改用 §4.3 的持久快取）。
 
 ### 6.1 版本說明文字（`VERSION_HIGHLIGHTS`）
 
 動畫內容尚未決定，先用中性的描述；放入正式動畫時再改寫：
 
 ```
-'v2.76.0：新增開啟 App 的開場畫面（Pkg LS1）。從主畫面打開 App、或把 App 滑掉後再打開時，會先顯示開場畫面，App 準備好後自動淡出，接到主畫面或鎖定畫面；最長不超過 1.6 秒，點一下可以立即跳過。從背景切回 App 時不會出現；系統開啟「減少動態效果」時只淡出、不播動畫；不想看可以在「外觀與個人主題」關閉。Android 開啟 App 時最先出現的底色改成跟 App 圖示的主題一致。經典版與簡潔版都適用。不需要資料庫遷移。',
+'v2.76.0：新增開啟 App 的開場畫面（Pkg LS1）。從主畫面打開 App、或把 App 滑掉後再打開時，會先顯示開場畫面，App 準備好後自動淡出，接到主畫面或鎖定畫面；開場畫面出現後最多 1.6 秒（含淡出）就一定讓開、不再擋住操作，點一下或按 Enter／空白鍵／Esc 可以立即跳過。從背景切回 App 時不會出現；系統開啟「減少動態效果」時只淡出、不播動畫；不想看可以在「外觀與個人主題」關閉。Android 開啟 App 時最先出現的底色改成跟 App 圖示的主題一致。經典版與簡潔版都適用。不需要資料庫遷移。',
 ```
 
 ## 7. 測試
@@ -303,18 +350,20 @@ export function initLaunchSplash(): void;
 
 `launchSplashDelay`（純函式）：
 
-1. 還沒準備好、`now = 0` → `MAX_MS`。
-2. 還沒準備好、`now = MAX_MS + 10` → `0`。
-3. `readyAt = 200`、`now = 200` → `MIN_MS - 200`（等到最短時間）。
-4. `readyAt = 900`、`now = 900` → `0`（超過最短時間，立即結束）。
-5. `readyAt = 3000`（比 `MAX_MS` 晚）、`now = 3000` → `0`。
+1. 還沒準備好（`readyAt = null`）→ `null`（交給 CSS 上限）。
+2. `readyAt = 200`、`now = 200` → `MIN_MS - 200`（等到最短時間）。
+3. `readyAt = 900`、`now = 900` → `0`（超過最短時間，立即開始淡出）。
+4. `readyAt = 3000`（比 `LATEST_FADE_START_MS` 晚）、`now = 3000` → `0`。
+5. `readyAt = 1000`、`now = 1000`，`opts.latest = 800` → `0`（不會晚於最晚開始淡出的時間點）。
 
 常數一致性：
 
-6. 讀取 `web/index.html` 原始碼，確認 inline `<style>` 裡保險動畫的延遲等於 `LAUNCH_SPLASH_FAILSAFE_MS`、時間等於 `LAUNCH_SPLASH_FADE_MS`，且 `.launch-splash` 的 `transition` 時間等於 `LAUNCH_SPLASH_FADE_MS`。
-7. `LAUNCH_SPLASH_MIN_MS < LAUNCH_SPLASH_MAX_MS < LAUNCH_SPLASH_FAILSAFE_MS`。
-7a. 每個 `manifest*.webmanifest` 的 `background_color` 等於 `theme-init.js` 的 `colors` 表裡、該 manifest 對應圖示所屬主題的 light 顏色（§4.4）。
-8. `#launchSplash` 是 `<body>` 的第一個元素子節點，且有 `aria-hidden="true"`；`index.html` 裡沒有 inline `<script>`（CSP）。
+6. 讀取 `web/index.html` 原始碼，確認 inline `<style>` 裡 `launch-splash-cap` 動畫的延遲等於 `LAUNCH_SPLASH_LATEST_FADE_START_MS`、時間等於 `LAUNCH_SPLASH_FADE_MS`，`.launch-splash--leaving` 的 `transition` 時間等於 `LAUNCH_SPLASH_FADE_MS`，且 `.launch-splash--leaving` 有 `animation: none`。
+7. `LAUNCH_SPLASH_MIN_MS < LAUNCH_SPLASH_LATEST_FADE_START_MS`，且 `LAUNCH_SPLASH_LATEST_FADE_START_MS + LAUNCH_SPLASH_FADE_MS === LAUNCH_SPLASH_MAX_MS`。
+8. 每個 `manifest*.webmanifest` 的 `background_color` 等於 `theme-init.js` 的 `colors` 表裡、該 manifest 對應圖示所屬主題的 light 顏色（§4.4）。
+9. `#launchSplash` 是 `<body>` 的第一個元素子節點，且有 `aria-hidden="true"`；`index.html` 裡沒有 inline `<script>` 與 inline 事件屬性（`on*=`）（CSP）。
+10. 讀取 `web/src/styles.css`，`body.app-concealed > …` 選擇器含 `:not(#launchSplash)`，`body.app-backgrounded > …` 選擇器**不含**（§4.1）。
+11. 插槽內容（`#launchSplashStage` 的 HTML）沒有 SVG SMIL 元素（`<animate`、`<animateTransform`、`<animateMotion`、`<set`）；每個 `<img>` 若指向 `.apng`／`.gif`／`.webp` 動態圖，必須包在有 `media="(prefers-reduced-motion: reduce)"` `<source>` 的 `<picture>` 裡（§3.7、§5）。
 
 DOM 行為（淡出、移除、重複呼叫、找不到元素時不丟錯）：專案目前沒有 `happy-dom`／`jsdom`，**不要為此新增套件**，改由 §7.2 的 e2e 涵蓋。
 
@@ -331,14 +380,18 @@ await page.waitForFunction(() => !document.getElementById('launchSplash'), null,
 **新增檢查**（簡潔版與經典版各一次）：
 
 1. 開頁後立刻檢查：`#launchSplash` 存在、在畫面最上層（`document.elementFromPoint(中心點)` 是開場畫面或其子元素）。
-2. 開頁後 2 秒內 `#launchSplash` 被移除，且 `data-launching` 屬性被移除。
-3. 跳過：開頁後立刻 `page.mouse.click(中心點)`，300ms 內開始淡出（有 `.launch-splash--leaving` 或已移除），而且這一下沒有觸發底下元素（例如底下剛好是某個按鈕時，它的 click 沒有發生）。
-4. 從背景切回不重播：`page.evaluate` 觸發 `visibilitychange`（hidden → visible）與 `pageshow`（`persisted: true`），`#launchSplash` 仍然不存在。
-5. 減少動態效果：`page.emulateMedia({ reducedMotion: 'reduce' })` 後重新載入，`#launchSplashStage` 內所有元素的 `getComputedStyle().animationName` 都是 `none`，開場畫面仍會在 2 秒內移除。
-6. 有設定 PIN 時：重新載入後開場畫面移除時，`#lockScreen.open` 已經存在（淡出後直接看到鎖定畫面，不會先閃主畫面）。
-7. 保險機制：用 `page.route` 讓主程式 JS 回傳 404，重新載入，5 秒內 `#launchSplash` 的 `getComputedStyle().visibility === 'hidden'`。
-8. 主題：分別在深色模式、`pug` 主題配色下載入，`#launchSplash` 的背景色等於 `theme-init.js` `colors` 表中對應的顏色。
-9. 開關：在「外觀與個人主題」關閉開場動畫，`localStorage['finance_launch_splash'] === '0'`；重新載入後第一次繪製就看不到開場畫面（`#launchSplash` 已移除，或 `getComputedStyle().display === 'none'`），且頁面可以立即點擊；再打開開關、重新載入，開場畫面恢復。
+2. 開頁後 `MAX_MS + 200ms` 內 `#launchSplash` 被移除，且 `data-launching` 屬性被移除。
+3. 點擊跳過：開頁後立刻 `page.mouse.click(中心點)`，300ms 內開始淡出（有 `.launch-splash--leaving` 或已移除），而且這一下沒有觸發底下元素：在中心點底下放一個測試用按鈕（或用剛好在中心的既有按鈕），記錄它的 `click` 次數，必須是 0。
+4. 鍵盤跳過：開頁後立刻分別按 Enter、Space、Esc（各重新載入一次），300ms 內開始淡出；同時在 `document` 冒泡階段記錄 `keydown`，這三個鍵都不能傳到底層（記錄為 0）。按其他鍵（例如 `a`）不會跳過。
+5. 從背景切回不重播：`page.evaluate` 觸發 `visibilitychange`（hidden → visible）與 `pageshow`（`persisted: true`），`#launchSplash` 仍然不存在。
+6. 減少動態效果：`page.emulateMedia({ reducedMotion: 'reduce' })` 後重新載入，`#launchSplashStage` 內所有元素的 `getComputedStyle().animationName` 都是 `none`；且插槽內每個 `<img>` 的 `currentSrc` 都是靜態版本（不是動態圖），沒有 SVG SMIL 元素。開場畫面仍會在 `MAX_MS + 200ms` 內移除。
+7. **需要 PIN 的冷啟動**：設定 PIN 後重新載入。開場畫面淡出前，`#launchSplash` 的 `visibility` 一直是 `visible`、`elementFromPoint(中心點)` 一直是開場畫面（不會被 `app-concealed` 提前藏掉）；移除後 `#lockScreen.open` 已存在，且主畫面元素（例如 `#tab-home`）的 `visibility` 是 `hidden`（不閃出財務資料）。
+8. **仍在解鎖寬限期內的冷啟動**：設定 PIN、解鎖並操作後重新載入（`canSkipColdStartLock` 成立）。開場畫面正常淡出，接著直接是主畫面，沒有鎖定畫面。
+9. **主程式延遲 3 秒**：用 `page.route` 讓主程式 JS 延遲 3 秒才回應，重新載入。從開場畫面出現算起 `MAX_MS`（＋100ms 容許）時，`#launchSplash` 的 `visibility === 'hidden'`，而且 `page.mouse.click` 底層的測試按鈕會收到 `click`（不再攔截點擊）；主程式載入後 `initLaunchSplash()` 直接移除開場畫面。
+10. **主程式回傳 404**：同上，但主程式 JS 回傳 404；`MAX_MS`（＋100ms）時同樣不再攔截點擊。
+11. 主題：分別在深色模式、`pug` 主題配色下載入，`#launchSplash` 的背景色等於 `theme-init.js` `colors` 表中對應的顏色。
+12. **非預設圖示離線**：選 `pug` App 圖示後，用 `page.route` 讓 `/icons/app/pug/icon-192.png` 失敗（模擬尚未快取＋離線），切成離線後重新載入：佔位圖示的 `<img>` 最後 `naturalWidth > 0` 且 `currentSrc` 結尾是 `/icons/icon-192.png`（換成預設圖示）。另一個情境：先在線上選 `pug` 圖示（觸發持久快取），再切成離線重新載入，佔位圖示是 `pug` 的圖。
+13. 開關：在「外觀與個人主題」關閉開場動畫，`localStorage['finance_launch_splash'] === '0'`；重新載入後第一次繪製就看不到開場畫面（`#launchSplash` 已移除，或 `getComputedStyle().display === 'none'`），且頁面可以立即點擊；再打開開關、重新載入，開場畫面恢復。
 
 ### 7.3 手動驗收（手機實機，至少 iOS Safari 與 Android Chrome 各一，都要「加到主畫面」後測）
 
@@ -354,7 +407,10 @@ await page.waitForFunction(() => !document.getElementById('launchSplash'), null,
 | Android 用 `pug` 圖示安裝後開啟（淺色模式、`pug` 主題配色） | 系統啟動畫面是 `#F8EFE5`，接開場畫面沒有底色變化（manifest 更新可能要等 Chrome 自動檢查後才生效） |
 | 「外觀與個人主題」關閉開場動畫後重開 | 不出現開場畫面，只剩系統啟動畫面 |
 | 系統開啟「減少動態效果」 | 不播動畫，只淡出 |
-| 網路很慢的第一次安裝後開啟 | 1.6 秒內一定結束 |
+| 網路很慢的第一次安裝後開啟 | 開場畫面出現後 1.6 秒內一定淡出完畢，可以點到底下的按鈕 |
+| 有設定 PIN 的冷啟動 | 開場畫面完整播放、淡出後才看到鎖定畫面，不會一開始就直接看到鎖定畫面，也不會閃出金額 |
+| 選了非預設 App 圖示後，更新 App 版本，再用飛航模式冷啟動 | 開場畫面顯示選的圖示（持久快取）；若真的沒快取到，顯示預設圖示而不是破圖 |
+| 接實體鍵盤（iPad／電腦）開啟 | Enter、空白鍵、Esc 都能跳過，不會同時觸發 App 內的快捷鍵 |
 
 ### 7.4 必跑指令（在 `cloudflare-pwa/` 下）
 
@@ -379,4 +435,4 @@ LANG=C.UTF-8 LC_ALL=C.UTF-8 npm run test:e2e:ui
 1. **開場動畫開關**：要做（已確認）。規格見 §3.8。
 2. **Android 系統啟動畫面的底色跟著主題**：要做（已確認）。因 manifest 只能放一個顏色、且跟安裝時的 App 圖示綁定，做法是讓各圖示的 manifest 使用對應主題的淺色底色，限制見 §4.4。
 3. **iOS 啟動圖（`apple-touch-startup-image`）**：本期不做，等動畫內容決定後再做（已確認）。iOS 不會自動產生啟動畫面；沒有設定時，從主畫面點開 App 會先閃一下白色或空白，再出現網頁。設定後，iOS 會在這段時間顯示我們提供的一張**靜態圖片**（不能動）。限制是每種 iPhone／iPad 螢幕尺寸與直橫方向都要各給一張圖（約 20～30 張），而且一樣不能分主題、只能用一套。動畫內容決定後，用動畫的第一格產生這組圖片，另開 Pkg；在那之前，iOS 開啟時仍會先閃一下底色（§1.2、§7.3）。
-4. **`MIN_MS`／`MAX_MS` 的數值**：依正式動畫調整（已確認）。目前的 600ms／1600ms 只給佔位內容用；放入正式動畫時，依動畫實際長度修改 §3.1，並同步 §3.4 的 CSS 數值與 §6.1 版本說明中的「1.6 秒」。
+4. **`MIN_MS`／`MAX_MS` 的數值**：依正式動畫調整（已確認）。目前的 600ms／1600ms（最晚 1380ms 開始淡出）只給佔位內容用；放入正式動畫時，依動畫實際長度修改 §3.1，並同步 §3.4／§4.2 的 CSS 數值、§6.1 版本說明與 §7.3 驗收中的「1.6 秒」。
