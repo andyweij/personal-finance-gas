@@ -2375,6 +2375,199 @@ try {
     await page.click('#memoBackBtn');
     await page.waitForTimeout(400);
 
+    // v2.75.0（Pkg MM1）: 首頁置頂 Memo 左右滑動輪播
+    const addPinnedMemoFromHome = async (title, body = '') => {
+      await page.click('#homeMemoAddBtn');
+      await page.waitForTimeout(120);
+      await page.fill('#memoTitleInput', title);
+      if (body) await page.fill('#memoBodyInput', body);
+      await page.click('#memoPinBtn');
+      await page.click('#memoBackBtn');
+      await page.waitForTimeout(160);
+    };
+    const scrollHomeMemoToPage = async (pageIndex) => {
+      await page.evaluate((idx) => {
+        const s = document.getElementById('homeMemoScroller');
+        if (s) s.scrollTo({ left: idx * s.clientWidth, behavior: 'instant' });
+      }, pageIndex);
+      await page.waitForTimeout(250);
+    };
+    const unpinFirstHomeMemo = async () => {
+      await page.click('#homeMemoBlock .memo-card[data-memo-open] .memo-title');
+      await page.waitForTimeout(200);
+      await page.click('#memoPinBtn');
+      await page.click('#memoBackBtn');
+      await page.waitForTimeout(200);
+    };
+    const unpinMemoByTitle = async (title) => {
+      await page.locator('#homeMemoBlock .memo-card[data-memo-open]').filter({ hasText: title }).first().locator('.memo-title').click();
+      await page.waitForTimeout(200);
+      await page.click('#memoPinBtn');
+      await page.click('#memoBackBtn');
+      await page.waitForTimeout(200);
+    };
+
+    await addPinnedMemoFromHome('輪播1');
+    await addPinnedMemoFromHome('輪播2', '- [ ] 買水');
+    await addPinnedMemoFromHome('輪播3');
+    await addPinnedMemoFromHome('輪播4');
+    // 切到其他分頁再回首頁，確認以最新 updatedAt 排序
+    await page.click('#simpleNav [data-simple-tab="log"]');
+    await page.waitForTimeout(150);
+    await page.click('#simpleNav [data-simple-tab="home"]');
+    await page.waitForTimeout(200);
+    check('memo carousel: 5 pinned memos show 5 cards, 3 dots, and count heading',
+      (await page.$$eval('#homeMemoBlock .memo-card[data-memo-open]', (n) => n.length)) === 5
+      && (await page.$$eval('#homeMemoDots .dot', (n) => n.length)) === 3
+      && (await page.$eval('#homeMemoDots .dot:nth-child(1)', (n) => n.classList.contains('active'))) === true
+      && ((await page.textContent('#homeMemoBlock .section-heading')) || '').includes('· 5'));
+
+    // 捲到第 2 頁，勾選待辦後停在原頁且順序不變
+    await scrollHomeMemoToPage(1);
+    check('memo carousel: scrolling to page 2 activates dot 2',
+      (await page.$eval('#homeMemoDots .dot:nth-child(2)', (n) => n.classList.contains('active'))) === true);
+    const page2IdsBefore = await page.$$eval('#homeMemoScroller .memo-carousel-page[data-page="1"] .memo-card[data-memo-open]', (ns) => ns.map((n) => n.dataset.memoOpen));
+    await page.click('#homeMemoScroller .memo-carousel-page[data-page="1"] .memo-line-check');
+    await page.waitForTimeout(350);
+    const page2After = await page.evaluate(() => {
+      const s = document.getElementById('homeMemoScroller');
+      const ids = Array.from(document.querySelectorAll('#homeMemoScroller .memo-carousel-page[data-page="1"] .memo-card[data-memo-open]')).map((n) => n.dataset.memoOpen);
+      const checked = document.querySelector('#homeMemoScroller .memo-carousel-page[data-page="1"] .memo-line-check')?.checked === true;
+      return { scrollLeft: s.scrollLeft, clientWidth: s.clientWidth, ids, checked };
+    });
+    check('memo carousel: ticking task on page 2 stays on page 2 and preserves order',
+      page2After.checked
+      && Math.abs(page2After.scrollLeft - page2After.clientWidth) <= 2
+      && JSON.stringify(page2After.ids) === JSON.stringify(page2IdsBefore),
+      JSON.stringify(page2After));
+
+    // 切到其他分頁再回首頁：回到第 1 頁，剛勾選的「輪播2」排第 1 張
+    await page.click('#simpleNav [data-simple-tab="log"]');
+    await page.waitForTimeout(150);
+    await page.click('#simpleNav [data-simple-tab="home"]');
+    await page.waitForTimeout(200);
+    const afterReenter = await page.evaluate(() => ({
+      scrollLeft: document.getElementById('homeMemoScroller')?.scrollLeft ?? -1,
+      firstTitle: document.querySelector('#homeMemoBlock .memo-card[data-memo-open] .memo-title')?.textContent || '',
+    }));
+    check('memo carousel: re-entering home resets to page 1 and sorts by updatedAt',
+      afterReenter.scrollLeft === 0 && afterReenter.firstTitle === '輪播2',
+      JSON.stringify(afterReenter));
+
+    // 末頁定位（5 則 → 第 3 頁單張靠左）
+    await scrollHomeMemoToPage(2);
+    const lastPage5 = await page.evaluate(() => {
+      const s = document.getElementById('homeMemoScroller');
+      const card = s.querySelector('.memo-carousel-page[data-page="2"] .memo-card');
+      const dot3 = document.querySelector('#homeMemoDots .dot:nth-child(3)')?.classList.contains('active') === true;
+      return {
+        scrollLeft: s.scrollLeft,
+        expected: 2 * s.clientWidth,
+        cardLeft: card?.getBoundingClientRect().left ?? -1,
+        scrollerLeft: s.getBoundingClientRect().left,
+        dot3,
+      };
+    });
+    check('memo carousel: 5 memos last page aligns single card left',
+      Math.abs(lastPage5.scrollLeft - lastPage5.expected) <= 2
+      && Math.abs(lastPage5.cardLeft - lastPage5.scrollerLeft) <= 2
+      && lastPage5.dot3,
+      JSON.stringify(lastPage5));
+
+    // 取消置頂到剩 3 則，檢查末頁位置與旋轉螢幕 ResizeObserver
+    await unpinMemoByTitle('輪播4');
+    await unpinMemoByTitle('輪播3');
+    await scrollHomeMemoToPage(1);
+    const lastPage3 = await page.evaluate(() => {
+      const s = document.getElementById('homeMemoScroller');
+      const card = s.querySelector('.memo-carousel-page[data-page="1"] .memo-card');
+      return {
+        cards: document.querySelectorAll('#homeMemoBlock .memo-card[data-memo-open]').length,
+        scrollLeft: s.scrollLeft,
+        expected: s.clientWidth,
+        cardLeft: card?.getBoundingClientRect().left ?? -1,
+        scrollerLeft: s.getBoundingClientRect().left,
+      };
+    });
+    check('memo carousel: 3 memos last page aligns single card left',
+      lastPage3.cards === 3
+      && Math.abs(lastPage3.scrollLeft - lastPage3.expected) <= 2
+      && Math.abs(lastPage3.cardLeft - lastPage3.scrollerLeft) <= 2,
+      JSON.stringify(lastPage3));
+
+    const prevViewport = page.viewportSize();
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.waitForTimeout(300);
+    const landscapeCheck = await page.evaluate(() => {
+      const s = document.getElementById('homeMemoScroller');
+      return {
+        scrollLeft: s.scrollLeft,
+        clientWidth: s.clientWidth,
+        dot2: document.querySelector('#homeMemoDots .dot:nth-child(2)')?.classList.contains('active') === true,
+      };
+    });
+    check('memo carousel: resizing to landscape stays on page 2',
+      Math.abs(landscapeCheck.scrollLeft - landscapeCheck.clientWidth) <= 2 && landscapeCheck.dot2,
+      JSON.stringify(landscapeCheck));
+    if (prevViewport) await page.setViewportSize(prevViewport);
+    await page.waitForTimeout(300);
+    const portraitCheck = await page.evaluate(() => {
+      const s = document.getElementById('homeMemoScroller');
+      return {
+        scrollLeft: s.scrollLeft,
+        clientWidth: s.clientWidth,
+        dot2: document.querySelector('#homeMemoDots .dot:nth-child(2)')?.classList.contains('active') === true,
+      };
+    });
+    check('memo carousel: resizing back to portrait stays on page 2',
+      Math.abs(portraitCheck.scrollLeft - portraitCheck.clientWidth) <= 2 && portraitCheck.dot2,
+      JSON.stringify(portraitCheck));
+
+    // 超過 20 則（目前 3 則，補 18 則到 21 則）
+    for (let i = 1; i <= 18; i++) {
+      await addPinnedMemoFromHome(`滿額${i}`);
+    }
+    check('memo carousel: 21 memos show 20 cards, 1 more card, 11 dots, and · 21',
+      (await page.$$eval('#homeMemoBlock .memo-card[data-memo-open]', (n) => n.length)) === 20
+      && (await page.$$eval('#homeMemoBlock [data-home-more]', (n) => n.length)) === 1
+      && (await page.$$eval('#homeMemoDots .dot', (n) => n.length)) === 11
+      && ((await page.textContent('#homeMemoBlock .section-heading')) || '').includes('· 21'));
+
+    // 捲到第 11 頁，點擊「更多」卡片切到 Memo 列表
+    await scrollHomeMemoToPage(10);
+    await page.click('#homeMemoBlock [data-home-more]');
+    await page.waitForTimeout(200);
+    check('memo carousel: tapping more card navigates to Memo list', await isVisible(page, 'memoAddBtn'));
+
+    // 回首頁捲到第 11 頁，取消置頂一則剩 20 則：更多卡片消失、圓點 10 個、停在第 10 頁
+    await page.click('#simpleNav [data-simple-tab="home"]');
+    await page.waitForTimeout(200);
+    await scrollHomeMemoToPage(10);
+    await unpinMemoByTitle('滿額18');
+    // 重新確認：先回到第 11 頁再觸發一次取消置頂流程（上面 unpinMemoByTitle 透過點卡片）
+    // 此時已剩 20 則
+    const afterDropTo20 = await page.evaluate(() => {
+      const s = document.getElementById('homeMemoScroller');
+      return {
+        more: document.querySelectorAll('#homeMemoBlock [data-home-more]').length,
+        dots: document.querySelectorAll('#homeMemoDots .dot').length,
+        cards: document.querySelectorAll('#homeMemoBlock .memo-card[data-memo-open]').length,
+        scrollLeft: s?.scrollLeft ?? -1,
+        clientWidth: s?.clientWidth ?? 0,
+      };
+    });
+    check('memo carousel: dropping from 21 to 20 removes more card and shows 10 dots',
+      afterDropTo20.more === 0 && afterDropTo20.dots === 10 && afterDropTo20.cards === 20,
+      JSON.stringify(afterDropTo20));
+
+    // 取消置頂回 2 則，確認沒有圓點
+    for (let i = 1; i <= 18; i++) {
+      await unpinFirstHomeMemo();
+    }
+    check('memo carousel: 2 memos hide dots and revert to grid',
+      (await page.$$eval('#homeMemoDots', (n) => n.length)) === 0
+      && (await page.$$eval('#homeMemoBlock .memo-card[data-memo-open]', (n) => n.length)) === 2);
+
     await checkPetMenu(page, 'simple');
     await checkAiQuickEntry(page, 'simple');
     await checkWarrantyMemo(page, 'simple');

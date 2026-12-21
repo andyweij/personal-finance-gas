@@ -94,6 +94,72 @@ export function liveMemos(memos: readonly Memo[] | undefined): Memo[] {
   return (memos || []).filter((m) => !m.deletedAt).sort(compareMemos);
 }
 
+/** v2.75.0（Pkg MM1）: 簡潔版首頁置頂 Memo 的顯示上限（超過時最後加一張「更多」卡片） */
+export const HOME_PINNED_MAX = 20;
+
+export type HomeMemoAnchor = { kind: 'memo'; id: string } | { kind: 'more' };
+export type HomeMemoSlot = { kind: 'memo'; memo: Memo } | { kind: 'more'; count: number };
+
+/**
+ * v2.75.0（Pkg MM1）: 首頁置頂 Memo 的完整顯示順序（不截斷）。
+ * - previousOrder 裡還在置頂的 id 維持原本順序；
+ * - 新出現的置頂 memo 依 compareMemos 排在最前面；
+ * - 已取消置頂或刪除的移除。
+ */
+export function orderHomePinnedMemos(memos: readonly Memo[] | undefined, previousOrder: readonly string[]): Memo[] {
+  const pinned = liveMemos(memos).filter((m) => m.pinned);
+  if (!previousOrder.length) return pinned;
+  const byId = new Map(pinned.map((m) => [m.id, m]));
+  const prevSet = new Set(previousOrder);
+  const added = pinned.filter((m) => !prevSet.has(m.id));
+  const kept: Memo[] = [];
+  const seen = new Set<string>();
+  for (const id of previousOrder) {
+    if (seen.has(id)) continue;
+    const m = byId.get(id);
+    if (m) {
+      seen.add(id);
+      kept.push(m);
+    }
+  }
+  return [...added, ...kept];
+}
+
+/**
+ * v2.75.0（Pkg MM1）: 把完整順序的置頂 Memo 轉成首頁渲染用的 slot 清單。
+ * 超過 max 則時，最後補一張「還有 N 則置頂 Memo」的 slot。
+ */
+export function buildHomeMemoSlots(ordered: readonly Memo[], max = HOME_PINNED_MAX): HomeMemoSlot[] {
+  const slots: HomeMemoSlot[] = ordered.slice(0, max).map((memo) => ({ kind: 'memo', memo }));
+  if (ordered.length > max) {
+    slots.push({ kind: 'more', count: ordered.length - max });
+  }
+  return slots;
+}
+
+/**
+ * v2.75.0（Pkg MM1）: 計算重畫後應停留的頁碼（0-based）。
+ * 1. anchor 是 memo 且還在 slots 裡 → 該 memo 所在的頁；
+ * 2. anchor 是 more 且最後一張還是 more → 最後一頁；
+ * 3. 其他 → 退回 lastPage；
+ * 4. 最後夾在 [0, pageCount - 1]。
+ */
+export function resolveHomeMemoPage(
+  slots: readonly HomeMemoSlot[],
+  anchor: HomeMemoAnchor | null,
+  lastPage: number
+): number {
+  const pageCount = Math.max(1, Math.ceil(slots.length / 2));
+  let target = lastPage;
+  if (anchor?.kind === 'memo') {
+    const idx = slots.findIndex((s) => s.kind === 'memo' && s.memo.id === anchor.id);
+    if (idx >= 0) target = Math.floor(idx / 2);
+  } else if (anchor?.kind === 'more' && slots.length > 0 && slots[slots.length - 1].kind === 'more') {
+    target = Math.floor((slots.length - 1) / 2);
+  }
+  return Math.max(0, Math.min(target, pageCount - 1));
+}
+
 /** 某筆流水帳被哪些 memo 連結（前端反查，不需要伺服器查詢） */
 export function memosForCashflow(memos: readonly Memo[] | undefined, cashflowId: string): Memo[] {
   return liveMemos(memos).filter((m) => m.linkedCashflowIds.includes(cashflowId));

@@ -3720,8 +3720,63 @@ mark.search-hit {
 .home-memos { display: flex; flex-direction: column; }
 .home-memos:empty, .home-memos[hidden] { display: none; }
 .home-memo-actions { display: inline-flex; gap: 12px; }
+.home-memo-count { color: var(--text-muted); font-weight: 500; }
 .memo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .memo-grid.single { grid-template-columns: 1fr; }
+.memo-carousel-wrap { position: relative; }
+.memo-carousel {
+  display: flex;
+  gap: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.memo-carousel::-webkit-scrollbar { display: none; }
+.memo-carousel-page {
+  flex: 0 0 100%;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  align-items: stretch;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+@media (prefers-reduced-motion: reduce) { .memo-carousel { scroll-behavior: auto; } }
+.memo-carousel-arrow {
+  display: none;
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0.5px solid var(--sep);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 20px;
+  line-height: 1;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+  opacity: 0.88;
+  cursor: pointer;
+}
+.memo-carousel-arrow.prev { left: -12px; }
+.memo-carousel-arrow.next { right: -12px; }
+.memo-carousel-arrow:disabled { opacity: 0.25; cursor: default; pointer-events: none; }
+@media (hover: hover) and (pointer: fine) {
+  .memo-carousel-arrow { display: inline-flex; }
+}
+.memo-carousel-dots { display: flex; justify-content: center; align-items: center; gap: 6px; margin-top: 6px; }
+.memo-carousel-dots .dot { width: 6px; height: 6px; border-radius: 999px; background: var(--fill); transition: background-color 0.15s ease; }
+.memo-carousel-dots .dot.active { background: var(--primary); }
+.memo-more-card { align-items: center; justify-content: center; text-align: center; font-size: 13px; font-weight: 600; color: var(--primary); border-top-style: dashed; }
 .memo-card { background: var(--surface); border-radius: 14px; padding: 11px 12px 10px; border-top: 4px solid var(--memo-c); min-height: 112px; display: flex; flex-direction: column; gap: 4px; cursor: pointer; min-width: 0; }
 .memo-card.memo-c-none { border-top-color: var(--fill); }
 .memo-title { font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.74.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.75.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0043';
@@ -10,6 +10,7 @@ export const DB_SCHEMA_VERSION = '0043';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.75.0：簡潔版首頁的置頂 Memo 可以左右滑動看全部（Pkg MM1）。以前首頁只顯示最近更新的 2 則置頂 Memo，現在所有置頂的 Memo 都會出現（最多 20 則），一頁兩則，往左或往右滑換頁，下方圓點顯示目前在第幾頁，標題旁顯示置頂數量；電腦上可以按兩側的箭頭換頁。在第 2 頁以後勾選待辦或開啟 Memo，回來時會停在原本那一頁，卡片不會跳動。不需要資料庫遷移。',
   'v2.74.0：自訂桌布更好用（Pkg W1、W2）。「外觀與個人主題」的遮罩濃度與模糊拆成鎖屏、主畫面各一組，可以鎖屏清楚、主畫面模糊；從舊版升級時兩組都沿用原本的設定。換了主畫面桌布之後，直接壓在桌布上的字（例如「更多」頁的分組標題、區塊標題、空清單提示）會自動加光暈，並依桌布亮度選淺色或深色字；半透明的按鈕與分段切換會墊一層底色，不再被桌布透過去。自動判斷不對時，可以在「桌布上的文字」改選淺色或深色。經典版與簡潔版都適用。不需要資料庫遷移。',
   'v2.73.0：新增「錄音記帳」（Pkg V1）。在「✨ AI 記帳」按 🎤 說一句話，例如「今天吃了早餐，紅茶總共 30 元」，按「完成」（或滿 20 秒）後 AI 會聽完並產生和打字一樣的草稿，確認後才記帳；草稿上方會顯示「AI 聽到」的內容，聽錯了可以按「改這句」改成文字再解析。錄音在手機上轉成 WAV 後只送給 Gemini，不會存在伺服器或這台裝置；沒錄到聲音時不會送出，也不扣次數。算 1 次 AI 次數，經典版與簡潔版都適用，也可以在「🔍 找功能」搜尋「錄音」。第一次使用需要允許麥克風。不需要資料庫遷移。',
 

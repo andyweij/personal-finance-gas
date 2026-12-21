@@ -56,7 +56,7 @@ import { renderQaMoreSummary, setQuickAddExpanded, syncQuickAddExpansion } from 
 import { assetsModule, openAccountTransferModal, openSavingsAccountModal } from './ui/assetEntries';
 import { bindDeferredUiRecovery, lazyModule, openDeferred, renderDeferred } from './ui/deferredUi';
 import { attachFxConverter, attachFxConverterById } from './ui/fxConvert';
-import { memoModule } from './ui/memoWidgets';
+import { memoModule, resetHomeMemoOrder } from './ui/memoWidgets';
 import {
   bindAffordabilityEntries, bindStockScreenshotEntry, initAiAsk, initAiMeterPhoto, openAffordability, openAiAsk,
 } from './ui/aiFeatureEntries';
@@ -940,6 +940,9 @@ function bindEvents(ctx: UiContext): void {
   ctx.navigateToTab = (tab) => {
     const variant = getCurrentUiVariant();
     const target = resolveTabForVariant(tab, variant);
+    if (target === 'home' && ctx.state.activeTab !== 'home') {
+      resetHomeMemoOrder();
+    }
     if (target === 'accounts' && ctx.state.activeTab !== 'accounts') {
       accountsReturnTab = ctx.state.activeTab;
       ctx.state.accountsSelectedId = null;
