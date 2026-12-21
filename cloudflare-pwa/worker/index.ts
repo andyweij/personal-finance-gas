@@ -99,6 +99,7 @@ import type { UserRow, WorkerEnv } from './types';
 import {
   deletePushSubscription,
   deliverPush,
+  describePushFailure,
   getPushSubscription,
   parseSubscriptionInput,
   rowToPrefs,
@@ -1441,8 +1442,13 @@ export function createApp() {
       const endpoint = readEndpoint(await c.req.json());
       const row = await getPushSubscription(c.env.DB, user.id, endpoint);
       if (!row) return c.json({ error: '這台裝置尚未開啟通知。' }, 404);
-      const ok = await deliverPush(c.env.DB, row, testPushPayload(), keys, fetch, 10 * 60);
-      if (!ok) return c.json({ error: '推播服務沒有接受這則通知，請關閉後重新開啟通知再試一次。' }, 502);
+      const result = await deliverPush(c.env.DB, row, testPushPayload(), keys, fetch, 10 * 60);
+      if (!result.ok) {
+        return c.json({
+          error: `推播服務沒有接受這則通知（${describePushFailure(result)}），請關閉後重新開啟通知再試一次。`,
+          pushStatus: result.status,
+        }, 502);
+      }
       return c.json({ ok: true });
     } catch (err) {
       return pushRouteError(c, err, '傳送測試通知失敗');

@@ -331,6 +331,27 @@ describe('push API and hourly run', () => {
     expect((await call('POST', '/api/push/test', { endpoint: sub.endpoint })).status).toBe(200);
     expect(service.calls).toEqual([sub.endpoint]);
 
+    // Rejected test push: the toast shows the push service's status and reason, the log never holds the endpoint token.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', (async () => new Response(JSON.stringify({ reason: 'BadJwtToken' }), { status: 403 })) as unknown as typeof fetch);
+    const rejected = await call('POST', '/api/push/test', { endpoint: sub.endpoint });
+    expect(rejected.status).toBe(502);
+    expect(await rejected.json()).toEqual({
+      error: '推播服務沒有接受這則通知（403 BadJwtToken），請關閉後重新開啟通知再試一次。',
+      pushStatus: 403,
+    });
+    expect(warn).toHaveBeenCalledTimes(1);
+    const logged = JSON.stringify(warn.mock.calls[0]);
+    expect(logged).toContain('push.example.test');
+    expect(logged).toContain('BadJwtToken');
+    expect(logged).not.toContain('device-1');
+    // A non-JSON body shows the status code only.
+    vi.stubGlobal('fetch', (async () => new Response('<html>oops</html>', { status: 500 })) as unknown as typeof fetch);
+    expect(((await (await call('POST', '/api/push/test', { endpoint: sub.endpoint })).json()) as { error: string }).error)
+      .toBe('推播服務沒有接受這則通知（500），請關閉後重新開啟通知再試一次。');
+    warn.mockRestore();
+    vi.stubGlobal('fetch', service.impl);
+
     expect((await call('POST', '/api/push/unsubscribe', { endpoint: sub.endpoint })).status).toBe(200);
     const after = await (await call('POST', '/api/push/subscription/status', { endpoint: sub.endpoint })).json();
     expect(after).toEqual({ subscribed: false, prefs: null });
