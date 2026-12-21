@@ -3,8 +3,11 @@
 > **適用範圍**：僅限 `cloudflare-pwa/`（不動根目錄 GAS 專案）
 > **基準版本**：`v2.75.0`（`DB_SCHEMA_VERSION = '0043'`）
 > **版本號**：Pkg LS1 在 `v2.76.0` 實作
-> **涵蓋主題**：Pkg LS1：冷啟動時顯示一層開場畫面，播放動畫後淡出，接到主畫面、鎖定畫面或登入畫面
-> **狀態**：規格待審。**動畫的內容（畫面、角色、動作、配色、素材）刻意不在本文件定義**，由使用者另外決定；本文件只規定動畫要放在哪裡、什麼時候播、播多久、怎麼結束，以及動畫素材必須遵守的限制（§5）
+> **涵蓋主題**：
+> 1. Pkg LS1：冷啟動時顯示一層開場畫面，播放動畫後淡出，接到主畫面、鎖定畫面或登入畫面
+> 2. 「外觀與個人主題」新增「開場動畫」開關（§3.8）
+> 3. 各 manifest 的 `background_color` 改成對應 App 圖示的主題底色，讓 Android 系統啟動畫面接近開場畫面（§4.4）
+> **狀態**：規格待審；§8 第 1、2、4 項已確認，第 3 項待決定。**動畫的內容（畫面、角色、動作、配色、素材）刻意不在本文件定義**，由使用者另外決定；本文件只規定動畫要放在哪裡、什麼時候播、播多久、怎麼結束，以及動畫素材必須遵守的限制（§5）
 > **前置閱讀**：
 > - `web/index.html`（開頭的 `theme-init.js` 與 `#loadingBar`、`#authScreen`、`#lockScreen`）
 > - `web/public/theme-init.js`（第一次繪製前套用淺色／深色、主題配色與 App 圖示）
@@ -39,7 +42,6 @@ PWA 從主畫面點開時，系統會先顯示自己的啟動畫面：Android �
 - **不定義動畫內容**：本期實作時，插槽內先放「App 圖示＋名稱，靜態置中」的佔位內容（§4.3），只用來驗證機制。正式動畫內容由使用者決定後另行提供。
 - 不設定 iOS `apple-touch-startup-image`：需要配合動畫第一格的畫面才能做到無縫接軌，等動畫內容決定後再評估（§8 未決事項 3）。
 - 不做「短時間內重開不重播」：使用者已選擇每次冷啟動都播（§2.2）。
-- 不提供開關設定（見 §8 未決事項 1）。
 
 ## 2. 方案比較與決策
 
@@ -166,6 +168,19 @@ export function initLaunchSplash(): void;
 - `@media (prefers-reduced-motion: reduce)` 時，插槽內的動畫一律不播放（`animation: none`、`transition: none`，插槽內容停在最後一格或靜態圖），開場畫面仍然存在，只做淡出。
 - 這條規則寫在 §4.2 的基本 CSS 裡，不依賴動畫內容自己處理，避免日後換動畫時漏掉。
 
+### 3.8 開關設定（「外觀與個人主題」）
+
+- 在 `web/src/ui/themeStudioUi.ts` 的「外觀與個人主題」區塊加一個開關「開啟 App 時播放開場動畫」，樣式沿用現有的 `label.theme-switch`，預設**開啟**。
+- 設定存在這台裝置的 `localStorage['finance_launch_splash']`：關閉時存 `'0'`，開啟時移除這個 key（比照 `finance_home_memos` 的寫法）。不需要同步到其他裝置。
+- **在第一次繪製前生效**：`theme-init.js` 執行時 `<body>` 還沒解析，不能直接移除 `#launchSplash`。改成讀取設定，關閉時在 `<html>` 加上 `data-launch-splash="off"`；§4.2 的 inline CSS 加上
+  ```css
+  :root[data-launch-splash="off"] .launch-splash { display: none; }
+  ```
+  `initLaunchSplash()` 看到這個屬性時直接移除 `#launchSplash` 與 `data-launching`，不設計時器。
+- 關閉時仍保留系統的啟動畫面（那是作業系統的，App 無法關掉）。
+- 切換開關不需要重新載入；下次冷啟動才生效。開關旁加一行說明：「下次開啟 App 時生效」。
+- 這個開關在既有的「外觀與個人主題」畫面裡，不是新功能入口，所以不新增 `featureEntries.ts` 項目；但要更新說明（§6）。
+
 ## 4. 畫面規格
 
 ### 4.1 HTML（`web/index.html`）
@@ -207,8 +222,8 @@ export function initLaunchSplash(): void;
 
 **背景色 `--launch-bg`**：要跟系統啟動畫面的底色一致，才能無縫接上。
 
-- 由 `theme-init.js` 依目前的主題配色（`data-theme-pack`）和淺色／深色設定 `--launch-bg`，直接沿用它已經有的 `colors` 表（`classic`、`pug`、`shiba`、`chen` 的 light／dark）。
-- 注意：所有 manifest 的 `background_color` 目前都是 `#F2F2F7`，所以 Android 系統啟動畫面永遠是淺灰色。使用深色模式或其他主題配色時，系統畫面與開場畫面的底色會不同，切換時會看到一次底色變化。是否要調整 manifest 的 `background_color` 見 §8 未決事項 2。
+- 由 `theme-init.js` 依目前的主題配色（`data-theme-pack`）和淺色／深色設定 `--launch-bg`，直接沿用它已經有的 `colors` 表（`classic`、`pug`、`shiba`、`chen` 的 light／dark）。開場畫面的底色因此一定跟著主題配色與深淺色走。
+- Android 系統啟動畫面的底色由 manifest 決定，處理方式見 §4.4。
 
 ### 4.3 佔位內容（本期實作）
 
@@ -219,6 +234,25 @@ export function initLaunchSplash(): void;
 - 不加任何動畫。
 
 佔位內容只能用 HTML、inline style 與 `/icons` 下已存在、已 precache 的圖檔。
+
+### 4.4 Android 系統啟動畫面的底色（manifest `background_color`）
+
+目前 7 個 manifest 的 `background_color` 都是 `#F2F2F7`。改成對應 App 圖示的主題淺色底色（數值取自 `theme-init.js` 的 `colors` 表，兩邊要一致）：
+
+| manifest | 對應 App 圖示 | `background_color` |
+| :--- | :--- | :--- |
+| `manifest.webmanifest` | `classic` | `#F2F2F7`（不變） |
+| `manifest-pug.webmanifest`、`manifest-pug-paint.webmanifest` | `pug`、`pug-paint` | `#F8EFE5` |
+| `manifest-shiba.webmanifest`、`manifest-shiba-paint.webmanifest` | `shiba`、`shiba-paint` | `#FFF0F3` |
+| `manifest-chen.webmanifest`、`manifest-chen-paint.webmanifest` | `chen`、`chen-paint` | `#EDF4EF` |
+
+**限制（要寫進說明，避免使用者以為是 bug）**：
+
+- manifest 是靜態檔，只能放一個顏色，無法分淺色／深色。深色模式下，Android 系統啟動畫面仍是淺色，接著開場畫面是深色，會看到一次底色變化。
+- Android 系統畫面跟的是**安裝時選的 App 圖示**對應的 manifest，不是目前的主題配色。之後改主題配色不會改變系統畫面；改 App 圖示也要重新加到主畫面才會換（這跟現在換圖示的行為相同）。
+- 已安裝的 App 要等 Chrome 自動檢查 manifest 更新後才會換成新底色（通常是下次開啟後的一段時間內，不是立即）。
+- iOS 不使用 `background_color`，不受影響（iOS 的部分見 §8 未決事項 3）。
+- `theme_color` 不改。
 
 ## 5. 動畫插槽的規範（給日後的動畫內容）
 
@@ -242,13 +276,15 @@ export function initLaunchSplash(): void;
 | 檔案 | 修改 |
 | :--- | :--- |
 | `web/index.html` | `<head>` 加入 §4.2 inline `<style>`；`<body>` 最前面加入 §4.1 的 `#launchSplash` 與 §4.3 佔位內容 |
-| `web/public/theme-init.js` | 設定 `--launch-bg`（沿用 `colors` 表，依主題配色與淺色／深色）；加上 `data-launching` 屬性；依 `data-app-icon` 設定佔位圖示的 `src` |
+| `web/public/theme-init.js` | 設定 `--launch-bg`（沿用 `colors` 表，依主題配色與淺色／深色）；加上 `data-launching` 屬性；讀取 `finance_launch_splash`，關閉時加上 `data-launch-splash="off"`（§3.8）；依 `data-app-icon` 設定佔位圖示的 `src` |
+| `web/src/ui/themeStudioUi.ts` | 「外觀與個人主題」加入「開啟 App 時播放開場動畫」開關與「下次開啟 App 時生效」說明（§3.8） |
+| `web/public/manifest*.webmanifest`（6 個非 classic 的） | `background_color` 改成 §4.4 的顏色 |
 | `web/src/ui/launchSplash.ts`（新檔） | §3.1 常數、§3.3 的 `initLaunchSplash`／`markLaunchReady`／`dismissLaunchSplash`／`launchSplashDelay` |
 | `web/src/main.ts` | `bootstrap()` 開頭呼叫 `initLaunchSplash()`；冷啟動上鎖判斷之後呼叫 `markLaunchReady()`（§3.2）；`concealAppWhileOverlayOpen` 的 `keepVisible` 加入 `'launchSplash'`（§4.1） |
 | `web/src/ui/dbUpgradeUi.ts` | `showDbClosedByUpgradeBanner()`、`setDbOpenBlockedNotice(true)`、`promptDbOpenFailure()` 顯示提示時呼叫 `dismissLaunchSplash('prompt')`（§3.5） |
 | `tests/launch-splash.test.ts`（新檔） | §7.1 |
 | `tests/e2e/pwa-offline.e2e.mjs`、`tests/e2e/ui-variants.e2e.mjs` | §7.2：開頁後等開場畫面移除再操作；新增開場畫面的檢查 |
-| `web/src/ui/helpGuideUi.ts` | 若說明有「開啟 App」相關段落，補一句「開啟 App 時會播放開場動畫，點一下可以跳過」；沒有相關段落則不改 |
+| `web/src/ui/helpGuideUi.ts` | 在外觀／個人主題相關段落補上：「開啟 App 時會播放開場動畫，點一下可以跳過；可在『外觀與個人主題』關閉。Android 開啟時最先出現的底色跟安裝時選的 App 圖示有關，深色模式下會先看到淺色再轉深色」 |
 | 版本號（一起改） | `package.json` `version` → `2.76.0`；`web/src/version.ts` 的 `APP_VERSION` fallback → `'2.76.0'`；`VERSION_HIGHLIGHTS` 最前面新增一筆（§6.1）；`docs/DATABASE_SCHEMA.md` 標頭版本 → `v2.76.0`（`DB_SCHEMA_VERSION` 不變，仍是 `0043`） |
 
 不需要修改：`worker/`、`migrations/`、`syncEngine.ts`、`localDb.ts`、`featureEntries.ts`（沒有新入口，也沒有設定項）、`vite.config.ts`（`web/public/` 下的新檔案會自動 precache）。
@@ -258,7 +294,7 @@ export function initLaunchSplash(): void;
 動畫內容尚未決定，先用中性的描述；放入正式動畫時再改寫：
 
 ```
-'v2.76.0：新增開啟 App 的開場畫面（Pkg LS1）。從主畫面打開 App、或把 App 滑掉後再打開時，會先顯示開場畫面，App 準備好後自動淡出，接到主畫面或鎖定畫面；最長不超過 1.6 秒，點一下可以立即跳過。從背景切回 App 時不會出現；系統開啟「減少動態效果」時只淡出、不播動畫。經典版與簡潔版都適用。不需要資料庫遷移。',
+'v2.76.0：新增開啟 App 的開場畫面（Pkg LS1）。從主畫面打開 App、或把 App 滑掉後再打開時，會先顯示開場畫面，App 準備好後自動淡出，接到主畫面或鎖定畫面；最長不超過 1.6 秒，點一下可以立即跳過。從背景切回 App 時不會出現；系統開啟「減少動態效果」時只淡出、不播動畫；不想看可以在「外觀與個人主題」關閉。Android 開啟 App 時最先出現的底色改成跟 App 圖示的主題一致。經典版與簡潔版都適用。不需要資料庫遷移。',
 ```
 
 ## 7. 測試
@@ -277,6 +313,7 @@ export function initLaunchSplash(): void;
 
 6. 讀取 `web/index.html` 原始碼，確認 inline `<style>` 裡保險動畫的延遲等於 `LAUNCH_SPLASH_FAILSAFE_MS`、時間等於 `LAUNCH_SPLASH_FADE_MS`，且 `.launch-splash` 的 `transition` 時間等於 `LAUNCH_SPLASH_FADE_MS`。
 7. `LAUNCH_SPLASH_MIN_MS < LAUNCH_SPLASH_MAX_MS < LAUNCH_SPLASH_FAILSAFE_MS`。
+7a. 每個 `manifest*.webmanifest` 的 `background_color` 等於 `theme-init.js` 的 `colors` 表裡、該 manifest 對應圖示所屬主題的 light 顏色（§4.4）。
 8. `#launchSplash` 是 `<body>` 的第一個元素子節點，且有 `aria-hidden="true"`；`index.html` 裡沒有 inline `<script>`（CSP）。
 
 DOM 行為（淡出、移除、重複呼叫、找不到元素時不丟錯）：專案目前沒有 `happy-dom`／`jsdom`，**不要為此新增套件**，改由 §7.2 的 e2e 涵蓋。
@@ -301,6 +338,7 @@ await page.waitForFunction(() => !document.getElementById('launchSplash'), null,
 6. 有設定 PIN 時：重新載入後開場畫面移除時，`#lockScreen.open` 已經存在（淡出後直接看到鎖定畫面，不會先閃主畫面）。
 7. 保險機制：用 `page.route` 讓主程式 JS 回傳 404，重新載入，5 秒內 `#launchSplash` 的 `getComputedStyle().visibility === 'hidden'`。
 8. 主題：分別在深色模式、`pug` 主題配色下載入，`#launchSplash` 的背景色等於 `theme-init.js` `colors` 表中對應的顏色。
+9. 開關：在「外觀與個人主題」關閉開場動畫，`localStorage['finance_launch_splash'] === '0'`；重新載入後第一次繪製就看不到開場畫面（`#launchSplash` 已移除，或 `getComputedStyle().display === 'none'`），且頁面可以立即點擊；再打開開關、重新載入，開場畫面恢復。
 
 ### 7.3 手動驗收（手機實機，至少 iOS Safari 與 Android Chrome 各一，都要「加到主畫面」後測）
 
@@ -312,7 +350,9 @@ await page.waitForFunction(() => !document.getElementById('launchSplash'), null,
 | 有設定 PIN／Face ID | 淡出後直接是鎖定畫面；Face ID 提示不會被開場畫面蓋住 |
 | 開場時點一下 | 立即淡出，沒有誤觸底下按鈕 |
 | 飛航模式下點開 | 正常播放並結束 |
-| 深色模式、四種主題配色、各種 App 圖示 | 底色與圖示都正確 |
+| 深色模式、四種主題配色、各種 App 圖示 | 開場畫面底色與圖示都正確 |
+| Android 用 `pug` 圖示安裝後開啟（淺色模式、`pug` 主題配色） | 系統啟動畫面是 `#F8EFE5`，接開場畫面沒有底色變化（manifest 更新可能要等 Chrome 自動檢查後才生效） |
+| 「外觀與個人主題」關閉開場動畫後重開 | 不出現開場畫面，只剩系統啟動畫面 |
 | 系統開啟「減少動態效果」 | 不播動畫，只淡出 |
 | 網路很慢的第一次安裝後開啟 | 1.6 秒內一定結束 |
 
@@ -334,9 +374,9 @@ LANG=C.UTF-8 LC_ALL=C.UTF-8 npm run test:e2e:pwa
 LANG=C.UTF-8 LC_ALL=C.UTF-8 npm run test:e2e:ui
 ```
 
-## 8. 未決事項（附建議）
+## 8. 已確認與未決事項
 
-1. **要不要在「外觀與個人主題」提供「開場動畫：開／關」？** 建議本期不做，先上線觀察；若之後要做，設定存在 `localStorage`，由 `theme-init.js` 在第一次繪製前讀取並直接移除 `#launchSplash`，同時依 CLAUDE.md 在 `featureEntries.ts` 補上兩個版本的入口。
-2. **manifest 的 `background_color` 要不要依主題調整？** manifest 是靜態檔，目前 7 個 manifest 都是 `#F2F2F7`；深色模式無法在 manifest 表達。建議等動畫內容決定後，再看開場第一格的底色決定是否修改各主題 manifest（只影響 Android 系統啟動畫面）。
-3. **iOS 要不要加 `apple-touch-startup-image`？** 需要為每種 iPhone／iPad 尺寸與方向各產生一張圖，而且要跟動畫第一格一致才有意義。建議等動畫內容決定後另開 Pkg。
-4. **`MIN_MS`／`MAX_MS` 的數值**：目前的 600ms／1600ms 是給佔位內容用的預設值；放入正式動畫時，依動畫實際長度在 §3.1 範圍內調整，並同步 §6.1 版本說明中的「1.6 秒」。
+1. **開場動畫開關**：要做（已確認）。規格見 §3.8。
+2. **Android 系統啟動畫面的底色跟著主題**：要做（已確認）。因 manifest 只能放一個顏色、且跟安裝時的 App 圖示綁定，做法是讓各圖示的 manifest 使用對應主題的淺色底色，限制見 §4.4。
+3. **iOS 啟動圖（`apple-touch-startup-image`）**：未決，待使用者決定。iOS 不會自動產生啟動畫面；沒有設定時，從主畫面點開 App 會先閃一下白色或空白，再出現網頁。設定後，iOS 會在這段時間顯示我們提供的一張**靜態圖片**（不能動）。限制是每種 iPhone／iPad 螢幕尺寸與直橫方向都要各給一張圖（約 20～30 張），而且一樣不能分主題、只能用一套。若要做，建議等動畫內容決定後，用動畫的第一格產生這組圖片，另開 Pkg。
+4. **`MIN_MS`／`MAX_MS` 的數值**：依正式動畫調整（已確認）。目前的 600ms／1600ms 只給佔位內容用；放入正式動畫時，依動畫實際長度修改 §3.1，並同步 §3.4 的 CSS 數值與 §6.1 版本說明中的「1.6 秒」。
