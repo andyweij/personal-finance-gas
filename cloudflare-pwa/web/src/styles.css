@@ -3727,6 +3727,7 @@ mark.search-hit {
 .memo-carousel {
   display: flex;
   gap: 0;
+  margin-inline: -5px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scroll-snap-type: x mandatory;
@@ -3738,6 +3739,8 @@ mark.search-hit {
 .memo-carousel-page {
   flex: 0 0 100%;
   min-width: 0;
+  padding-inline: 5px;
+  box-sizing: border-box;
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
