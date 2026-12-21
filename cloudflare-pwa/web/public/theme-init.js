@@ -142,4 +142,57 @@
       /* splash still plays and obeys CSS cap without images */
     }
   }
+  // Pkg LS2 (SDD_ios_startup_image.md §5.2): insert apple-touch-startup-image links on iOS only
+  var iosStartupDevices = [
+    [375, 667, 2],
+    [414, 736, 3],
+    [375, 812, 3],
+    [414, 896, 2],
+    [414, 896, 3],
+    [390, 844, 3],
+    [428, 926, 3],
+    [393, 852, 3],
+    [430, 932, 3],
+    [402, 874, 3],
+    [440, 956, 3],
+    [420, 912, 3],
+  ];
+  try {
+    var nav = typeof navigator !== 'undefined' ? navigator : null;
+    var isIos = Boolean(nav && (typeof nav.standalone === 'boolean' || /iPhone/.test(nav.userAgent || '')));
+    var iosStartupOff = false;
+    try {
+      iosStartupOff = localStorage.getItem('finance_ios_startup_image') === '0';
+    } catch (e) {
+      /* blocked storage: default to enabled */
+    }
+    if (isIos && !iosStartupOff && document.head && typeof document.createElement === 'function') {
+      var iosStartupVariants = pack === 'chen'
+        ? [{ name: 'chen', scheme: '' }]
+        : fixed
+          ? [{ name: pack + '-' + theme, scheme: '' }]
+          : [
+              { name: pack + '-light', scheme: ' and (prefers-color-scheme: light)' },
+              { name: pack + '-dark', scheme: ' and (prefers-color-scheme: dark)' },
+            ];
+      for (var d = 0; d < iosStartupDevices.length; d++) {
+        var dev = iosStartupDevices[d];
+        var pxW = dev[0] * dev[2];
+        var pxH = dev[1] * dev[2];
+        for (var v = 0; v < iosStartupVariants.length; v++) {
+          var iv = iosStartupVariants[v];
+          var startupLink = document.createElement('link');
+          startupLink.setAttribute('rel', 'apple-touch-startup-image');
+          startupLink.setAttribute(
+            'media',
+            'screen and (device-width: ' + dev[0] + 'px) and (device-height: ' + dev[1] + 'px) and (-webkit-device-pixel-ratio: ' + dev[2] + ') and (orientation: portrait)' + iv.scheme
+          );
+          startupLink.setAttribute('href', '/ios-startup/' + iv.name + '-' + pxW + 'x' + pxH + '.jpg');
+          document.head.appendChild(startupLink);
+        }
+      }
+    }
+  } catch (e) {
+    /* failure only omits startup image links */
+  }
 })();

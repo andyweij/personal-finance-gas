@@ -17,6 +17,39 @@ export const LAUNCH_SPLASH_LATEST_FADE_START_MS = LAUNCH_SPLASH_MAX_MS - LAUNCH_
 export const LAUNCH_SPLASH_CAP_ANIMATION = 'launch-splash-cap';
 /** 本機設定 key：關閉時存 '0'，開啟時移除 key（比照 finance_home_memos） */
 export const LAUNCH_SPLASH_PREF_KEY = 'finance_launch_splash';
+/** Pkg LS2 本機設定 key：iOS 啟動圖獨立開關，關閉時存 '0'，開啟時移除 key */
+export const IOS_STARTUP_IMAGE_PREF_KEY = 'finance_ios_startup_image';
+
+/** 偵測是否為 iOS 裝置（與 theme-init.js 判斷一致） */
+export function isIosDevice(nav?: { standalone?: unknown; userAgent?: string }): boolean {
+  const target = nav ?? (typeof navigator !== 'undefined' ? (navigator as { standalone?: unknown; userAgent?: string }) : undefined);
+  if (!target) return false;
+  return typeof target.standalone === 'boolean' || /iPhone/.test(target.userAgent || '');
+}
+
+/** 讀取這台 iOS 裝置是否啟用啟動圖（預設開啟） */
+export function isIosStartupImageEnabled(storage?: Pick<Storage, 'getItem'>): boolean {
+  try {
+    const store = storage ?? localStorage;
+    return store.getItem(IOS_STARTUP_IMAGE_PREF_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+/** 寫入這台 iOS 裝置的啟動圖開關（重新加入主畫面後生效） */
+export function setIosStartupImageEnabled(enabled: boolean, storage?: Pick<Storage, 'setItem' | 'removeItem'>): void {
+  try {
+    const store = storage ?? localStorage;
+    if (enabled) {
+      store.removeItem(IOS_STARTUP_IMAGE_PREF_KEY);
+    } else {
+      store.setItem(IOS_STARTUP_IMAGE_PREF_KEY, '0');
+    }
+  } catch {
+    /* ignore storage failures */
+  }
+}
 
 const SPLASH_ID = 'launchSplash';
 const LEAVING_CLASS = 'launch-splash--leaving';

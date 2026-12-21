@@ -17,7 +17,13 @@ import { THEME_OPTIONS, readTheme, writeTheme } from './themeLogic';
 import {
   STICKER_PACK_KEY, THEME_PACK_BAR_COLORS, THEME_PACK_IDS, THEME_PACK_KEY, THEME_PACKS, readStickerPack, readThemePack, writeAppearanceValue,
 } from './themePackLogic';
-import { isLaunchSplashEnabled, setLaunchSplashEnabled } from './launchSplash';
+import {
+  isIosDevice,
+  isIosStartupImageEnabled,
+  isLaunchSplashEnabled,
+  setIosStartupImageEnabled,
+  setLaunchSplashEnabled,
+} from './launchSplash';
 
 function addButton(parent: HTMLElement, label: string, action: () => void): HTMLButtonElement {
   const button = document.createElement('button');
@@ -232,6 +238,26 @@ export function renderThemeStudio(region: HTMLElement): void {
   splashHint.style.marginTop = '-4px';
   splashHint.textContent = '下次開啟 App 時生效';
   region.appendChild(splashHint);
+
+  if (isIosDevice()) {
+    const iosToggle = document.createElement('label');
+    iosToggle.className = 'theme-switch';
+    const iosCheckbox = document.createElement('input');
+    iosCheckbox.type = 'checkbox';
+    iosCheckbox.id = 'iosStartupImageToggle';
+    iosCheckbox.checked = isIosStartupImageEnabled();
+    iosCheckbox.addEventListener('change', () => {
+      setIosStartupImageEnabled(iosCheckbox.checked);
+    });
+    iosToggle.appendChild(iosCheckbox);
+    iosToggle.appendChild(document.createTextNode('iPhone 主畫面 App 開啟時顯示啟動圖'));
+    region.appendChild(iosToggle);
+    const iosHint = document.createElement('p');
+    iosHint.className = 'muted';
+    iosHint.style.marginTop = '-4px';
+    iosHint.textContent = '只影響 iPhone。切換後要先從主畫面刪除金流嶼，再重新加入主畫面才會生效；換主題後想讓啟動圖跟著換，也要重新加入。';
+    region.appendChild(iosHint);
+  }
 
   heading(region, '個人主題包');
   const cards = document.createElement('div');

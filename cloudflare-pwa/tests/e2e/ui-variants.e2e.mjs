@@ -13,7 +13,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../dist/web');
 if (!existsSync(resolve(root, 'index.html'))) throw new Error('run `npm run build:web` first');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
 
 const server = createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -3739,6 +3739,96 @@ try {
     }
   }
   await checkLaunchSplash();
+
+  // Pkg LS2 (SDD_ios_startup_image.md §7.2): iOS startup links, media matching, independent toggle, and non-iOS isolation
+  async function checkIosStartup() {
+    // 1. Non-iOS Chromium: no apple-touch-startup-image links, no /ios-startup/ requests, no toggle in Theme Studio
+    {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+      await context.addInitScript(() => { localStorage.setItem('finance_ui_variant', 'classic'); });
+      const page = await context.newPage();
+      const startupReqs = [];
+      page.on('request', (req) => {
+        if (req.url().includes('/ios-startup/')) startupReqs.push(req.url());
+      });
+      try {
+        await page.goto(base + '/', { waitUntil: 'networkidle' });
+        await page.waitForFunction(() => !document.getElementById('launchSplash'), null, { timeout: 5000 });
+        const linkCount = await page.evaluate(() => document.querySelectorAll('link[rel="apple-touch-startup-image"]').length);
+        check('ios-startup: non-iOS injects 0 links', linkCount === 0, String(linkCount));
+        check('ios-startup: non-iOS makes 0 /ios-startup/ requests', startupReqs.length === 0, startupReqs.join(','));
+        await page.addStyleTag({ content: '#authScreen,#lockScreen,.loading-bar{display:none!important}' });
+        await page.click('#securityBtn');
+        await page.locator('#launchSplashToggle').waitFor({ state: 'visible', timeout: 5000 });
+        const toggleCount = await page.locator('#iosStartupImageToggle').count();
+        check('ios-startup: non-iOS hides toggle in Theme Studio', toggleCount === 0);
+      } finally {
+        await context.close();
+      }
+    }
+
+    // 2. Simulated iPhone (430x932 @3, pug, light): 24 links, 1 matching href returning image/jpeg, 0 auto downloads
+    {
+      const context = await browser.newContext({
+        viewport: { width: 430, height: 932 },
+        deviceScaleFactor: 3,
+        colorScheme: 'light',
+        serviceWorkers: 'block',
+      });
+      await context.addInitScript(() => {
+        Object.defineProperty(navigator, 'standalone', { value: false, configurable: true });
+        localStorage.setItem('finance_ui_variant', 'classic');
+        localStorage.setItem('finance_theme_pack', 'pug');
+      });
+      const page = await context.newPage();
+      const startupReqs = [];
+      page.on('request', (req) => {
+        if (req.url().includes('/ios-startup/')) startupReqs.push(req.url());
+      });
+      try {
+        await page.goto(base + '/', { waitUntil: 'networkidle' });
+        await page.waitForFunction(() => !document.getElementById('launchSplash'), null, { timeout: 5000 });
+        const info = await page.evaluate(() => {
+          const links = Array.from(document.querySelectorAll('link[rel="apple-touch-startup-image"]')).map((l) => ({
+            href: l.getAttribute('href') || '',
+            media: l.getAttribute('media') || '',
+          }));
+          // Replace device-width/height with viewport width/height only for matchMedia check in headless Chromium
+          const matching = links.filter((l) =>
+            window.matchMedia(l.media.replace(/device-width/g, 'width').replace(/device-height/g, 'height')).matches
+          );
+          return { total: links.length, matching: matching.map((m) => m.href) };
+        });
+        check('ios-startup: iPhone pug system injects 24 links', info.total === 24, JSON.stringify(info));
+        check('ios-startup: iPhone 430x932@3 light matches pug-light-1290x2796.jpg',
+          info.matching.length === 1 && info.matching[0] === '/ios-startup/pug-light-1290x2796.jpg', JSON.stringify(info));
+        check('ios-startup: page does not eagerly download startup images', startupReqs.length === 0, startupReqs.join(','));
+
+        const fetchRes = await page.evaluate(async () => {
+          const res = await fetch('/ios-startup/pug-light-1290x2796.jpg');
+          return { status: res.status, type: res.headers.get('content-type') || '' };
+        });
+        check('ios-startup: matched JPEG returns 200 image/jpeg', fetchRes.status === 200 && fetchRes.type.includes('image/jpeg'), JSON.stringify(fetchRes));
+
+        // 3 & 4. Toggle visible on iOS, turning it off removes startup links while keeping #launchSplash active
+        await page.addStyleTag({ content: '#authScreen,#lockScreen,.loading-bar{display:none!important}' });
+        await page.click('#securityBtn');
+        await page.locator('#launchSplashToggle').waitFor({ state: 'visible', timeout: 5000 });
+        const toggleVisible = await page.locator('#iosStartupImageToggle').isVisible();
+        check('ios-startup: simulated iPhone shows toggle in Theme Studio', toggleVisible);
+        await page.click('#iosStartupImageToggle');
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        const afterOff = await page.evaluate(() => ({
+          links: document.querySelectorAll('link[rel="apple-touch-startup-image"]').length,
+          splashExists: Boolean(document.getElementById('launchSplash')),
+        }));
+        check('ios-startup: toggle off removes links without affecting #launchSplash', afterOff.links === 0 && afterOff.splashExists, JSON.stringify(afterOff));
+      } finally {
+        await context.close();
+      }
+    }
+  }
+  await checkIosStartup();
 } finally {
   await browser.close();
   server.close();
