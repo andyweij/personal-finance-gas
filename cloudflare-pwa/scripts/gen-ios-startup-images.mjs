@@ -136,10 +136,16 @@ try {
             imgs.map(
               (img) =>
                 new Promise((res, rej) => {
-                  if (img.complete) {
-                    return img.naturalWidth > 0 ? res() : rej(new Error(`failed to load ${img.getAttribute('src')}`));
-                  }
-                  img.addEventListener('load', () => (img.naturalWidth > 0 ? res() : rej(new Error(`empty ${img.getAttribute('src')}`))), { once: true });
+                  const expected = img.getAttribute('data-splash-src');
+                  const verify = () => {
+                    const actual = img.getAttribute('src');
+                    if (actual !== expected) {
+                      return rej(new Error(`unexpected fallback src: expected ${expected}, got ${actual}`));
+                    }
+                    return img.naturalWidth > 0 ? res() : rej(new Error(`failed to load ${actual}`));
+                  };
+                  if (img.complete) return verify();
+                  img.addEventListener('load', verify, { once: true });
                   img.addEventListener('error', () => rej(new Error(`error loading ${img.getAttribute('src')}`)), { once: true });
                 })
             )
