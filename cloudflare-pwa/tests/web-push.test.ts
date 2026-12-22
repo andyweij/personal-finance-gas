@@ -161,4 +161,23 @@ describe('sendWebPush', () => {
     status = 500;
     expect(await sendWebPush(subscription, {}, keys, {}, fakeFetch)).toMatchObject({ ok: false, gone: false });
   });
+
+  it('uses a redirect mode the Workers runtime accepts and never follows a redirect', async () => {
+    const { keys } = await newVapidKeys();
+    const sub = await newBrowserSubscription();
+    const subscription = { endpoint: 'https://web.push.apple.com/abc', p256dh: sub.p256dh, auth: sub.authText };
+    // Cloudflare Workers reject redirect: 'error' with a TypeError before sending; Node's fetch does not, so mimic it.
+    let status = 201;
+    const workersFetch = (async (_url: string, init: RequestInit) => {
+      if (init.redirect !== 'follow' && init.redirect !== 'manual') {
+        throw new TypeError('Invalid redirect value, must be one of "follow" or "manual"');
+      }
+      expect(init.redirect).toBe('manual');
+      return new Response('', { status, headers: status === 302 ? { Location: 'https://elsewhere.test/' } : {} });
+    }) as unknown as typeof fetch;
+
+    expect(await sendWebPush(subscription, {}, keys, {}, workersFetch)).toEqual({ ok: true, status: 201 });
+    status = 302;
+    expect(await sendWebPush(subscription, {}, keys, {}, workersFetch)).toMatchObject({ ok: false, gone: false, status: 302 });
+  });
 });
