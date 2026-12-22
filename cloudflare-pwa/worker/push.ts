@@ -41,6 +41,7 @@ import {
   isAllowedPushEndpoint,
   isValidSubscriptionKeys,
   sendWebPush,
+  type PushSendResult,
   type PushSubscriptionKeys,
   type VapidKeys,
 } from './webPush';
@@ -181,11 +182,51 @@ async function postPush(
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(topic));
     topic = base64UrlEncode(new Uint8Array(digest).slice(0, 24));
   }
+  let result: PushSendResult;
   try {
-    return await sendWebPush(sub, payload, keys, { ttl, topic }, fetchImpl);
+    result = await sendWebPush(sub, payload, keys, { ttl, topic }, fetchImpl);
   } catch (error) {
-    return { ok: false, status: 0, gone: false, detail: error instanceof Error ? error.message : String(error) };
+    result = { ok: false, status: 0, gone: false, detail: error instanceof Error ? error.message : String(error) };
   }
+  if (!result.ok) logPushFailure(sub.endpoint, payload.tag, result);
+  return result;
+}
+
+/** Push-service host only: the endpoint path is the device's capability token and must not reach the logs. */
+function pushServiceHost(endpoint: string): string {
+  try {
+    return new URL(endpoint).host;
+  } catch {
+    return 'invalid-endpoint';
+  }
+}
+
+/**
+ * Short failure code for logs and the test-notification toast, e.g. "403 BadJwtToken".
+ * Apple and Mozilla answer with JSON ({"reason": ...} / {"errno": ..., "message": ...}); other bodies are not shown.
+ */
+export function describePushFailure(result: Extract<PushSendResult, { ok: false }>): string {
+  let reason = '';
+  try {
+    const body = JSON.parse(result.detail) as { reason?: unknown; message?: unknown };
+    const raw = typeof body.reason === 'string' ? body.reason : typeof body.message === 'string' ? body.message : '';
+    reason = raw.replace(/[^\w .:-]/g, '').trim().slice(0, 60);
+  } catch {
+    // not JSON
+  }
+  const code = result.status > 0 ? String(result.status) : 'network';
+  return reason ? `${code} ${reason}` : code;
+}
+
+function logPushFailure(endpoint: string, tag: string, result: Extract<PushSendResult, { ok: false }>) {
+  console.warn('[push] send failed:', {
+    host: pushServiceHost(endpoint),
+    tag,
+    status: result.status,
+    gone: result.gone,
+    reason: describePushFailure(result),
+    detail: result.detail.slice(0, 200),
+  });
 }
 
 /** 測試通知也沿用訂閱的失敗清理規則。 */
@@ -193,7 +234,7 @@ export async function deliverPush(
   db: D1Database,
   sub: Pick<PushSubscriptionRow, 'endpoint' | 'p256dh' | 'auth' | 'failure_count' | 'user_id'>,
   payload: PushPayload, keys: VapidKeys, fetchImpl: typeof fetch = fetch, ttl?: number
-): Promise<boolean> {
+): Promise<PushSendResult> {
   const result = await postPush(sub, payload, keys, fetchImpl, ttl);
   if (result.ok) {
     if (Number(sub.failure_count) > 0) {
@@ -206,7 +247,7 @@ export async function deliverPush(
     await db.prepare('UPDATE push_subscriptions SET failure_count = failure_count + 1 WHERE user_id = ? AND endpoint = ?')
       .bind(sub.user_id, sub.endpoint).run();
   }
-  return result.ok;
+  return result;
 }
 
 async function readReminderData(
