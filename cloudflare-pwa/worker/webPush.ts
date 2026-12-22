@@ -186,7 +186,9 @@ export async function sendWebPush(
   try {
     const res = await fetchImpl(sub.endpoint, {
       method: 'POST',
-      redirect: 'error',
+      // Cloudflare Workers' fetch only accepts 'follow' or 'manual'; 'error' throws before the request is sent.
+      // With 'manual' a 3xx falls through to the non-2xx branch below, so redirects are still never followed.
+      redirect: 'manual',
       headers,
       body,
       signal: AbortSignal.timeout(10_000),
