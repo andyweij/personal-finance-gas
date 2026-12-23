@@ -7,6 +7,7 @@
 > 1. Pkg LS2：iPhone 從主畫面開啟 App 時，系統先顯示一張啟動圖。啟動圖是各主題開場畫面的**完整畫面**（§3），用現有開場素材產生（§4）
 > 2. 「外觀與個人主題」新增「iOS 啟動圖」開關，與「開場動畫」開關各自獨立（§5）
 > **狀態**：規格待審。§8 列出要在實機確認的 iOS 行為
+> **後續**：v2.78.0（Pkg LS3）把啟動圖改成純底色，本文件 §3.1、§3.2、§3.4、§4.3、§4.4 已由 `docs/SDD_ios_startup_solid.md` 取代；其他章節照舊
 > **前置閱讀**：
 > - `docs/SDD_launch_splash.md`（Pkg LS1：開場畫面的播放機制、§4.4 Android 底色、§8 第 3 項）
 > - `web/index.html` 的 `#launchSplash` 與 `<style id="launchSplashStyle">`
