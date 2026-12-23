@@ -255,7 +255,7 @@ export function renderThemeStudio(region: HTMLElement): void {
     const iosHint = document.createElement('p');
     iosHint.className = 'muted';
     iosHint.style.marginTop = '-4px';
-    iosHint.textContent = '只影響 iPhone。切換後要先從主畫面刪除金流嶼，再重新加入主畫面才會生效；換主題後想讓啟動圖跟著換，也要重新加入。';
+    iosHint.textContent = '只影響 iPhone。開啟時，從主畫面打開 App 會先顯示開場底色，不會閃白畫面。切換或換主題後要重新加入主畫面才會生效：先確認帳目都已同步（還有待同步的帳目時不要刪除 App），刪除主畫面的金流嶼，再用 Safari 開啟網站，選好主題與這個開關、重新載入頁面後，按「分享 → 加入主畫面」。';
     region.appendChild(iosHint);
   }
 

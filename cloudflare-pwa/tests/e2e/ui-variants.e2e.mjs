@@ -3767,7 +3767,7 @@ try {
       }
     }
 
-    // 2. Simulated iPhone (430x932 @3, pug, light): 24 links, 1 matching href returning image/jpeg, 0 auto downloads
+    // 2. Simulated iPhone (430x932 @3, pug, light): 24 links, 1 matching href returning image/png, 0 auto downloads
     {
       const context = await browser.newContext({
         viewport: { width: 430, height: 932 },
@@ -3800,15 +3800,15 @@ try {
           return { total: links.length, matching: matching.map((m) => m.href) };
         });
         check('ios-startup: iPhone pug system injects 24 links', info.total === 24, JSON.stringify(info));
-        check('ios-startup: iPhone 430x932@3 light matches pug-light-1290x2796.jpg',
-          info.matching.length === 1 && info.matching[0] === '/ios-startup/pug-light-1290x2796.jpg', JSON.stringify(info));
+        check('ios-startup: iPhone 430x932@3 light matches pug-light-1290x2796.png',
+          info.matching.length === 1 && info.matching[0] === '/ios-startup/pug-light-1290x2796.png', JSON.stringify(info));
         check('ios-startup: page does not eagerly download startup images', startupReqs.length === 0, startupReqs.join(','));
 
         const fetchRes = await page.evaluate(async () => {
-          const res = await fetch('/ios-startup/pug-light-1290x2796.jpg');
+          const res = await fetch('/ios-startup/pug-light-1290x2796.png');
           return { status: res.status, type: res.headers.get('content-type') || '' };
         });
-        check('ios-startup: matched JPEG returns 200 image/jpeg', fetchRes.status === 200 && fetchRes.type.includes('image/jpeg'), JSON.stringify(fetchRes));
+        check('ios-startup: matched PNG returns 200 image/png', fetchRes.status === 200 && fetchRes.type.includes('image/png'), JSON.stringify(fetchRes));
 
         // 3 & 4. Toggle visible on iOS, turning it off removes startup links while keeping #launchSplash active
         await page.addStyleTag({ content: '#authScreen,#lockScreen,.loading-bar{display:none!important}' });

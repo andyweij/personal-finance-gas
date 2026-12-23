@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.77.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.78.0';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0043';
@@ -10,6 +10,7 @@ export const DB_SCHEMA_VERSION = '0043';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.78.0：iPhone 的啟動圖改成開場畫面的底色（Pkg LS3）。之前啟動圖是開場畫面播完的樣子，接上開場動畫時會閃一下、像動畫播了兩次；現在從底色直接淡入，只播一次，也一樣不會閃白畫面。已經加入主畫面的金流嶼要重新加入才會換成新的啟動圖：先確認帳目都已同步（還有待同步的帳目時不要刪除 App），再刪除主畫面的金流嶼，用 Safari 開啟網站、選好主題，確認「iOS 啟動圖」已開啟，重新載入頁面後，再按「分享 → 加入主畫面」。Android 與電腦不受影響。經典版與簡潔版都適用。不需要資料庫遷移。',
   'v2.77.0：iPhone 從主畫面開啟 App 時，不再先閃白畫面，改成先顯示目前主題的開場畫面（Pkg LS2），接著照常播放開場動畫。啟動圖依「加入主畫面」當時的主題與淺色／深色決定；換主題後想讓它跟著換，需要從主畫面刪除金流嶼再重新加入。可在「外觀與個人主題」單獨關閉，不影響開場動畫。Android 與電腦不受影響，也不會多下載任何檔案。經典版與簡潔版都適用。不需要資料庫遷移。',
   'v2.76.0：新增開啟 App 的開場動畫（Pkg LS1）。依目前的主題包顯示對應的開場畫面：經典（極簡宣紙 SVG）、巴哥、柴犬、陳平安（城頭獨守・四劍齊出）。從主畫面打開 App、或把 App 滑掉後再打開時，會先顯示開場畫面，App 準備好後自動淡出，接到主畫面或鎖定畫面；開場畫面出現後最多 1.6 秒（含淡出）就一定讓開、不再擋住操作，點一下或按 Enter／空白鍵／Esc 可以立即跳過。從背景切回 App 時不會出現；系統開啟「減少動態效果」時只淡出、不播動畫；不想看可以在「外觀與個人主題」關閉。Android 開啟 App 時最先出現的底色改成跟 App 圖示的主題一致。經典版與簡潔版都適用。不需要資料庫遷移。',
   'v2.75.0：簡潔版首頁的置頂 Memo 可以左右滑動看全部（Pkg MM1）。以前首頁只顯示最近更新的 2 則置頂 Memo，現在所有置頂的 Memo 都會出現（最多 20 則），一頁兩則，往左或往右滑換頁，下方圓點顯示目前在第幾頁，標題旁顯示置頂數量；電腦上可以按兩側的箭頭換頁。在第 2 頁以後勾選待辦或開啟 Memo，回來時會停在原本那一頁，卡片不會跳動。不需要資料庫遷移。',

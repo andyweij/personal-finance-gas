@@ -187,7 +187,7 @@
             'media',
             'screen and (device-width: ' + dev[0] + 'px) and (device-height: ' + dev[1] + 'px) and (-webkit-device-pixel-ratio: ' + dev[2] + ') and (orientation: portrait)' + iv.scheme
           );
-          startupLink.setAttribute('href', '/ios-startup/' + iv.name + '-' + pxW + 'x' + pxH + '.jpg');
+          startupLink.setAttribute('href', '/ios-startup/' + iv.name + '-' + pxW + 'x' + pxH + '.png');
           document.head.appendChild(startupLink);
         }
       }
