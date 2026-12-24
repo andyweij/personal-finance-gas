@@ -1,10 +1,10 @@
-# 資料庫 Schema 設計架構（v2.78.0 / D1 Schema `0043`）
+# 資料庫 Schema 設計架構（v2.79.0 / D1 Schema `0044`）
 
 > **系統架構**：Cloudflare D1（SQLite）雲端主資料庫 ＋ 瀏覽器 IndexedDB 離線優先快取（`LocalFinanceDB`）
 >
-> **最新 Migration**：[`0043_mcp_tokens.sql`](../migrations/0043_mcp_tokens.sql)（`0042` 由 [SDD_local_encryption.md](./SDD_local_encryption.md) 預留，目前沒有這個檔案）
+> **最新 Migration**：[`0044_networth_items.sql`](../migrations/0044_networth_items.sql)（`0042` 由 [SDD_local_encryption.md](./SDD_local_encryption.md) 預留，目前沒有這個檔案）
 >
-> **對應版本**：`APP_VERSION = 2.70.0` / `DB_SCHEMA_VERSION = 0043` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
+> **對應版本**：`APP_VERSION = 2.79.0` / `DB_SCHEMA_VERSION = 0044` / `SW_CACHE_VERSION = finance-pwa`（v1.8.14 起實際快取名稱為 `finance-pwa-<建置雜湊>`，由建置自動產生）
 
 ---
 
@@ -235,8 +235,9 @@ erDiagram
 #### 9. `networth_history`（每月淨資產歷史快照）
 - **主鍵**：`PRIMARY KEY (user_id, year_month)`
 - **索引**：`idx_networth_user_updated (user_id, updated_at)`
-- **欄位**：`user_id`, `year_month`, `snapshot_date`, `total_assets`, `total_liabilities`, `net_worth`, `high_liquidity_assets`, `investment_assets`, `insurance_assets`, `monthly_income`, `monthly_consumption`, `savings_rate`, `note`, `updated_at`, `breakdown_json`（`0031`，v2.11.0）。
+- **欄位**：`user_id`, `year_month`, `snapshot_date`, `total_assets`, `total_liabilities`, `net_worth`, `high_liquidity_assets`, `investment_assets`, `insurance_assets`, `monthly_income`, `monthly_consumption`, `savings_rate`, `note`, `updated_at`, `breakdown_json`（`0031`，v2.11.0）, `items_json`（`0044`，v2.79.0）。
 - **`breakdown_json`**：`TEXT NOT NULL DEFAULT '{}'`，快照當下各細分類的台幣金額 `{"assets":{"活存":…,"台股":…},"liabilities":{"房貸餘額":…}}`，供「自訂淨資產統計」自由勾選分類；`'{}'` 表示 0031 之前的快照（只有合計，只能推算投資類整組、保單、負債全部的組合）。
+- **`items_json`**：`TEXT NOT NULL DEFAULT '[]'`，快照當下每個帳戶、每檔持股與每筆負債的明細陣列（含未計入淨資產項目，`included: false`），不存銀行代碼、帳號與備註；`'[]'` 表示 0044 之前的快照。單月最多 500 列（超額依 `included × side × subCategory` 彙總）。
 - **口徑**：僅彙總 `isAssetIncludedInNetWorth === true`（排除觀察清單、獨立帳本與單筆排除項目）與 `include_in_net_worth = 1` 帳本的流水收支。
 
 ---
@@ -340,6 +341,7 @@ flowchart LR
 | `0040` | `0040_tax_insurance_month_close.sql` | `app_settings` 新增 `tax_profile_json`（股利稅務試算設定，Pkg E）、`insurance_policies_json`（保單總覽，Pkg F）與 `month_close_json`（月結對帳紀錄，Pkg G）。向後相容、+0 額外 D1 查詢（v2.56.0–v2.58.0） |
 | `0041` | `0041_dividend_schedule.sql` | 新增 `dividend_schedule`（全市場共用的除權息預告；除息提醒與股票頁「近期除息」使用，Pkg J2）。向後相容的新表（v2.58.0） |
 | `0043` | `0043_mcp_tokens.sql` | 新增 `mcp_tokens`（MCP 個人存取權杖，只存 SHA-256 雜湊與末四碼）與 `mcp_usage`（每日用量計數），Pkg N。向後相容的新表；未遷移時改密碼、重設密碼、停用帳號與每日清理照常運作，`/api/mcp-tokens` 回 `503`。跳過的 `0042` 由 Pkg L3 預留（v2.64.2） |
+| `0044` | `0044_networth_items.sql` | `networth_history` 新增 `items_json TEXT NOT NULL DEFAULT '[]'`（月底快照每個帳戶、每檔持股與每筆負債的明細，Pkg NS1）。向後相容；建立快照時未遷移會略過缺少的欄位照常寫入合計，但匯入含明細的備份時會中止並提示先執行 `0044`（v2.79.0） |
 
 ---
 

@@ -352,6 +352,16 @@ export const FEATURE_ENTRIES = [
     simple: { kind: 'element', tab: 'assets', elementId: 'assetCardsSection' },
   },
   {
+    id: 'networth_history',
+    label: '淨資產歷史快照',
+    area: 'assets',
+    summary: '查看每月底的資產負債合計、各帳戶餘額與持股明細',
+    keywords: ['快照', '歷史', '月底', '明細', '淨值紀錄'],
+    help: 'month_close',
+    classic: { tab: 'assets', elementId: 'assetHistorySection' },
+    simple: { kind: 'element', tab: 'assets', elementId: 'assetHistorySection' },
+  },
+  {
     id: 'stock_screenshot',
     label: '券商成交／配息截圖',
     area: 'invest',

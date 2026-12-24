@@ -7,10 +7,13 @@ import { cleanupExpiredAuthData } from './auth';
 import { cleanupMcpData } from './mcp/auth';
 import { syncDividendSchedule } from './dividendSchedule';
 import {
-  computeAssetEffectiveTwdValue,
   computeAssetTwdValue,
+  computeLoanAmortizationSummary,
   computeSavingsAccountSummary,
   computeSinkingReserveForMonth,
+  computeStockPositionSummary,
+  ensureActiveLedgers,
+  isStockAsset,
   resolveSinkingItemForLog,
   getEffectiveLedgerId,
   isAssetIncludedInNetWorth,
@@ -24,12 +27,20 @@ import {
 } from '../shared/recurring';
 import {
   buildInstallmentDedupKey,
+  computeCreditCardSummary,
   computeInstallmentScheduleAmounts,
   getInstallmentEntryDate,
   monthsBetweenYm,
 } from '../shared/creditCard';
+import { roundTo } from '../shared/format';
+import type { AssetItem, NetWorthSnapshotItem } from '../shared/types';
 import { assertUserId, ensureAppSettings, exportFullSnapshot } from './sync';
 import { serializeNetWorthBreakdown } from '../shared/netWorthCustom';
+import {
+  MAX_NET_WORTH_ITEM_NAME_LEN,
+  normalizeSnapshotSubCategory,
+  serializeNetWorthItems,
+} from '../shared/netWorthItems';
 import { shouldSkipRecurringForTrial } from '../shared/subscriptionRadar';
 
 /**
@@ -366,41 +377,136 @@ export async function runMonthEndSnapshotD1(
   // v2.11.0 (0031): TWD value per sub-category, for the custom net-worth statistic
   const breakdownAssets: Record<string, number> = {};
   const breakdownLiabilities: Record<string, number> = {};
-  const subKey = (item: { subCategory?: string }, fallback: string) =>
-    String(item.subCategory || '').trim() || fallback;
+  // v2.79.0 (0044, Pkg NS1): per-account / per-holding / per-liability snapshot items
+  const snapshotItems: NetWorthSnapshotItem[] = [];
+  const ledgerNameMap = new Map(ensureActiveLedgers(full.ledgers).map((l) => [l.id, l.name]));
+
+  const evaluateAssetForSnapshot = (
+    item: AssetItem
+  ): {
+    twdValue: number;
+    amount: number | null;
+    isStock: boolean;
+    ticker?: string;
+    shares?: number;
+    price?: number;
+    costBasis?: number | null;
+  } => {
+    const fx = full.settings;
+    if (item.isCreditCard) {
+      const s = computeCreditCardSummary(item, full.cashflowLogs, full.savingsAdjustments || [], [], fx, parts.ymd);
+      return { twdValue: s.currentBalanceTwd, amount: s.currentBalanceNative, isStock: false };
+    }
+    if (item.isLinkedSavings) {
+      if (item.balanceAnchorDate && item.balanceAnchorDate > parts.ymd) {
+        // v1.8.13 review: the savings anchor was reset AFTER the snapshot date (e.g. a missed snapshot caught up
+        // later). The anchor amount already includes the entries between the snapshot date and the anchor — back
+        // them out so the snapshot shows the balance as of its own date.
+        const logs = exported.cashflowLogs;
+        const adjs = exported.savingsAdjustments || [];
+        const isForeign = String(item.currency || 'TWD').toUpperCase() !== 'TWD';
+        const price = item.ticker ? item.unitPrice : item.unitPrice || 1;
+        const baseNative = isForeign ? item.quantityOrAmount * price : 0;
+        const afterSnapshot = computeSavingsAccountSummary(
+          { ...item, quantityOrAmount: 0, balanceAnchorDate: parts.ymd, balanceAnchorAt: '9999-12-31T23:59:59.999Z' },
+          logs,
+          adjs,
+          fx
+        );
+        const afterAnchor = computeSavingsAccountSummary({ ...item, quantityOrAmount: 0 }, logs, adjs, fx);
+        const twdValue = computeAssetTwdValue(item, fx) - (afterSnapshot.currentBalanceTwd - afterAnchor.currentBalanceTwd);
+        const amount = isForeign
+          ? roundTo(baseNative - (afterSnapshot.currentBalanceNative - afterAnchor.currentBalanceNative), 2)
+          : twdValue;
+        return { twdValue, amount, isStock: false };
+      }
+      const s = computeSavingsAccountSummary(item, full.cashflowLogs, full.savingsAdjustments || [], fx);
+      return { twdValue: s.currentBalanceTwd, amount: s.currentBalanceNative, isStock: false };
+    }
+    if (isStockAsset(item)) {
+      const ticker = item.ticker ? String(item.ticker).trim() : undefined;
+      // SDD §3.2: branch on whether the ENTIRE filtered stockTransactions list is non-empty (matches computeAssetEffectiveTwdValue)
+      if (full.stockTransactions.length > 0) {
+        const s = computeStockPositionSummary(item, full.stockTransactions, fx);
+        return {
+          twdValue: s.marketValueTwd,
+          amount: s.marketValue,
+          isStock: true,
+          ticker,
+          shares: s.currentShares,
+          price: s.marketPrice,
+          costBasis: s.hasCostBasis ? s.costBasis : null,
+        };
+      }
+      const shares = Number(item.quantityOrAmount || 0);
+      // Match computeAssetTwdValue: a tickerless item with unitPrice 0 treats unit price as 1
+      const price = item.ticker ? Number(item.unitPrice || 0) : Number(item.unitPrice || 1);
+      const amount = roundTo(shares * price, 2);
+      const costBasis = item.costBasis !== null && item.costBasis !== undefined ? Number(item.costBasis) : null;
+      return {
+        twdValue: computeAssetTwdValue(item, fx),
+        amount,
+        isStock: true,
+        ticker,
+        shares,
+        price,
+        costBasis,
+      };
+    }
+    if (item.majorType === '負債' && item.isAmortizingLoan) {
+      const s = computeLoanAmortizationSummary(item, fx, parts.ymd);
+      return { twdValue: s.currentBalanceTwd, amount: s.currentBalance, isStock: false };
+    }
+    const price = item.ticker ? item.unitPrice : item.unitPrice || 1;
+    return {
+      twdValue: computeAssetTwdValue(item, fx),
+      amount: Number(item.quantityOrAmount || 0) * Number(price || 0),
+      isStock: false,
+    };
+  };
 
   for (const item of full.assetItems) {
-    if (!isAssetIncludedInNetWorth(item, full.ledgers)) continue;
-    let twdValue = computeAssetEffectiveTwdValue(
-      item,
-      full.settings,
-      full.cashflowLogs,
-      full.savingsAdjustments,
-      full.stockTransactions,
-      parts.ymd
-    );
-    if (item.isLinkedSavings && item.balanceAnchorDate && item.balanceAnchorDate > parts.ymd) {
-      // v1.8.13 review: the savings anchor was reset AFTER the snapshot date (e.g. a missed snapshot caught up
-      // later). The anchor amount already includes the entries between the snapshot date and the anchor — back
-      // them out so the snapshot shows the balance as of its own date.
-      const fx = full.settings;
-      const logs = exported.cashflowLogs;
-      const adjs = exported.savingsAdjustments || [];
-      const afterSnapshot = computeSavingsAccountSummary(
-        { ...item, quantityOrAmount: 0, balanceAnchorDate: parts.ymd, balanceAnchorAt: '9999-12-31T23:59:59.999Z' },
-        logs,
-        adjs,
-        fx
-      ).currentBalanceTwd;
-      const afterAnchor = computeSavingsAccountSummary({ ...item, quantityOrAmount: 0 }, logs, adjs, fx)
-        .currentBalanceTwd;
-      twdValue = computeAssetTwdValue(item, fx) - (afterSnapshot - afterAnchor);
+    // SDD §3.1: skip deleted and watchlist items; include excluded items with included: false
+    if (item.deletedAt || item.isWatchlist) continue;
+    if (item.majorType !== '資產' && item.majorType !== '負債') continue;
+    const included = isAssetIncludedInNetWorth(item, full.ledgers);
+    const val = evaluateAssetForSnapshot(item);
+    const twdValue = Math.round(val.twdValue);
+    // Keep holdings with shares > 0 even when quote/price is 0 so they never silently vanish
+    if (twdValue === 0 && !(val.isStock && (val.shares ?? 0) > 0)) continue;
+
+    const side: 'asset' | 'liability' = item.majorType === '資產' ? 'asset' : 'liability';
+    const subCategory = normalizeSnapshotSubCategory(item.subCategory, side);
+    const ledgerId = getEffectiveLedgerId(item);
+    const ledgerName = (ledgerNameMap.get(ledgerId) || '').slice(0, MAX_NET_WORTH_ITEM_NAME_LEN);
+    const currency = String(item.currency || 'TWD').trim().toUpperCase() || 'TWD';
+    const fxRate = resolveFxRate(item.currency, full.settings);
+
+    const snapshotItem: NetWorthSnapshotItem = {
+      assetId: item.id,
+      name: String(item.itemName || '').trim().slice(0, MAX_NET_WORTH_ITEM_NAME_LEN),
+      side,
+      subCategory,
+      ledgerId,
+      ledgerName,
+      included,
+      currency,
+      fxRate,
+      amount: val.amount,
+      twdValue,
+    };
+    if (val.isStock) {
+      if (val.ticker) snapshotItem.ticker = val.ticker;
+      snapshotItem.shares = val.shares ?? 0;
+      snapshotItem.price = val.price ?? 0;
+      snapshotItem.costBasis = val.costBasis ?? null;
     }
-    if (twdValue === 0) continue;
-    if (item.majorType === '資產') {
+    snapshotItems.push(snapshotItem);
+
+    if (!included) continue;
+    if (side === 'asset') {
       totalAssets += twdValue;
-      const k = subKey(item, '其他資產');
-      breakdownAssets[k] = (breakdownAssets[k] || 0) + twdValue;
+      breakdownAssets[subCategory] = (breakdownAssets[subCategory] || 0) + twdValue;
       if (item.liquidity === '高流動' || item.isLinkedSavings) highLiquidityAssets += twdValue;
       if (
         item.subCategory === '台股' ||
@@ -411,15 +517,15 @@ export async function runMonthEndSnapshotD1(
         investmentAssets += twdValue;
       }
       if (item.subCategory === '保單(保價金)') insuranceAssets += twdValue;
-    } else if (item.majorType === '負債') {
+    } else {
       totalLiabilities += twdValue;
-      const k = subKey(item, '其他負債');
-      breakdownLiabilities[k] = (breakdownLiabilities[k] || 0) + twdValue;
+      breakdownLiabilities[subCategory] = (breakdownLiabilities[subCategory] || 0) + twdValue;
     }
   }
 
   const netWorth = Math.round(totalAssets - totalLiabilities);
   const breakdownJson = serializeNetWorthBreakdown({ assets: breakdownAssets, liabilities: breakdownLiabilities });
+  const itemsJson = serializeNetWorthItems(snapshotItems);
 
   let monthlyIncome = 0;
   let monthlyCoreExpense = 0;
@@ -469,8 +575,17 @@ export async function runMonthEndSnapshotD1(
     `自動快照 @ ${parts.ymd}`,
     nowIso,
   ];
-  const writeSnapshot = (withBreakdown: boolean) =>
-    db.batch([
+  // v2.79.0 (Pkg NS1 §3.5): retry by removing whichever optional column SQLite reports as missing,
+  // independent of error order (up to 2 retries for breakdown_json and items_json).
+  const optionalCols: Array<{ col: 'breakdown_json' | 'items_json'; val: string }> = [
+    { col: 'breakdown_json', val: breakdownJson },
+    { col: 'items_json', val: itemsJson },
+  ];
+  const writeSnapshot = (cols: typeof optionalCols) => {
+    const colSql = cols.map((c) => `, ${c.col}`).join('');
+    const phSql = cols.map(() => ', ?').join('');
+    const colVals = cols.map((c) => c.val);
+    return db.batch([
       db
         .prepare('INSERT OR IGNORE INTO user_sync_state (user_id, change_seq, data_epoch, updated_at) VALUES (?, 0, 1, ?)')
         .bind(uid, nowIso),
@@ -480,17 +595,26 @@ export async function runMonthEndSnapshotD1(
       db
         .prepare(
           `INSERT OR REPLACE INTO networth_history
-            (user_id, year_month, snapshot_date, total_assets, total_liabilities, net_worth, high_liquidity_assets, investment_assets, insurance_assets, monthly_income, monthly_consumption, savings_rate, note, updated_at${withBreakdown ? ', breakdown_json' : ''}, change_seq)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${withBreakdown ? ', ?' : ''}, COALESCE((SELECT change_seq FROM user_sync_state WHERE user_id = ?), 0))`
+            (user_id, year_month, snapshot_date, total_assets, total_liabilities, net_worth, high_liquidity_assets, investment_assets, insurance_assets, monthly_income, monthly_consumption, savings_rate, note, updated_at${colSql}, change_seq)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${phSql}, COALESCE((SELECT change_seq FROM user_sync_state WHERE user_id = ?), 0))`
         )
-        .bind(...values, ...(withBreakdown ? [breakdownJson] : []), uid),
+        .bind(...values, ...colVals, uid),
     ]);
-  try {
-    await writeSnapshot(true);
-  } catch (err) {
-    // v2.11.0: migration 0031 not applied yet — keep writing the totals (the batch is atomic, nothing was written)
-    if (!/breakdown_json/i.test(String((err as Error)?.message || err))) throw err;
-    await writeSnapshot(false);
+  };
+  let remainingCols = optionalCols.slice();
+  for (let attempt = 0; attempt <= optionalCols.length; attempt++) {
+    try {
+      await writeSnapshot(remainingCols);
+      break;
+    } catch (err) {
+      const msg = String((err as Error)?.message || err);
+      const isMissingColErr = /no such column|has no column/i.test(msg);
+      const missingIdx = isMissingColErr
+        ? remainingCols.findIndex((c) => new RegExp(`\\b${c.col}\\b`, 'i').test(msg))
+        : -1;
+      if (missingIdx === -1) throw err;
+      remainingCols = remainingCols.filter((_, i) => i !== missingIdx);
+    }
   }
 
   return {
