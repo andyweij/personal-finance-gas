@@ -9,6 +9,14 @@ import { normalizeCardPerks } from '../shared/cardPerks';
 import { MEMO_MAX_PER_USER, normalizeMemoColor, normalizeMemoLinks, normalizeMemoTags, validateMemoInput } from '../shared/memo';
 import { createEmptyCashSplitState, isEmptyCashSplitState, normalizeCashSplitState } from '../shared/cashSplit';
 import { parseNetWorthBreakdown, serializeNetWorthBreakdown } from '../shared/netWorthCustom';
+import {
+  checkNetWorthItems,
+  chunkRowsByBytesAndCount,
+  NET_WORTH_HISTORY_D1_CHUNK_BYTES,
+  parseNetWorthItems,
+  parseNetWorthItemsWithStats,
+  serializeNetWorthItems,
+} from '../shared/netWorthItems';
 import { atomicGroupKeyOf, orderMutationsByDependencies } from '../shared/syncOrder';
 import type { FxRateSource } from '../shared/currency';
 import { countD1Queries } from './d1Budget';
@@ -676,6 +684,8 @@ function mapNetWorthRow(r: Record<string, unknown>): NetWorthHistory {
     updatedAt: String(r.updated_at),
     // v2.11.0 (0031): per-sub-category values; null before the migration or for older snapshots
     breakdown: parseNetWorthBreakdown(r.breakdown_json),
+    // v2.79.0 (0044, Pkg NS1): per-account / holding / liability items; null before migration or for older snapshots
+    items: parseNetWorthItems(r.items_json),
   };
 }
 
@@ -1016,6 +1026,16 @@ async function hasAssetCreditCardColumns(db: D1Database): Promise<boolean> {
 async function hasNetworthBreakdownColumn(db: D1Database): Promise<boolean> {
   try {
     await db.prepare('SELECT breakdown_json FROM networth_history LIMIT 0').all();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** v2.79.0 (Pkg NS1): whether migration 0044 (networth_history.items_json) has been applied */
+async function hasNetworthItemsColumn(db: D1Database): Promise<boolean> {
+  try {
+    await db.prepare('SELECT items_json FROM networth_history LIMIT 0').all();
     return true;
   } catch {
     return false;
@@ -4282,7 +4302,8 @@ export async function importFullSnapshot(
   db: D1Database,
   userId: string,
   data: Partial<FinanceSnapshot>,
-  mode: 'merge' | 'replace' = 'merge'
+  mode: 'merge' | 'replace' = 'merge',
+  options: { requiresNetWorthItems?: boolean } = {}
 ): Promise<{
   importedLogs: number;
   importedRecurring: number;
@@ -4290,6 +4311,8 @@ export async function importFullSnapshot(
   importedAssets: number;
   /** v1.8.17 review: ledgers recreated because imported records pointed at a ledger missing from the backup */
   recoveredLedgers: number;
+  /** v2.79.0 (Pkg NS1 §3.6): months where snapshot items were skipped or failed checkNetWorthItems */
+  itemsIssueMonths: string[];
 }> {
   const uid = assertUserId(userId);
   const nowIso = new Date().toISOString();
@@ -4503,15 +4526,31 @@ export async function importFullSnapshot(
     recoveredLedgerCount = recoveredLedgerIds.size;
   }
 
+  let hasAnyNonEmptyItems = false;
+  const itemsIssueMonthSet = new Set<string>();
   const validatedHistory = (data.netWorthHistory || []).map((h, i) => {
     const ym = typeof h.yearMonth === 'string' ? h.yearMonth.trim() : '';
     if (!/^\d{4}-\d{2}$/.test(ym)) throw new Error(`匯入資料格式錯誤：netWorthHistory 第 ${i + 1} 筆的年月無效。`);
     const num = (v: unknown) => Math.round(toSafeNumber(v, 0));
+    const totalAssets = num(h.totalAssets);
+    const totalLiabilities = num(h.totalLiabilities);
+    const breakdown = parseNetWorthBreakdown(h.breakdown);
+    if (Array.isArray(h.items) && h.items.length > 0) hasAnyNonEmptyItems = true;
+    const parsedItems = parseNetWorthItemsWithStats(h.items);
+    const itemsCheck = checkNetWorthItems({
+      totalAssets,
+      totalLiabilities,
+      breakdown,
+      items: parsedItems.items,
+    });
+    if (parsedItems.skippedCount > 0 || itemsCheck === 'mismatch') {
+      itemsIssueMonthSet.add(ym);
+    }
     return {
       yearMonth: ym,
       snapshotDate: typeof h.snapshotDate === 'string' ? h.snapshotDate : `${ym}-01`,
-      totalAssets: num(h.totalAssets),
-      totalLiabilities: num(h.totalLiabilities),
+      totalAssets,
+      totalLiabilities,
       netWorth: num(h.netWorth),
       highLiquidityAssets: num(h.highLiquidityAssets),
       investmentAssets: num(h.investmentAssets),
@@ -4520,7 +4559,8 @@ export async function importFullSnapshot(
       monthlyConsumption: num(h.monthlyConsumption),
       savingsRate: toSafeNumber(h.savingsRate, 0),
       note: typeof h.note === 'string' ? h.note : '',
-      breakdownJson: serializeNetWorthBreakdown(parseNetWorthBreakdown(h.breakdown)),
+      breakdownJson: serializeNetWorthBreakdown(breakdown),
+      itemsJson: serializeNetWorthItems(parsedItems.items),
     };
   });
 
@@ -4605,6 +4645,14 @@ export async function importFullSnapshot(
   if (!hasInstallmentsTable && validatedInstallments.length > 0) {
     throw new Error(
       '伺服器資料庫尚未完成升級（缺少分期付款資料表），請先執行 0024 資料庫遷移後再匯入備份。'
+    );
+  }
+  const needsItemsColCheck =
+    hasAnyNonEmptyItems || Boolean(options.requiresNetWorthItems) || validatedHistory.length > 0;
+  const hasItemsCol = needsItemsColCheck ? await hasNetworthItemsColumn(db) : false;
+  if (!hasItemsCol && (hasAnyNonEmptyItems || Boolean(options.requiresNetWorthItems))) {
+    throw new Error(
+      '伺服器資料庫尚未完成升級（缺少「快照明細」欄位），請先執行 0044 資料庫遷移後再匯入備份。'
     );
   }
 
@@ -5045,17 +5093,22 @@ export async function importFullSnapshot(
 
   if (validatedHistory.length > 0) {
     // v2.11.0: breakdown_json (0031) is derived detail — on a database without the column it is left out
+    // v2.79.0 (Pkg NS1 §3.6–§3.7): items_json (0044) is written when present (missing column with items was already aborted above);
+    // rows are chunked by both count and 500 KB byte limit so a D1 parameter never exceeds 2 MB after double-escaping.
     const hasBreakdown = await hasNetworthBreakdownColumn(db);
-    const historyColCount = hasBreakdown ? 14 : 13;
+    const extraCols: Array<{ col: string; get: (h: (typeof validatedHistory)[number]) => string }> = [];
+    if (hasBreakdown) extraCols.push({ col: 'breakdown_json', get: (h) => h.breakdownJson });
+    if (hasItemsCol) extraCols.push({ col: 'items_json', get: (h) => h.itemsJson });
+    const historyColCount = 13 + extraCols.length;
     const historySelectCols = Array.from({ length: historyColCount }, (_, i) => `json_extract(value, '$[${i}]')`).join(', ');
-    const historySql = `INSERT OR REPLACE INTO networth_history (user_id, year_month, snapshot_date, total_assets, total_liabilities, net_worth, high_liquidity_assets, investment_assets, insurance_assets, monthly_income, monthly_consumption, savings_rate, note, updated_at${hasBreakdown ? ', breakdown_json' : ''}, change_seq) SELECT ?, ${historySelectCols}, ${CURR_SEQ_SQL} FROM json_each(?) WHERE true`;
+    const extraColNames = extraCols.map((c) => `, ${c.col}`).join('');
+    const historySql = `INSERT OR REPLACE INTO networth_history (user_id, year_month, snapshot_date, total_assets, total_liabilities, net_worth, high_liquidity_assets, investment_assets, insurance_assets, monthly_income, monthly_consumption, savings_rate, note, updated_at${extraColNames}, change_seq) SELECT ?, ${historySelectCols}, ${CURR_SEQ_SQL} FROM json_each(?) WHERE true`;
     const historyRows = validatedHistory.map((h) => [
       h.yearMonth, h.snapshotDate, h.totalAssets, h.totalLiabilities, h.netWorth, h.highLiquidityAssets,
       h.investmentAssets, h.insuranceAssets, h.monthlyIncome, h.monthlyConsumption, h.savingsRate, h.note, nowIso,
-      ...(hasBreakdown ? [h.breakdownJson] : []),
+      ...extraCols.map((c) => c.get(h)),
     ]);
-    for (let i = 0; i < historyRows.length; i += IMPORT_CHUNK_ROWS) {
-      const chunk = historyRows.slice(i, i + IMPORT_CHUNK_ROWS);
+    for (const chunk of chunkRowsByBytesAndCount(historyRows, IMPORT_CHUNK_ROWS, NET_WORTH_HISTORY_D1_CHUNK_BYTES)) {
       stmts.push(db.prepare(historySql).bind(uid, uid, JSON.stringify(chunk)));
     }
   }
@@ -5190,5 +5243,6 @@ export async function importFullSnapshot(
     importedSinking: countChanged(sinkingRange),
     importedAssets: countChanged(assetsRange),
     recoveredLedgers: recoveredLedgerCount,
+    itemsIssueMonths: Array.from(itemsIssueMonthSet),
   };
 }

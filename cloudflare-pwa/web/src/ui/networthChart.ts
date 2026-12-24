@@ -8,6 +8,7 @@ import {
   type NetWorthCustomSelection,
 } from '../../../shared/netWorthCustom';
 import { fmtMoney, fmtPct } from './helpers';
+import { openNetWorthSnapshotModal } from './networthSnapshotUi';
 import type { UiContext } from './state';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -646,11 +647,20 @@ export function renderNetWorthChartCard(ctx: UiContext, container: HTMLElement):
   dHead.className = 'nw-detail-head';
   const dTitle = document.createElement('strong');
   dTitle.textContent = `${selectedPoint.yearMonth} 快照明細`;
+  const dActions = document.createElement('div');
+  dActions.className = 'nw-detail-actions';
   const dRate = document.createElement('span');
   dRate.className = 'muted';
   dRate.textContent = `儲蓄率 ${masked ? '••%' : fmtPct(selectedPoint.savingsRate * 100, 1)}`;
+  const dOpenBtn = document.createElement('button');
+  dOpenBtn.type = 'button';
+  dOpenBtn.className = 'btn btn-tinted btn-sm nw-detail-open-btn';
+  dOpenBtn.textContent = '完整明細';
+  dOpenBtn.addEventListener('click', () => openNetWorthSnapshotModal(ctx, selectedPoint.yearMonth));
+  dActions.appendChild(dRate);
+  dActions.appendChild(dOpenBtn);
   dHead.appendChild(dTitle);
-  dHead.appendChild(dRate);
+  dHead.appendChild(dActions);
   detail.appendChild(dHead);
 
   const dGrid = document.createElement('div');

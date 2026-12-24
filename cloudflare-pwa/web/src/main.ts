@@ -1896,7 +1896,7 @@ function bindEvents(ctx: UiContext): void {
   });
 
   el('runSnapshotBtn').addEventListener('click', async () => {
-    if (!confirm('確定立即將目前資產負債總計寫入本月歷史快照？')) return;
+    if (!confirm('確定將目前的資產負債（含各帳戶與持股明細）寫入本月快照？本月已有的快照會被覆蓋。')) return;
     setLoading(true);
     try {
       await ctx.engine.syncNow();

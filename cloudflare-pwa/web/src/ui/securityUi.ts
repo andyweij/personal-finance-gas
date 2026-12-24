@@ -58,6 +58,7 @@ import { renderLockTheme, renderThemedPinDots } from './lockTheme';
 import { clearUnlockedActivity } from './lockGrace';
 import { readThemePack } from './themePackLogic';
 import { clearPendingQuickAction, clearShareInboxCache, flushPendingQuickAction } from './quickActions';
+import { planBackupRestore } from '../../../shared/netWorthItems';
 import { openCategoryRulesModal } from './categoryRulesEntry';
 import { openEinvoiceImportModal } from './einvoiceImportEntry';
 import type { UiContext } from './state';
@@ -2261,11 +2262,13 @@ export function openSecurityModal(ctx: UiContext): void {
     if (!file) return;
     setLoading(true);
     try {
-      const parsed = JSON.parse(await file.text());
+      const rawText = await file.text();
+      const parsed = JSON.parse(rawText);
+      const rawData = (parsed.data || parsed) as Record<string, unknown>;
       // v2.0.0 review finding 4 (SL-8): restoring a backup overwrites the records of ledgers the owner shares with
       // other members (their later edits included) — say so before doing it.
       const backupLedgerIds = new Set(
-        ((parsed.data || parsed)?.ledgers || []).map((l: { id?: unknown }) => String(l?.id || ''))
+        ((rawData?.ledgers as Array<{ id?: unknown }> | undefined) || []).map((l) => String(l?.id || ''))
       );
       const sharedWithOthers = (ctx.engine.getMeta().sharedLedgers || []).filter(
         (s) => s.myRole === 'owner' && s.memberCount > 1 && backupLedgerIds.has(s.ledgerId)
@@ -2282,26 +2285,82 @@ export function openSecurityModal(ctx: UiContext): void {
           return;
         }
       }
-      const headers: Record<string, string> = { 'content-type': 'application/json' };
-      if (ctx.state.currentUser?.id) headers['x-expected-user'] = ctx.state.currentUser.id;
-      const res = await fetch('/api/import/json', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers,
-        body: JSON.stringify({ mode: 'merge', data: parsed.data || parsed }),
+
+      const showPartialRestoreModal = (
+        remainingMonths: string[],
+        reason: string,
+        retryState: BackupItemsRetryContext
+      ) => {
+        const body = openModal('快照明細尚未還原完成');
+        const msg = document.createElement('div');
+        msg.className = 'nws-warn';
+        msg.textContent = `帳務與快照合計已還原，但有 ${remainingMonths.length} 個月的快照明細沒有還原。`;
+        body.appendChild(msg);
+        if (reason) {
+          const detail = document.createElement('p');
+          detail.className = 'muted';
+          detail.style.fontSize = '12.5px';
+          detail.style.marginTop = '8px';
+          detail.textContent = `原因：${reason}`;
+          body.appendChild(detail);
+        }
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'btn btn-primary';
+        retryBtn.style.width = '100%';
+        retryBtn.style.marginTop = '12px';
+        retryBtn.textContent = '繼續還原明細';
+        retryBtn.addEventListener('click', async () => {
+          setLoading(true);
+          try {
+            const retryRes = await retryState.retryPending();
+            handleRestoreOutcome(retryRes, retryState);
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : '繼續還原明細失敗', 'error');
+          } finally {
+            setLoading(false);
+          }
+        });
+        body.appendChild(retryBtn);
+      };
+
+      const handleRestoreOutcome = (res: BackupRestoreOutcome, retryCtx: BackupItemsRetryContext) => {
+        if (res.status === 'partial') {
+          showToast(
+            `帳務與快照合計已還原，但有 ${res.remainingMonths.length} 個月的快照明細沒有還原。`,
+            'error'
+          );
+          showPartialRestoreModal(res.remainingMonths, res.error || '', retryCtx);
+          return;
+        }
+        if (res.status === 'missing_items_support') {
+          closeModal();
+          showToast('帳務與快照合計已還原，但伺服器尚未支援快照明細，明細沒有還原。', 'error');
+          return;
+        }
+        closeModal();
+        const parts: string[] = [];
+        if (res.recoveredLedgers > 0) {
+          parts.push(
+            `完整 JSON 備份還原完成！有紀錄指向不存在的帳本，已重建 ${res.recoveredLedgers} 個「復原的帳本」（不計入淨資產），請到帳本管理確認或轉移。`
+          );
+        } else {
+          parts.push('完整 JSON 備份還原完成！');
+        }
+        if (res.issueMonths.length > 0) {
+          parts.push(`有 ${res.issueMonths.length} 個月的快照明細不完整，合計與分類不受影響。`);
+        }
+        showToast(parts.join(' '), 'success');
+      };
+
+      const retryCtx = createJsonBackupRestoreContext({
+        userId: ctx.state.currentUser?.id || '',
+        rawText,
+        rawData,
+        syncNow: () => ctx.engine.syncNow(true),
       });
-      const json = (await res.json()) as { ok?: boolean; error?: string; recoveredLedgers?: number };
-      if (!res.ok) throw new Error(json.error || 'JSON 還原失敗');
-      await ctx.engine.syncNow(true);
-      closeModal();
-      const recovered = Number(json.recoveredLedgers || 0);
-      // v1.8.17 review finding 2: records pointing at a missing ledger are kept under a recovered ledger
-      showToast(
-        recovered > 0
-          ? `完整 JSON 備份還原完成！有紀錄指向不存在的帳本，已重建 ${recovered} 個「復原的帳本」（不計入淨資產），請到帳本管理確認或轉移。`
-          : '完整 JSON 備份還原完成！',
-        'success'
-      );
+      const outcome = await retryCtx.run();
+      handleRestoreOutcome(outcome, retryCtx);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'JSON 還原失敗', 'error');
     } finally {
@@ -2393,3 +2452,269 @@ function localStorageSafe(): Storage | null {
     return null;
   }
 }
+
+/* ==================== v2.79.0（Pkg NS1 §3.7）大型 JSON 備份分批還原與續傳 ==================== */
+
+export const BACKUP_ITEMS_RESUME_KEY = 'finance_backup_items_resume_v1';
+
+export interface BackupItemsResumeState {
+  userId: string;
+  sha256: string;
+  completedMonths: string[];
+}
+
+export type BackupRestoreOutcome =
+  | { status: 'done'; recoveredLedgers: number; issueMonths: string[] }
+  | { status: 'missing_items_support'; recoveredLedgers: number; issueMonths: string[] }
+  | {
+      status: 'partial';
+      recoveredLedgers: number;
+      issueMonths: string[];
+      remainingMonths: string[];
+      error?: string;
+    };
+
+export interface BackupItemsRetryContext {
+  run: () => Promise<BackupRestoreOutcome>;
+  retryPending: () => Promise<BackupRestoreOutcome>;
+}
+
+interface ImportApiResponse {
+  ok?: boolean;
+  error?: string;
+  recoveredLedgers?: number;
+  itemsIssueMonths?: unknown;
+}
+
+async function computeTextSha256Hex(text: string): Promise<string> {
+  const bytes = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function readBackupResume(storage: Storage | null): BackupItemsResumeState | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(BACKUP_ITEMS_RESUME_KEY);
+    if (!raw) return null;
+    const obj = JSON.parse(raw) as Partial<BackupItemsResumeState>;
+    if (
+      typeof obj?.userId !== 'string' ||
+      typeof obj?.sha256 !== 'string' ||
+      !Array.isArray(obj?.completedMonths)
+    ) {
+      return null;
+    }
+    return {
+      userId: obj.userId,
+      sha256: obj.sha256,
+      completedMonths: obj.completedMonths.filter((m): m is string => typeof m === 'string'),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeBackupResume(storage: Storage | null, state: BackupItemsResumeState): void {
+  if (!storage) return;
+  try {
+    storage.setItem(BACKUP_ITEMS_RESUME_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage quota / privacy mode failures
+  }
+}
+
+function clearBackupResume(storage: Storage | null): void {
+  if (!storage) return;
+  try {
+    storage.removeItem(BACKUP_ITEMS_RESUME_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export interface JsonBackupRestoreOptions {
+  userId: string;
+  rawText: string;
+  rawData: Record<string, unknown>;
+  syncNow: () => Promise<unknown>;
+  fetchFn?: typeof fetch;
+  storage?: Storage | null;
+  confirmResume?: (remainingCount: number) => boolean;
+  singleLimitBytes?: number;
+  batchLimitBytes?: number;
+}
+
+export function createJsonBackupRestoreContext(opts: JsonBackupRestoreOptions): BackupItemsRetryContext {
+  const fetchImpl = opts.fetchFn || fetch;
+  const storage = opts.storage === undefined ? localStorageSafe() : opts.storage;
+  const confirmResumeFn =
+    opts.confirmResume ||
+    ((n: number) =>
+      confirm(
+        `偵測到這份備份先前已完成帳務還原，尚有 ${n} 個月的快照明細未還原。\n\n按「確定」繼續只還原剩下的明細；\n按「取消」重新完整還原。`
+      ));
+
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (opts.userId) headers['x-expected-user'] = opts.userId;
+
+  const postBatch = async (body: string): Promise<{ ok: boolean; status: number; json: ImportApiResponse }> => {
+    const res = await fetchImpl('/api/import/json', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers,
+      body,
+    });
+    const json = (await res.json().catch(() => ({}))) as ImportApiResponse;
+    return { ok: res.ok, status: res.status, json };
+  };
+
+  let fileHash = '';
+  let allItemMonths: string[] = [];
+  const completedSet = new Set<string>();
+  const issueMonthSet = new Set<string>();
+  let recoveredLedgers = 0;
+
+  const sendPendingItemBatches = async (): Promise<BackupRestoreOutcome> => {
+    const remaining = allItemMonths.filter((ym) => !completedSet.has(ym));
+    if (remaining.length === 0) {
+      clearBackupResume(storage);
+      await opts.syncNow();
+      return { status: 'done', recoveredLedgers, issueMonths: Array.from(issueMonthSet) };
+    }
+
+    const plan = planBackupRestore(opts.rawData, {
+      singleLimitBytes: opts.singleLimitBytes,
+      batchLimitBytes: opts.batchLimitBytes,
+      onlyMonths: new Set(remaining),
+    });
+    if (plan.kind !== 'chunked') {
+      clearBackupResume(storage);
+      await opts.syncNow();
+      return { status: 'done', recoveredLedgers, issueMonths: Array.from(issueMonthSet) };
+    }
+
+    for (const batch of plan.itemBatches) {
+      let resp: { ok: boolean; status: number; json: ImportApiResponse };
+      try {
+        resp = await postBatch(batch.body);
+      } catch (err) {
+        await opts.syncNow();
+        return {
+          status: 'partial',
+          recoveredLedgers,
+          issueMonths: Array.from(issueMonthSet),
+          remainingMonths: allItemMonths.filter((ym) => !completedSet.has(ym)),
+          error: err instanceof Error ? err.message : '網路連線失敗',
+        };
+      }
+      if (!resp.ok || !Array.isArray(resp.json.itemsIssueMonths)) {
+        await opts.syncNow();
+        const reason = !resp.ok
+          ? resp.json.error || `HTTP ${resp.status}`
+          : '伺服器回應缺少快照明細確認欄位（可能尚未升級或已回滾）';
+        return {
+          status: 'partial',
+          recoveredLedgers,
+          issueMonths: Array.from(issueMonthSet),
+          remainingMonths: allItemMonths.filter((ym) => !completedSet.has(ym)),
+          error: reason,
+        };
+      }
+      for (const ym of resp.json.itemsIssueMonths) {
+        if (typeof ym === 'string' && ym) issueMonthSet.add(ym);
+      }
+      for (const ym of batch.yearMonths) completedSet.add(ym);
+      if (fileHash) {
+        writeBackupResume(storage, {
+          userId: opts.userId,
+          sha256: fileHash,
+          completedMonths: Array.from(completedSet),
+        });
+      }
+    }
+
+    clearBackupResume(storage);
+    await opts.syncNow();
+    return { status: 'done', recoveredLedgers, issueMonths: Array.from(issueMonthSet) };
+  };
+
+  const run = async (): Promise<BackupRestoreOutcome> => {
+    const initialPlan = planBackupRestore(opts.rawData, {
+      singleLimitBytes: opts.singleLimitBytes,
+      batchLimitBytes: opts.batchLimitBytes,
+    });
+    allItemMonths = initialPlan.allItemMonths;
+
+    if (initialPlan.kind === 'single') {
+      const resp = await postBatch(initialPlan.singleBody);
+      if (!resp.ok) throw new Error(resp.json.error || 'JSON 還原失敗');
+      recoveredLedgers = Number(resp.json.recoveredLedgers || 0);
+      await opts.syncNow();
+      if (initialPlan.hasItems && !Array.isArray(resp.json.itemsIssueMonths)) {
+        return { status: 'missing_items_support', recoveredLedgers, issueMonths: [] };
+      }
+      if (Array.isArray(resp.json.itemsIssueMonths)) {
+        for (const ym of resp.json.itemsIssueMonths) {
+          if (typeof ym === 'string' && ym) issueMonthSet.add(ym);
+        }
+      }
+      return { status: 'done', recoveredLedgers, issueMonths: Array.from(issueMonthSet) };
+    }
+
+    // Chunked path (§3.7): compute SHA-256 and check if resuming an earlier partial restore
+    fileHash = opts.userId ? await computeTextSha256Hex(opts.rawText) : '';
+    const saved = fileHash ? readBackupResume(storage) : null;
+    if (saved && saved.userId === opts.userId && saved.sha256 === fileHash && allItemMonths.length > 0) {
+      const savedDone = new Set(saved.completedMonths);
+      const remaining = allItemMonths.filter((ym) => !savedDone.has(ym));
+      if (remaining.length > 0) {
+        if (confirmResumeFn(remaining.length)) {
+          for (const ym of saved.completedMonths) completedSet.add(ym);
+          return sendPendingItemBatches();
+        }
+        clearBackupResume(storage);
+      } else {
+        clearBackupResume(storage);
+      }
+    }
+
+    // Step 2: send full backup with items stripped (atomic)
+    const baseResp = await postBatch(initialPlan.baseBody);
+    if (!baseResp.ok) throw new Error(baseResp.json.error || 'JSON 還原失敗');
+    recoveredLedgers = Number(baseResp.json.recoveredLedgers || 0);
+
+    if (!initialPlan.hasItems) {
+      await opts.syncNow();
+      return { status: 'done', recoveredLedgers, issueMonths: [] };
+    }
+
+    if (fileHash) {
+      writeBackupResume(storage, {
+        userId: opts.userId,
+        sha256: fileHash,
+        completedMonths: [],
+      });
+    }
+
+    // Server rolled back / does not support items_json (response lacks itemsIssueMonths)
+    if (!Array.isArray(baseResp.json.itemsIssueMonths)) {
+      await opts.syncNow();
+      return {
+        status: 'partial',
+        recoveredLedgers,
+        issueMonths: [],
+        remainingMonths: allItemMonths.slice(),
+        error: '伺服器回應缺少快照明細確認欄位（可能尚未升級或已回滾）',
+      };
+    }
+
+    // Step 3: send item batches sequentially
+    return sendPendingItemBatches();
+  };
+
+  return { run, retryPending: sendPendingItemBatches };
+}
+

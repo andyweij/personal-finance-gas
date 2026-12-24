@@ -36,6 +36,7 @@ import {
   TRASH_SVG, fmtPct, bindSubmit } from './helpers';
 import { buildLedgerSelectField, getActiveLedgers, renderLedgerSwitcherBar, resolveActiveLedger } from './ledgerUi';
 import { renderNetWorthChartCard } from './networthChart';
+import { openNetWorthSnapshotModal } from './networthSnapshotUi';
 import { renderReorderList } from './reorderHelper';
 import { renderCreditCardsAndInstallmentsCard } from './creditCardUi';
 export { resetCreditCardUiState } from './creditCardUi';
@@ -799,24 +800,45 @@ export function renderAssetsTab(ctx: UiContext): void {
   } else {
     for (const h of history) {
       const row = document.createElement('div');
-      row.className = 'list-row';
+      row.className = 'list-row nw-history-row';
+      row.setAttribute('role', 'button');
+      row.tabIndex = 0;
+      row.setAttribute('aria-label', `查看 ${h.yearMonth} 淨資產快照明細`);
+      const open = () => openNetWorthSnapshotModal(ctx, h.yearMonth);
+      row.addEventListener('click', open);
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          open();
+        }
+      });
+
       const main = document.createElement('div');
       main.className = 'item-main';
       const t = document.createElement('div');
       t.className = 'item-title tnum';
       t.textContent = `${h.yearMonth} 淨資產快照`;
       const sub = document.createElement('div');
-      sub.className = 'item-sub tnum';
-      sub.textContent = `總資產 ${fmtMoney(h.totalAssets, ctx.state.masked)} ｜ 總負債 ${fmtMoney(h.totalLiabilities, ctx.state.masked)} ｜ 儲蓄率 ${fmtPct((h.savingsRate * 100), 1)}`;
+      sub.className = 'item-sub nw-history-sub tnum';
+      sub.textContent = `總資產 ${fmtMoney(h.totalAssets, ctx.state.masked)} ｜ 總負債 ${fmtMoney(h.totalLiabilities, ctx.state.masked)} ｜ 儲蓄率 ${ctx.state.masked ? '••%' : fmtPct(h.savingsRate * 100, 1)}`;
       main.appendChild(t);
       main.appendChild(sub);
 
+      const right = document.createElement('div');
+      right.className = 'nw-history-right';
       const amt = document.createElement('div');
       amt.className = 'item-amount';
-      amt.style.color = h.netWorth >= 0 ? 'var(--pos)' : 'var(--neg)';
+      amt.style.color = ctx.state.masked ? 'var(--text)' : h.netWorth >= 0 ? 'var(--pos)' : 'var(--neg)';
       amt.textContent = fmtMoney(h.netWorth, ctx.state.masked);
+      const chevron = document.createElement('span');
+      chevron.className = 'nw-history-chevron';
+      chevron.setAttribute('aria-hidden', 'true');
+      chevron.textContent = '›';
+      right.appendChild(amt);
+      right.appendChild(chevron);
+
       row.appendChild(main);
-      row.appendChild(amt);
+      row.appendChild(right);
       hList.appendChild(row);
     }
   }

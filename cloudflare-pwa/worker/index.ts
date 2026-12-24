@@ -1155,12 +1155,14 @@ export function createApp() {
       const body = (parsed.body && typeof parsed.body === 'object' ? parsed.body : {}) as {
         mode?: 'merge' | 'replace';
         data?: Record<string, unknown>;
+        requiresNetWorthItems?: unknown;
       };
       const summary = await importFullSnapshot(
         c.env.DB,
         user.id,
         (body.data || body) as never,
-        body.mode === 'replace' ? 'replace' : 'merge'
+        body.mode === 'replace' ? 'replace' : 'merge',
+        { requiresNetWorthItems: body.requiresNetWorthItems === true }
       );
       return c.json({ ok: true, ...summary });
     } catch (err) {

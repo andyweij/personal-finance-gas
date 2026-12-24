@@ -569,11 +569,36 @@ export interface NetWorthHistory {
    * null = snapshot taken before 0031 (only the totals above are known).
    */
   breakdown?: NetWorthBreakdown | null;
+  /**
+   * v2.79.0 (0044, Pkg NS1): per-account, per-holding, and per-liability snapshot items.
+   * null = snapshot taken before 0044 (no item-level detail).
+   */
+  items?: NetWorthSnapshotItem[] | null;
 }
 
 export interface NetWorthBreakdown {
   assets: Record<string, number>;
   liabilities: Record<string, number>;
+}
+
+/** v2.79.0 (0044, Pkg NS1): single account / holding / liability entry inside a month-end snapshot */
+export interface NetWorthSnapshotItem {
+  assetId: string;
+  name: string;
+  side: 'asset' | 'liability';
+  subCategory: string;
+  ledgerId: string;
+  ledgerName: string;
+  included: boolean;
+  currency: string;
+  fxRate: number;
+  amount: number | null;
+  twdValue: number;
+  ticker?: string;
+  shares?: number;
+  price?: number;
+  costBasis?: number | null;
+  mergedCount?: number;
 }
 
 export interface RentUtilityRecord {

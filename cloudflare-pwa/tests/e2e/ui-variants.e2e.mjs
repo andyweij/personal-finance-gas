@@ -3829,6 +3829,253 @@ try {
     }
   }
   await checkIosStartup();
+
+  // Pkg NS1 (SDD_networth_snapshot_items.md §6): snapshot items modal in both UI variants at 360px
+  async function checkNetWorthSnapshotItems() {
+    for (const variant of ['classic', 'simple']) {
+      const context = await browser.newContext({ viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
+      await context.addInitScript((v) => {
+        localStorage.setItem('finance_ui_variant', v);
+        localStorage.setItem('finance_masked', '0');
+        localStorage.setItem('finance_assets_collapsed_v1', JSON.stringify({ assetHistorySection: false }));
+      }, variant);
+      const page = await context.newPage();
+      try {
+        await page.goto(base + '/', { waitUntil: 'networkidle' });
+        await page.addStyleTag({ content: '#authScreen,#lockScreen,.loading-bar{display:none!important}' });
+        // Seed IndexedDB snapshot with 4 months: complete items, mismatch, breakdown-only, totals-only
+        await page.evaluate(async () => {
+          const stamp = new Date().toISOString();
+          const history = [
+            {
+              yearMonth: '2026-12',
+              snapshotDate: '2026-12-31',
+              totalAssets: 1200000,
+              totalLiabilities: 250000,
+              netWorth: 950000,
+              highLiquidityAssets: 200000,
+              investmentAssets: 1000000,
+              insuranceAssets: 0,
+              monthlyIncome: 100000,
+              monthlyConsumption: 60000,
+              savingsRate: 0.4,
+              note: '測試備註內容',
+              updatedAt: stamp,
+              breakdown: { assets: { 活存: 200000, 台股: 1000000 }, liabilities: { 房貸餘額: 250000 } },
+              items: [
+                {
+                  assetId: 'sav-1',
+                  name: '超長名稱台幣薪轉銀行活存帳戶用來確認窄螢幕會自動換行不會造成橫向捲動',
+                  side: 'asset',
+                  subCategory: '活存',
+                  ledgerId: 'default',
+                  ledgerName: '個人主帳本',
+                  included: true,
+                  currency: 'TWD',
+                  fxRate: 1,
+                  amount: 200000,
+                  twdValue: 200000,
+                },
+                {
+                  assetId: 'stk-1',
+                  name: '元大台灣50',
+                  side: 'asset',
+                  subCategory: '台股',
+                  ledgerId: 'default',
+                  ledgerName: '個人主帳本',
+                  included: true,
+                  currency: 'TWD',
+                  fxRate: 1,
+                  amount: 1000000,
+                  twdValue: 1000000,
+                  ticker: 'TPE:0050',
+                  shares: 5000,
+                  price: 200,
+                  costBasis: 800000,
+                },
+                {
+                  assetId: 'loan-1',
+                  name: '房屋貸款',
+                  side: 'liability',
+                  subCategory: '房貸餘額',
+                  ledgerId: 'default',
+                  ledgerName: '個人主帳本',
+                  included: true,
+                  currency: 'TWD',
+                  fxRate: 1,
+                  amount: 250000,
+                  twdValue: 250000,
+                },
+                {
+                  assetId: 'ex-1',
+                  name: '公司代管帳戶',
+                  side: 'asset',
+                  subCategory: '活存',
+                  ledgerId: 'biz',
+                  ledgerName: '公司帳本',
+                  included: false,
+                  currency: 'USD',
+                  fxRate: 32,
+                  amount: 1000,
+                  twdValue: 32000,
+                },
+              ],
+            },
+            {
+              yearMonth: '2026-11',
+              snapshotDate: '2026-11-30',
+              totalAssets: 500000,
+              totalLiabilities: 0,
+              netWorth: 500000,
+              highLiquidityAssets: 500000,
+              investmentAssets: 0,
+              insuranceAssets: 0,
+              monthlyIncome: 80000,
+              monthlyConsumption: 50000,
+              savingsRate: 0.375,
+              note: '',
+              updatedAt: stamp,
+              breakdown: { assets: { 活存: 500000 }, liabilities: {} },
+              items: [
+                {
+                  assetId: 'sav-partial',
+                  name: '剩餘項目',
+                  side: 'asset',
+                  subCategory: '活存',
+                  ledgerId: 'default',
+                  ledgerName: '個人主帳本',
+                  included: true,
+                  currency: 'TWD',
+                  fxRate: 1,
+                  amount: 300000,
+                  twdValue: 300000,
+                },
+              ],
+            },
+            {
+              yearMonth: '2026-10',
+              snapshotDate: '2026-10-31',
+              totalAssets: 400000,
+              totalLiabilities: 0,
+              netWorth: 400000,
+              highLiquidityAssets: 400000,
+              investmentAssets: 0,
+              insuranceAssets: 0,
+              monthlyIncome: 0,
+              monthlyConsumption: 0,
+              savingsRate: 0,
+              note: '',
+              updatedAt: stamp,
+              breakdown: { assets: { 活存: 400000 }, liabilities: {} },
+              items: null,
+            },
+            {
+              yearMonth: '2026-09',
+              snapshotDate: '2026-09-30',
+              totalAssets: 300000,
+              totalLiabilities: 0,
+              netWorth: 300000,
+              highLiquidityAssets: 300000,
+              investmentAssets: 0,
+              insuranceAssets: 0,
+              monthlyIncome: 0,
+              monthlyConsumption: 0,
+              savingsRate: 0,
+              note: '',
+              updatedAt: stamp,
+              breakdown: null,
+              items: null,
+            },
+          ];
+          const req = indexedDB.open('personal-finance-pwa-db');
+          await new Promise((resolve, reject) => {
+            req.onerror = () => reject(req.error);
+            req.onsuccess = () => {
+              const db = req.result;
+              const tx = db.transaction('kv', 'readwrite');
+              const store = tx.objectStore('kv');
+              const g = store.get('snapshot');
+              g.onsuccess = () => {
+                store.put({ ...(g.result || {}), netWorthHistory: history }, 'snapshot');
+              };
+              tx.oncomplete = () => { db.close(); resolve(); };
+              tx.onabort = () => { db.close(); reject(tx.error); };
+            };
+          });
+        });
+        await page.reload({ waitUntil: 'networkidle' });
+        await page.addStyleTag({ content: '#authScreen,#lockScreen,.loading-bar{display:none!important}' });
+        await page.click(variant === 'classic' ? '#bottomNav [data-tab="assets"]' : '#simpleNav [data-simple-tab="assets"]');
+        await page.locator('#historyList .nw-history-row').first().waitFor({ state: 'visible', timeout: 5000 });
+
+        // 2. 360px list shows total liabilities & savings rate without ellipsis clipping
+        const firstSubInfo = await page.evaluate(() => {
+          const sub = document.querySelector('#historyList .nw-history-row .nw-history-sub');
+          if (!sub) return null;
+          const cs = getComputedStyle(sub);
+          return { text: sub.textContent || '', whiteSpace: cs.whiteSpace, overflow: cs.overflow };
+        });
+        check(`${variant} nws: 360px list subtitle wraps and shows liabilities & savings rate`,
+          firstSubInfo && firstSubInfo.text.includes('總負債') && firstSubInfo.text.includes('儲蓄率') && firstSubInfo.whiteSpace !== 'nowrap',
+          JSON.stringify(firstSubInfo));
+
+        // 1. Open from list, navigate months
+        await page.locator('#historyList .nw-history-row').first().click();
+        await page.locator('#modalBackdrop.open .nws-modal').waitFor({ state: 'visible', timeout: 5000 });
+        check(`${variant} nws: list opens 2026-12 detail modal`, (await page.textContent('#modalTitle')).includes('2026-12'));
+        const noHScroll = await page.evaluate(() => {
+          const body = document.getElementById('modalBody');
+          const sheet = document.getElementById('modalSheet');
+          return body.scrollWidth <= body.clientWidth + 1 && sheet.scrollWidth <= sheet.clientWidth + 1;
+        });
+        check(`${variant} nws: 360px detail modal has no horizontal scroll`, noHScroll);
+
+        // Next month button disabled on latest, prev goes to 2026-11 (mismatch)
+        check(`${variant} nws: newer button disabled on latest month`,
+          await page.locator('.nws-nav button', { hasText: '下個月' }).isDisabled());
+        await page.locator('.nws-nav button', { hasText: '上個月' }).click();
+        const mismatchText = await page.textContent('#modalBody');
+        check(`${variant} nws: mismatch snapshot shows warning and keeps original total`,
+          mismatchText.includes('這個月的明細不完整') && mismatchText.includes('500,000'), mismatchText.slice(0, 200));
+
+        // 2026-10: breakdown only
+        await page.locator('.nws-nav button', { hasText: '上個月' }).click();
+        const breakdownText = await page.textContent('#modalBody');
+        check(`${variant} nws: breakdown-only snapshot shows explanation`,
+          breakdownText.includes('只記錄到分類'));
+
+        // 2026-09: totals only
+        await page.locator('.nws-nav button', { hasText: '上個月' }).click();
+        const totalsText = await page.textContent('#modalBody');
+        check(`${variant} nws: totals-only snapshot shows explanation`,
+          totalsText.includes('只記錄合計'));
+
+        await page.click('#closeModalBtn');
+
+        // 1b. Open from chart's 完整明細 button
+        await page.locator('#networthChartCard .nw-detail-open-btn').click();
+        await page.locator('#modalBackdrop.open .nws-modal').waitFor({ state: 'visible', timeout: 5000 });
+        check(`${variant} nws: chart button opens detail modal`, (await page.textContent('#modalTitle')).includes('2026-12'));
+        await page.click('#closeModalBtn');
+
+        // 3. Masked mode hides ALL numeric amounts in modal
+        await page.evaluate(() => document.getElementById('maskBtn')?.click());
+        await page.locator('#historyList .nw-history-row').first().click();
+        await page.locator('#modalBackdrop.open .nws-modal').waitFor({ state: 'visible', timeout: 5000 });
+        const maskedModalText = await page.textContent('#modalBody');
+        const leaksMoney =
+          /NT\$\s*\d|USD\s*\d|\d[\d,]*\s*股|\d+(?:\.\d+)?%|950,000|1,200,000|250,000|200,000|5,000|40\.0%/.test(
+            maskedModalText || ''
+          );
+        check(`${variant} nws: masked mode hides all numeric amounts`, !leaksMoney && maskedModalText.includes('•••••'),
+          leaksMoney ? maskedModalText.slice(0, 300) : '');
+        await page.click('#closeModalBtn');
+      } finally {
+        await context.close();
+      }
+    }
+  }
+  await checkNetWorthSnapshotItems();
 } finally {
   await browser.close();
   server.close();
