@@ -156,22 +156,31 @@ export interface NetWorthSnapshotItem {
 | :--- | :--- |
 | 同步 | `mapNetWorthRow` 加上 `items: parseNetWorthItems(r.items_json)`；增量查詢是 `SELECT *`，不用改 |
 | JSON 匯出 | 隨 `netWorthHistory` 帶出，不用改 |
-| JSON 匯入 | `validatedHistory` 加上 `itemsJson`；比照 `hasNetworthBreakdownColumn` 檢查欄位是否存在。舊備份沒有 `items` 時寫 `'[]'`。回應新增 `itemsIssueMonths: string[]`，列出有項目被略過、或 `checkNetWorthItems` 為 `'mismatch'` 的月份 |
+| JSON 匯入 | `validatedHistory` 加上 `itemsJson`；新增 `hasNetworthItemsColumn` 檢查欄位。**備份含明細但缺少欄位時中止匯入**，不可像 `breakdown_json` 那樣默默省略（見下方）。舊備份沒有 `items` 時照常匯入，欄位存在就寫 `'[]'`。回應新增 `itemsIssueMonths: string[]`，列出有項目被略過、或 `checkNetWorthItems` 為 `'mismatch'` 的月份 |
 | 淨值歷史 CSV 匯入 | 不用改。CSV 沒有明細，覆蓋同月份時明細會清空，與現在的 `breakdown_json` 相同 |
 
 `JSON 匯入`的 `h.items` 是使用者提供的資料，必須經過 `parseNetWorthItems`。畫面一律用 `textContent` 顯示。`itemsIssueMonths` 不是空的時，還原完成的訊息加上：「有 N 個月的快照明細不完整，合計與分類不受影響。」
+
+**匯入時缺少 `0044`**：在任何寫入之前檢查，符合以下任一條件且 `items_json` 不存在時，丟出「伺服器資料庫尚未完成升級（缺少「快照明細」欄位），請先執行 0044 資料庫遷移後再匯入備份。」，不改動任何資料：
+
+- `netWorthHistory` 有任一筆的 `items` 是非空陣列。
+- 請求帶有 `requiresNetWorthItems: true`（分批還原的第一批已移除明細，要靠這個旗標告知，見 §3.7）。
+
+這與匯入其他資料時缺少資料表或欄位的現行做法一致。§3.5 的「省略欄位後重試」只用在**建立快照**，不用在匯入。
 
 ### 3.7 還原大型備份
 
 `/api/import/json` 的請求上限是 2 MiB（`MAX_SYNC_BODY_BYTES`），超過時整份備份會以 413 拒絕。加上明細後，備份更容易超過上限，所以由**前端分批還原**（`securityUi.ts`），不提高伺服器上限：
 
 1. 整份請求不超過 1.8 MiB（以 UTF-8 位元組計算）時，照現在的方式一次送出。
-2. 超過時，先送出**移除所有 `items`** 的完整備份。這一批仍是原子操作，帳務、快照合計與 `breakdown` 都在這一批還原。
+2. 超過時，先送出**移除所有 `items`** 的完整備份，備份含有明細時一併帶上 `requiresNetWorthItems: true`。這一批仍是原子操作，帳務、快照合計與 `breakdown` 都在這一批還原。
 3. 再把有明細的月份依位元組分批，每批不超過 1.5 MiB，以 `{ mode: 'merge', data: { netWorthHistory: [...] } }` 依序送到同一個端點。每筆都帶完整的合計、`breakdown` 與 `items`，因為寫入方式是整列覆蓋。
-4. 全部完成後才同步並顯示結果；各批的 `itemsIssueMonths` 合併計算。
+4. 全部完成後才同步並顯示結果；各批的 `itemsIssueMonths` 合併計算。回應沒有 `itemsIssueMonths` 欄位時（例如 Worker 已回滾到舊版），視為明細沒有還原，不可顯示完全成功。
 
 - 第 2 步失敗：與現在相同，沒有任何資料被改動。
-- 第 3 步失敗：停止後續批次，照常同步，並顯示「帳務與快照合計已還原，但有 N 個月的快照明細沒有還原，請用同一個備份檔再還原一次。」每批都是覆蓋寫入，重做不會產生重複資料。
+- 第 3 步失敗：停止後續批次，照常同步，並顯示「帳務與快照合計已還原，但有 N 個月的快照明細沒有還原。」與「繼續還原明細」按鈕。
+- **重試只送未完成的明細批次，不重送第 2 步的完整備份**。明細批次只含 `netWorthHistory`，是覆蓋寫入，重送不會產生重複資料。完整備份則不能隨意重送：交易指向已軟刪除、且不在備份中的帳本時，`importFullSnapshot` 每次都會用新的 id 建立一個「復原的帳本」。
+- 視窗關閉或頁面重新整理後仍要能接續：第 2 步成功後，在 `localStorage` 記下使用者 id、備份檔內容的 SHA-256 與已完成的月份，全部完成後清除。再次選擇同一個檔案時，詢問要「繼續還原明細」（預設，只送剩下的月份）或「重新完整還原」。使用者或檔案不同時不套用這筆紀錄。
 - 移除明細後仍超過 2 MiB 的備份，維持現在的 413 錯誤。這是既有限制，與本 Pkg 無關，不在此處理。
 
 伺服器端寫入 `networth_history` 時，目前固定每 200 列（`IMPORT_CHUNK_ROWS`）組成一個 JSON 參數。明細放進 JSON 後引號會再跳脫一次，體積比請求更大，可能超過 D1 單一參數 2 MB 的上限。因此歷史快照改成**同時**依列數與位元組切分，每個參數不超過 500 KB。其他資料表不變。
@@ -229,8 +238,10 @@ export interface NetWorthSnapshotItem {
 7. 只缺 `items_json`、只缺 `breakdown_json`、兩欄都缺的資料庫，都能寫入快照的合計，且存在的那一欄照常寫入。兩欄都缺時，兩種錯誤回報順序都要測。其他錯誤不重試。
 8. 解析：壞 JSON、非陣列、缺欄位。超過 500 筆且超額項目橫跨活存與台股時，總列數不超過 500、各細分類小計與 `breakdown_json` 一致，再解析一次結果不變。
 9. 核對：總資產 1,000，明細為 600 與 400，後者缺少 `assetId`。匯入後保留 600 那筆，合計與 `breakdown` 不變，`checkNetWorthItems` 為 `'mismatch'`，回應的 `itemsIssueMonths` 包含該月。`included: false` 的項目缺欄位時，也要出現在 `itemsIssueMonths`。
-10. 大型備份：60 個月、每月 200 筆明細（超過 2 MiB），匯出後分批還原，所有月份的明細、合計與 `breakdown` 都與原本相同，每批請求與每個 D1 參數都在上限內。第 3 步中途失敗時，合計已還原；重做一次後完全一致，且沒有重複資料。
-11. 明細不含銀行代碼、帳號與備註。
+10. 大型備份：60 個月、每月 200 筆明細（超過 2 MiB），匯出後分批還原，所有月份的明細、合計與 `breakdown` 都與原本相同，每批請求與每個 D1 參數都在上限內。第 3 步中途失敗時，合計已還原；繼續還原後完全一致。
+11. 重試不重複建立帳本：備份中有交易指向伺服器已軟刪除、且不在備份中的帳本。第 2 步成功、第 3 步失敗後繼續還原，以及重新載入頁面後選同一個檔案繼續還原，兩種情況都只有一個「復原的帳本」，且所有明細都已還原。
+12. 缺少 `items_json` 時匯入含明細的備份：單次與分批都在第一次寫入前中止，提示 `0044`，資料與 `change_seq` 都沒有變動。不含明細的舊備份仍可匯入。回應沒有 `itemsIssueMonths` 時，不顯示完全成功。
+13. 明細不含銀行代碼、帳號與備註。
 
 **E2E**（`ui-variants.e2e.mjs`，兩版都跑）
 
@@ -243,7 +254,7 @@ export interface NetWorthSnapshotItem {
 
 1. `migrations/0044_networth_items.sql`、`DB_SCHEMA_VERSION`、`docs/DATABASE_SCHEMA.md`（欄位說明、遷移表與檔頭）。
 2. `shared/types.ts`、`shared/netWorthItems.ts`。
-3. `worker/automation.ts`、`worker/sync.ts`（`worker/index.ts` 的匯入端點只需帶出 `itemsIssueMonths`，現行寫法已會帶出）。
+3. `worker/automation.ts`、`worker/sync.ts`、`worker/index.ts`（匯入端點讀取 `requiresNetWorthItems` 並傳給 `importFullSnapshot`）。
 4. `web/src/ui/networthSnapshotUi.ts`（明細視窗）、`assetsTab.ts`、`networthChart.ts`、`featureEntries.ts`、`helpGuideUi.ts`、`main.ts`、`styles.css`，以及 `securityUi.ts`（§3.7 分批還原；分批邏輯抽成純函式以便測試）。
 5. §6 的測試，以及版本號與 `VERSION_HIGHLIGHTS`（註明需要資料庫遷移 `0044`）。
 
