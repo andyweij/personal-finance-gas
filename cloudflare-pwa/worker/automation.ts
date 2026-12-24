@@ -439,7 +439,8 @@ export async function runMonthEndSnapshotD1(
         };
       }
       const shares = Number(item.quantityOrAmount || 0);
-      const price = Number(item.unitPrice || 0);
+      // Match computeAssetTwdValue: a tickerless item with unitPrice 0 treats unit price as 1
+      const price = item.ticker ? Number(item.unitPrice || 0) : Number(item.unitPrice || 1);
       const amount = roundTo(shares * price, 2);
       const costBasis = item.costBasis !== null && item.costBasis !== undefined ? Number(item.costBasis) : null;
       return {

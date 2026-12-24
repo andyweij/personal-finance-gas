@@ -835,7 +835,7 @@ describe('v2.79.0 (Pkg NS1) 淨資產快照明細', () => {
       syncNow: async () => {},
       fetchFn: makeMockFetchB(),
       storage: storageB,
-      confirmResume: () => true,
+      confirmResume: () => 'resume',
       singleLimitBytes: 100,
       batchLimitBytes: 450,
     });
@@ -1009,5 +1009,309 @@ describe('v2.79.0 (Pkg NS1) 淨資產快照明細', () => {
     expect(res.status).toBe(400);
     const json = (await res.json()) as { error?: string };
     expect(json.error).toContain('0044');
+  });
+
+  it('PR154 review #1: preserves recoveredLedgers and issueMonths across partial interruption and reload resume', async () => {
+    const db = createTestD1();
+    const nowIso = await seedBaseSettings(db, 'u1');
+    await db
+      .prepare(
+        `INSERT INTO ledgers (user_id, id, name, include_in_net_worth, created_at, updated_at, deleted_at)
+         VALUES ('u1', 'old-ledger', '已刪舊帳本', 1, ?, ?, ?)`
+      )
+      .bind(nowIso, nowIso, nowIso)
+      .run();
+
+    const fullData = {
+      cashflowLogs: [
+        {
+          id: 'cf-1',
+          date: '2026-10-01',
+          yearMonth: '2026-10',
+          type: '日常花費',
+          category: '餐飲',
+          itemName: '午餐',
+          amount: 100,
+          currency: 'TWD',
+          fxRate: 1,
+          twdAmount: 100,
+          source: '手動記帳',
+          note: '',
+          ledgerId: 'old-ledger',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      ],
+      netWorthHistory: [
+        {
+          yearMonth: '2026-10',
+          snapshotDate: '2026-10-31',
+          totalAssets: 1000,
+          totalLiabilities: 0,
+          netWorth: 1000,
+          highLiquidityAssets: 1000,
+          investmentAssets: 0,
+          insuranceAssets: 0,
+          monthlyIncome: 0,
+          monthlyConsumption: 0,
+          savingsRate: 0,
+          note: '',
+          updatedAt: nowIso,
+          breakdown: { assets: { 活存: 1000 }, liabilities: {} },
+          items: [
+            { assetId: 'ok-10', name: 'A', side: 'asset', subCategory: '活存', ledgerId: 'default', ledgerName: '個人主帳本', included: true, currency: 'TWD', fxRate: 1, amount: 1000, twdValue: 1000 },
+            { assetId: '', name: 'BAD', side: 'asset', subCategory: '活存', ledgerId: 'default', ledgerName: '個人主帳本', included: true, currency: 'TWD', fxRate: 1, amount: 0, twdValue: 0 },
+          ],
+        },
+        {
+          yearMonth: '2026-11',
+          snapshotDate: '2026-11-30',
+          totalAssets: 1000,
+          totalLiabilities: 0,
+          netWorth: 1000,
+          highLiquidityAssets: 1000,
+          investmentAssets: 0,
+          insuranceAssets: 0,
+          monthlyIncome: 0,
+          monthlyConsumption: 0,
+          savingsRate: 0,
+          note: '',
+          updatedAt: nowIso,
+          breakdown: { assets: { 活存: 1000 }, liabilities: {} },
+          items: [
+            { assetId: 'ok-11', name: 'B', side: 'asset', subCategory: '活存', ledgerId: 'default', ledgerName: '個人主帳本', included: true, currency: 'TWD', fxRate: 1, amount: 500, twdValue: 500 },
+          ],
+        },
+      ],
+    };
+
+    const storage = new MemoryStorage();
+    const rawText = JSON.stringify({ data: fullData });
+    let callCount = 0;
+    const mockFetch: typeof fetch = async (_url, init) => {
+      callCount++;
+      if (callCount === 3) {
+        return new Response(JSON.stringify({ error: 'network lost' }), { status: 503 });
+      }
+      const parsed = JSON.parse(String(init?.body || '{}')) as {
+        mode?: 'merge' | 'replace';
+        data?: Record<string, unknown>;
+        requiresNetWorthItems?: boolean;
+      };
+      const summary = await importFullSnapshot(db, 'u1', (parsed.data || {}) as never, parsed.mode || 'merge', {
+        requiresNetWorthItems: parsed.requiresNetWorthItems === true,
+      });
+      return new Response(JSON.stringify({ ok: true, ...summary }), { status: 200 });
+    };
+
+    const ctx1 = createJsonBackupRestoreContext({
+      userId: 'u1',
+      rawText,
+      rawData: fullData as unknown as Record<string, unknown>,
+      syncNow: async () => {},
+      fetchFn: mockFetch,
+      storage,
+      singleLimitBytes: 100,
+      batchLimitBytes: 450,
+    });
+    const partial = await ctx1.run();
+    expect(partial.status).toBe('partial');
+    expect(partial.recoveredLedgers).toBe(1);
+    expect(partial.issueMonths).toEqual(['2026-10']);
+
+    const saved = JSON.parse(storage.getItem(BACKUP_ITEMS_RESUME_KEY) || '{}');
+    expect(saved.recoveredLedgers).toBe(1);
+    expect(saved.issueMonths).toEqual(['2026-10']);
+    expect(typeof saved.savedAt).toBe('string');
+
+    // Simulate reload and resume
+    const ctx2 = createJsonBackupRestoreContext({
+      userId: 'u1',
+      rawText,
+      rawData: fullData as unknown as Record<string, unknown>,
+      syncNow: async () => {},
+      fetchFn: mockFetch,
+      storage,
+      confirmResume: (info) => {
+        expect(info.recoveredLedgers).toBe(1);
+        expect(typeof info.savedAt).toBe('string');
+        return 'resume';
+      },
+      singleLimitBytes: 100,
+      batchLimitBytes: 450,
+    });
+    const done = await ctx2.run();
+    expect(done.status).toBe('done');
+    expect(done.recoveredLedgers).toBe(1);
+    expect(done.issueMonths.sort()).toEqual(['2026-10', '2026-11']);
+  });
+
+  it('PR154 review #2: tickerless stock with unitPrice 0 uses price=1 to match computeAssetTwdValue', async () => {
+    const db = createTestD1();
+    const nowIso = await seedBaseSettings(db, 'u1');
+    await db
+      .prepare(
+        `INSERT INTO asset_items (
+          user_id, id, ledger_id, update_mode, major_type, sub_category, liquidity,
+          item_name, ticker, quantity_or_amount, currency, unit_price, cost_basis, note,
+          created_at, updated_at
+        ) VALUES ('u1', 'no-ticker-stk', 'default', '手動快照', '資產', '台股', '高流動', '未上市股', '', 1000, 'TWD', 0, 50000, '', ?, ?)`
+      )
+      .bind(nowIso, nowIso)
+      .run();
+
+    await runMonthEndSnapshotD1(db, 'u1', new Date('2026-12-31T15:00:00.000Z'));
+    const h = (await exportFullSnapshot(db, 'u1')).netWorthHistory.find((x) => x.yearMonth === '2026-12')!;
+    const item = h.items!.find((i) => i.assetId === 'no-ticker-stk')!;
+    expect(item.twdValue).toBe(1000);
+    expect(item.price).toBe(1);
+    expect(item.amount).toBe(1000);
+    expect(item.costBasis).toBe(50000);
+    expect((item.amount ?? 0) - (item.costBasis ?? 0)).toBe(-49000);
+    expect(checkNetWorthItems(h)).toBe('ok');
+  });
+
+  it('PR154 review #3 & #4: skips newer server snapshots on resume, and cancel sends zero requests', async () => {
+    const db = createTestD1();
+    const nowIso = await seedBaseSettings(db, 'u1');
+    const storage = new MemoryStorage();
+    const fullData = {
+      netWorthHistory: [
+        {
+          yearMonth: '2026-11',
+          snapshotDate: '2026-11-30',
+          totalAssets: 1000,
+          totalLiabilities: 0,
+          netWorth: 1000,
+          highLiquidityAssets: 1000,
+          investmentAssets: 0,
+          insuranceAssets: 0,
+          monthlyIncome: 0,
+          monthlyConsumption: 0,
+          savingsRate: 0,
+          note: '',
+          updatedAt: nowIso,
+          breakdown: { assets: { 活存: 1000 }, liabilities: {} },
+          items: [
+            { assetId: 'a11', name: 'A11', side: 'asset', subCategory: '活存', ledgerId: 'default', ledgerName: '個人主帳本', included: true, currency: 'TWD', fxRate: 1, amount: 1000, twdValue: 1000 },
+          ],
+        },
+        {
+          yearMonth: '2026-12',
+          snapshotDate: '2026-12-24',
+          totalAssets: 2000,
+          totalLiabilities: 0,
+          netWorth: 2000,
+          highLiquidityAssets: 2000,
+          investmentAssets: 0,
+          insuranceAssets: 0,
+          monthlyIncome: 0,
+          monthlyConsumption: 0,
+          savingsRate: 0,
+          note: '舊備份快照',
+          updatedAt: nowIso,
+          breakdown: { assets: { 活存: 2000 }, liabilities: {} },
+          items: [
+            { assetId: 'a12-old', name: '舊項目', side: 'asset', subCategory: '活存', ledgerId: 'default', ledgerName: '個人主帳本', included: true, currency: 'TWD', fxRate: 1, amount: 2000, twdValue: 2000 },
+          ],
+        },
+      ],
+    };
+    const rawText = JSON.stringify({ data: fullData });
+
+    // Interrupt immediately after base backup (call 2 fails)
+    let call = 0;
+    const mockFetch1: typeof fetch = async (_url, init) => {
+      call++;
+      if (call === 2) return new Response(JSON.stringify({ error: 'offline' }), { status: 503 });
+      const parsed = JSON.parse(String(init?.body || '{}')) as {
+        mode?: 'merge' | 'replace';
+        data?: Record<string, unknown>;
+        requiresNetWorthItems?: boolean;
+      };
+      const summary = await importFullSnapshot(db, 'u1', (parsed.data || {}) as never, parsed.mode || 'merge', {
+        requiresNetWorthItems: parsed.requiresNetWorthItems === true,
+      });
+      return new Response(JSON.stringify({ ok: true, ...summary }), { status: 200 });
+    };
+    const ctx1 = createJsonBackupRestoreContext({
+      userId: 'u1',
+      rawText,
+      rawData: fullData as unknown as Record<string, unknown>,
+      syncNow: async () => {},
+      fetchFn: mockFetch1,
+      storage,
+      singleLimitBytes: 100,
+      batchLimitBytes: 450,
+    });
+    expect((await ctx1.run()).status).toBe('partial');
+
+    // #4: Cancel sends zero requests and keeps resume state
+    let cancelCalls = 0;
+    const ctxCancel = createJsonBackupRestoreContext({
+      userId: 'u1',
+      rawText,
+      rawData: fullData as unknown as Record<string, unknown>,
+      syncNow: async () => {},
+      fetchFn: (async () => {
+        cancelCalls++;
+        return new Response('{}', { status: 200 });
+      }) as typeof fetch,
+      storage,
+      confirmResume: () => 'cancel',
+      singleLimitBytes: 100,
+      batchLimitBytes: 450,
+    });
+    const cancelled = await ctxCancel.run();
+    expect(cancelled.status).toBe('cancelled');
+    expect(cancelCalls).toBe(0);
+    expect(storage.getItem(BACKUP_ITEMS_RESUME_KEY)).not.toBeNull();
+
+    // #3: On 12/31 a newer formal snapshot was written to server for 2026-12
+    await db
+      .prepare(
+        `INSERT OR REPLACE INTO networth_history
+          (user_id, year_month, snapshot_date, total_assets, total_liabilities, net_worth, high_liquidity_assets, investment_assets, insurance_assets, monthly_income, monthly_consumption, savings_rate, note, updated_at, breakdown_json, items_json, change_seq)
+         VALUES ('u1', '2026-12', '2026-12-31', 9999, 0, 9999, 9999, 0, 0, 0, 0, 0, '正式月底快照', ?, '{}', '[{"assetId":"a12-new","name":"新項目","side":"asset","subCategory":"活存","ledgerId":"default","ledgerName":"個人主帳本","included":true,"currency":"TWD","fxRate":1,"amount":9999,"twdValue":9999}]', 99)`
+      )
+      .bind('2026-12-31T15:00:00.000Z')
+      .run();
+
+    const ctxResume = createJsonBackupRestoreContext({
+      userId: 'u1',
+      rawText,
+      rawData: fullData as unknown as Record<string, unknown>,
+      syncNow: async () => {},
+      getCurrentHistory: () => [
+        { yearMonth: '2026-11', snapshotDate: '2026-11-30' },
+        { yearMonth: '2026-12', snapshotDate: '2026-12-31' },
+      ],
+      fetchFn: async (_url, init) => {
+        const parsed = JSON.parse(String(init?.body || '{}')) as {
+          mode?: 'merge' | 'replace';
+          data?: Record<string, unknown>;
+          requiresNetWorthItems?: boolean;
+        };
+        const summary = await importFullSnapshot(db, 'u1', (parsed.data || {}) as never, parsed.mode || 'merge', {
+          requiresNetWorthItems: parsed.requiresNetWorthItems === true,
+        });
+        return new Response(JSON.stringify({ ok: true, ...summary }), { status: 200 });
+      },
+      storage,
+      confirmResume: () => 'resume',
+      singleLimitBytes: 100,
+      batchLimitBytes: 450,
+    });
+    const resumed = await ctxResume.run();
+    expect(resumed.status).toBe('done');
+    expect(resumed.skippedNewerMonths).toEqual(['2026-12']);
+
+    const exp = await exportFullSnapshot(db, 'u1');
+    const nov = exp.netWorthHistory.find((h) => h.yearMonth === '2026-11')!;
+    const dec = exp.netWorthHistory.find((h) => h.yearMonth === '2026-12')!;
+    expect(nov.items![0].assetId).toBe('a11');
+    expect(dec.snapshotDate).toBe('2026-12-31');
+    expect(dec.totalAssets).toBe(9999);
+    expect(dec.items![0].assetId).toBe('a12-new');
   });
 });
