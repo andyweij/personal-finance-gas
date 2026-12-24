@@ -2694,7 +2694,7 @@ export interface JsonBackupRestoreOptions {
   userId: string;
   rawText: string;
   rawData: Record<string, unknown>;
-  syncNow: () => Promise<unknown>;
+  syncNow: () => Promise<{ ok: boolean; error?: string }>;
   getCurrentHistory?: () => Array<{ yearMonth: string; snapshotDate: string }>;
   fetchFn?: typeof fetch;
   storage?: Storage | null;
@@ -2774,16 +2774,24 @@ export function createJsonBackupRestoreContext(opts: JsonBackupRestoreOptions): 
     // When resuming/retrying after an interruption, sync first and skip any month whose
     // server snapshot_date is strictly newer than the backup (never overwrite newer snapshots).
     if (checkServerDates && opts.getCurrentHistory) {
+      let syncRes: { ok: boolean; error?: string } | undefined;
+      let syncError: string | undefined;
       try {
-        await opts.syncNow();
+        syncRes = await opts.syncNow();
       } catch (err) {
+        syncError = err instanceof Error ? err.message : '無法先同步伺服器快照日期，已中止以免覆蓋較新快照';
+      }
+      if (!syncRes || syncRes.ok !== true) {
         return {
           status: 'partial',
           recoveredLedgers,
           issueMonths: Array.from(issueMonthSet),
           skippedNewerMonths: Array.from(skippedNewerSet),
           remainingMonths: remaining,
-          error: err instanceof Error ? err.message : '無法先同步伺服器快照日期，已中止以免覆蓋較新快照',
+          error:
+            syncError ||
+            syncRes?.error ||
+            '無法先同步伺服器快照日期，已中止以免覆蓋較新快照',
         };
       }
       const serverDateByYm = new Map(

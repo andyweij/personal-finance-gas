@@ -653,7 +653,7 @@ describe('v2.79.0 (Pkg NS1) 淨資產快照明細', () => {
       userId: 'u1',
       rawText: JSON.stringify({ data: fullData }),
       rawData: fullData as unknown as Record<string, unknown>,
-      syncNow: async () => {},
+      syncNow: async () => ({ ok: true }),
       fetchFn: mockFetch,
       storage,
     });
@@ -770,7 +770,7 @@ describe('v2.79.0 (Pkg NS1) 淨資產快照明細', () => {
       userId: 'u1',
       rawText,
       rawData: fullData as unknown as Record<string, unknown>,
-      syncNow: async () => {},
+      syncNow: async () => ({ ok: true }),
       fetchFn: makeMockFetch(),
       storage,
       singleLimitBytes: 100, // force chunked
@@ -820,7 +820,7 @@ describe('v2.79.0 (Pkg NS1) 淨資產快照明細', () => {
       userId: 'u1',
       rawText,
       rawData: fullData as unknown as Record<string, unknown>,
-      syncNow: async () => {},
+      syncNow: async () => ({ ok: true }),
       fetchFn: makeMockFetchB(),
       storage: storageB,
       singleLimitBytes: 100,
@@ -832,7 +832,7 @@ describe('v2.79.0 (Pkg NS1) 淨資產快照明細', () => {
       userId: 'u1',
       rawText,
       rawData: fullData as unknown as Record<string, unknown>,
-      syncNow: async () => {},
+      syncNow: async () => ({ ok: true }),
       fetchFn: makeMockFetchB(),
       storage: storageB,
       confirmResume: () => 'resume',
@@ -964,7 +964,7 @@ describe('v2.79.0 (Pkg NS1) 淨資產快照明細', () => {
           },
         ],
       },
-      syncNow: async () => {},
+      syncNow: async () => ({ ok: true }),
       fetchFn: (async () =>
         new Response(JSON.stringify({ ok: true, recoveredLedgers: 0 }), { status: 200 })) as typeof fetch,
       storage: new MemoryStorage(),
@@ -1108,7 +1108,7 @@ describe('v2.79.0 (Pkg NS1) 淨資產快照明細', () => {
       userId: 'u1',
       rawText,
       rawData: fullData as unknown as Record<string, unknown>,
-      syncNow: async () => {},
+      syncNow: async () => ({ ok: true }),
       fetchFn: mockFetch,
       storage,
       singleLimitBytes: 100,
@@ -1129,7 +1129,7 @@ describe('v2.79.0 (Pkg NS1) 淨資產快照明細', () => {
       userId: 'u1',
       rawText,
       rawData: fullData as unknown as Record<string, unknown>,
-      syncNow: async () => {},
+      syncNow: async () => ({ ok: true }),
       fetchFn: mockFetch,
       storage,
       confirmResume: (info) => {
@@ -1238,7 +1238,7 @@ describe('v2.79.0 (Pkg NS1) 淨資產快照明細', () => {
       userId: 'u1',
       rawText,
       rawData: fullData as unknown as Record<string, unknown>,
-      syncNow: async () => {},
+      syncNow: async () => ({ ok: true }),
       fetchFn: mockFetch1,
       storage,
       singleLimitBytes: 100,
@@ -1252,7 +1252,7 @@ describe('v2.79.0 (Pkg NS1) 淨資產快照明細', () => {
       userId: 'u1',
       rawText,
       rawData: fullData as unknown as Record<string, unknown>,
-      syncNow: async () => {},
+      syncNow: async () => ({ ok: true }),
       fetchFn: (async () => {
         cancelCalls++;
         return new Response('{}', { status: 200 });
@@ -1265,6 +1265,34 @@ describe('v2.79.0 (Pkg NS1) 淨資產快照明細', () => {
     const cancelled = await ctxCancel.run();
     expect(cancelled.status).toBe('cancelled');
     expect(cancelCalls).toBe(0);
+    expect(storage.getItem(BACKUP_ITEMS_RESUME_KEY)).not.toBeNull();
+
+    // #3 (re-review): if syncNow returns { ok: false } (without throwing), resume MUST abort and send zero requests
+    let blockedResumeCalls = 0;
+    const ctxSyncFalse = createJsonBackupRestoreContext({
+      userId: 'u1',
+      rawText,
+      rawData: fullData as unknown as Record<string, unknown>,
+      syncNow: async () => ({ ok: false, error: '另一個分頁正在同步' }),
+      getCurrentHistory: () => [
+        { yearMonth: '2026-11', snapshotDate: '2026-11-30' },
+        { yearMonth: '2026-12', snapshotDate: '2026-12-24' }, // stale local date
+      ],
+      fetchFn: (async () => {
+        blockedResumeCalls++;
+        return new Response('{}', { status: 200 });
+      }) as typeof fetch,
+      storage,
+      confirmResume: () => 'resume',
+      singleLimitBytes: 100,
+      batchLimitBytes: 450,
+    });
+    const blockedRes = await ctxSyncFalse.run();
+    expect(blockedRes.status).toBe('partial');
+    if (blockedRes.status === 'partial') {
+      expect(blockedRes.error).toBe('另一個分頁正在同步');
+    }
+    expect(blockedResumeCalls).toBe(0);
     expect(storage.getItem(BACKUP_ITEMS_RESUME_KEY)).not.toBeNull();
 
     // #3: On 12/31 a newer formal snapshot was written to server for 2026-12
@@ -1281,7 +1309,7 @@ describe('v2.79.0 (Pkg NS1) 淨資產快照明細', () => {
       userId: 'u1',
       rawText,
       rawData: fullData as unknown as Record<string, unknown>,
-      syncNow: async () => {},
+      syncNow: async () => ({ ok: true }),
       getCurrentHistory: () => [
         { yearMonth: '2026-11', snapshotDate: '2026-11-30' },
         { yearMonth: '2026-12', snapshotDate: '2026-12-31' },
