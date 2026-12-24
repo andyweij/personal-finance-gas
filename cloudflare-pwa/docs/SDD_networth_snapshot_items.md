@@ -71,6 +71,7 @@ export interface NetWorthSnapshotItem {
   shares?: number;
   price?: number;           // 原幣單價
   costBasis?: number | null; // 原幣總成本；未設定成本時為 null
+  mergedCount?: number;     // 僅彙總列（§2.3）：合併的筆數
 }
 ```
 
@@ -84,7 +85,12 @@ export interface NetWorthSnapshotItem {
 
 - 接受 JSON 字串或陣列。格式不符或空陣列回傳 `null`，不丟例外。
 - 單筆缺少 `assetId`、`side` 或有效的 `twdValue` 時略過該筆。
-- 上限 500 筆，名稱 100 字。超過上限時依台幣絕對值保留最大的，並在最後補上「其他（N 筆）」彙總列，計入與不計入、資產與負債各自彙總，讓加總仍然相等。
+- 名稱上限 100 字。總列數上限 500，**包含彙總列**。項目超過 500 筆時：
+  - 超額項目依 `included`、`side`、`subCategory` 三者分組，每組合併成一筆彙總列，名稱「其他（N 筆）」，`mergedCount = N`、`assetId` 為 `merged:<included>:<side>:<subCategory>`、`amount` 為 `null`、`currency` 為 `TWD`、`fxRate` 為 1、帳本欄位為空字串。`subCategory` 保留原值，各細分類小計因此不變。
+  - 先數出全部項目共有幾組（G），保留台幣絕對值最大的 `500 − G` 筆，其餘才彙總，所以總列數一定不超過 500。
+  - 每個 `included` × `side` 最多 60 種細分類（與 `breakdown_json` 的上限相同），再多的併入「其他資產」或「其他負債」，所以 G 最多 244，不會用完額度。
+  - `subCategory` 為空時，寫入與 `breakdown_json` 相同的預設值（「其他資產」「其他負債」）。
+  - 重新解析已彙總的資料時（匯入、同步），不超過 500 列就原樣保留，不重複彙總。
 
 **容量估計**：每筆約 250 bytes，40 個項目約 10 KB，一年約 120 KB。增量同步只會傳有變動的月份。
 
@@ -108,7 +114,10 @@ export interface NetWorthSnapshotItem {
 | 持股 | `computeStockPositionSummary().marketValue`，並存 `currentShares`、`marketPrice`、`costBasis`（`hasCostBasis` 為 false 時存 `null`） |
 | 其他 | 數量 × 單價（沒有代號且單價為 0 時，單價視為 1，與 `computeAssetTwdValue` 相同） |
 
-- 持股判斷沿用 `computeAssetEffectiveTwdValue` 的順序。沒有任何交易紀錄的持股，現行合計是走 `computeAssetTwdValue`；`twdValue` 必須沿用這個結果，不可改成 `marketValueTwd`，兩者的四捨五入可能差 1 元。
+- 持股要走哪條路徑，看的是**整份** `stockTransactions`（已篩到快照日為止）是否為空，**不是**這檔股票自己有沒有交易，與 `computeAssetEffectiveTwdValue` 相同：
+  - 整份為空：走 `computeAssetTwdValue`，`shares` 為 `quantityOrAmount`，`price` 為 `unitPrice`。
+  - 只要有任何一筆交易：所有持股（包括自己沒有交易的）都走 `computeStockPositionSummary().marketValueTwd`。
+  - 兩條路徑的四捨五入不同，可能差 1 元。例如 0.1234 股 × 100.15 美元 × 匯率 32，前者是 395 元，後者是 396 元。
 - 活存基準日晚於快照日的回推邏輯（v1.8.13）要保留，原幣金額也要用同樣方式回推。
 - `fxRate` 用 `resolveFxRate(item.currency, full.settings)`。
 
@@ -116,7 +125,7 @@ export interface NetWorthSnapshotItem {
 
 - `included` 且 `side = 'asset'` 的 `twdValue` 加總 = `total_assets`
 - `included` 且 `side = 'liability'` 的 `twdValue` 加總 = `total_liabilities`
-- 依細分類加總 = `breakdown_json`
+- `included` 的項目依 `side` 與 `subCategory` 加總 = `breakdown_json`（資產、負債各不超過 60 種細分類時，這是 `breakdown_json` 自己的上限）
 
 ### 3.4 補做快照的限制
 
@@ -124,7 +133,13 @@ export interface NetWorthSnapshotItem {
 
 ### 3.5 遷移尚未套用時
 
-沿用 `breakdown_json` 的做法：寫入失敗且錯誤訊息包含 `items_json` 時，改用不含該欄位的語句重試；再因 `breakdown_json` 失敗時才退到只寫合計。每次 `batch` 是原子操作，失敗時不會留下部分資料。重試只發生在尚未遷移的資料庫，`SNAPSHOT_QUERIES_PER_USER` 不需要調整。
+沿用 `breakdown_json` 的做法，但重試不能依賴錯誤出現的順序。兩個欄位都不存在時，SQLite 只回報欄位清單中**第一個**缺少的欄位，現行語句會先回報 `breakdown_json`，不是 `items_json`。
+
+- 以「目前要寫的選用欄位」清單（一開始是 `breakdown_json`、`items_json`）組出語句。
+- 寫入失敗且錯誤訊息指出清單中的某個欄位不存在時，移除**那個欄位**後重試；最多重試 2 次，最後一定會走到只寫合計的語句。
+- 其他錯誤照樣丟出，不重試。
+
+每次 `batch` 是原子操作，失敗時不會留下部分資料。重試只發生在尚未遷移的資料庫，`SNAPSHOT_QUERIES_PER_USER` 不需要調整。
 
 ### 3.6 其他讀寫路徑
 
@@ -180,14 +195,14 @@ export interface NetWorthSnapshotItem {
 
 **單元測試**（`tests/networth-items.test.ts`）
 
-1. 涵蓋台幣活存、外幣活存、信用卡、攤還貸款、有交易與沒有交易的持股、美股、手動資產，檢查 §3.3 三個不變條件。
+1. 涵蓋台幣活存、外幣活存、信用卡、攤還貸款、持股、美股、手動資產，檢查 §3.3 三個不變條件。持股分三種情況：整份沒有交易；兩檔中只有一檔有交易（沒有交易的那檔用 0.1234 股 × 100.15 美元 × 32，應為 396 元）；兩檔都有交易。
 2. 不計入淨資產的項目標示 `included: false`，合計不變；觀察清單與已刪除項目不收錄。
 3. 沒有報價但有股數的持股仍收錄。
 4. 活存基準日晚於快照日時，原幣與台幣金額都正確回推。
 5. 同月重跑會覆蓋明細；快照後改名或刪除帳戶，舊明細不變。
 6. 匯出再匯入後明細相同；舊備份沒有 `items` 時可以匯入。
-7. 沒有 `items_json`、以及 `items_json` 與 `breakdown_json` 都沒有的資料庫，仍能寫入快照。
-8. 解析：壞 JSON、非陣列、缺欄位、超過 500 筆時的彙總與加總。
+7. 只缺 `items_json`、只缺 `breakdown_json`、兩欄都缺的資料庫，都能寫入快照的合計，且存在的那一欄照常寫入。兩欄都缺時，兩種錯誤回報順序都要測。其他錯誤不重試。
+8. 解析：壞 JSON、非陣列、缺欄位。超過 500 筆且超額項目橫跨活存與台股時，總列數不超過 500、各細分類小計與 `breakdown_json` 一致，再解析一次結果不變。
 9. 明細不含銀行代碼、帳號與備註。
 
 **E2E**（`ui-variants.e2e.mjs`，兩版都跑）
