@@ -84,7 +84,7 @@ export interface NetWorthSnapshotItem {
 新增 `shared/netWorthItems.ts`，提供 `parseNetWorthItems(raw)` 與 `serializeNetWorthItems(items)`，worker 與 web 共用：
 
 - 接受 JSON 字串或陣列。格式不符或空陣列回傳 `null`，不丟例外。
-- 單筆缺少 `assetId`、`side` 或有效的 `twdValue` 時略過該筆。
+- 單筆缺少 `assetId`、`side` 或有效的 `twdValue` 時略過該筆。略過後明細可能不完整，由 §2.4 的核對負責發現，不能只靠「陣列有資料」判斷明細完整。
 - 名稱上限 100 字。總列數上限 500，**包含彙總列**。項目超過 500 筆時：
   - 超額項目依 `included`、`side`、`subCategory` 三者分組，每組合併成一筆彙總列，名稱「其他（N 筆）」，`mergedCount = N`、`assetId` 為 `merged:<included>:<side>:<subCategory>`、`amount` 為 `null`、`currency` 為 `TWD`、`fxRate` 為 1、帳本欄位為空字串。`subCategory` 保留原值，各細分類小計因此不變。
   - 先數出全部項目共有幾組（G），保留台幣絕對值最大的 `500 − G` 筆，其餘才彙總，所以總列數一定不超過 500。
@@ -92,7 +92,16 @@ export interface NetWorthSnapshotItem {
   - `subCategory` 為空時，寫入與 `breakdown_json` 相同的預設值（「其他資產」「其他負債」）。
   - 重新解析已彙總的資料時（匯入、同步），不超過 500 列就原樣保留，不重複彙總。
 
-**容量估計**：每筆約 250 bytes，40 個項目約 10 KB，一年約 120 KB。增量同步只會傳有變動的月份。
+**容量估計**：每筆約 250 bytes，40 個項目約 10 KB，一年約 120 KB。增量同步只會傳有變動的月份。備份檔會隨月份變大，還原方式見 §3.7。
+
+### 2.4 核對明細是否完整
+
+`shared/netWorthItems.ts` 另提供純函式 `checkNetWorthItems(h: NetWorthHistory)`，回傳 `'none'`（沒有明細）、`'ok'` 或 `'mismatch'`。
+
+- 依 §3.3 的不變條件核對總資產、總負債與 `breakdown`；`breakdown` 為 `null` 時只核對合計。任一項不相等就是 `'mismatch'`。
+- 結果**不存進資料庫**，每次顯示時重算。不論明細在哪個環節遺失（匯入、解析、手動改過的備份），畫面都能發現。
+- `'mismatch'` 時保留剩下的明細與原本的合計、分類，不刪除也不修改。顯示方式見 §4.3。
+- 限制：`included: false` 的項目不在合計內，遺失時核對不出來，只能在匯入當下由 §3.6 的略過筆數回報。
 
 ## 3. 寫入快照（`runMonthEndSnapshotD1`）
 
@@ -147,10 +156,25 @@ export interface NetWorthSnapshotItem {
 | :--- | :--- |
 | 同步 | `mapNetWorthRow` 加上 `items: parseNetWorthItems(r.items_json)`；增量查詢是 `SELECT *`，不用改 |
 | JSON 匯出 | 隨 `netWorthHistory` 帶出，不用改 |
-| JSON 匯入 | `validatedHistory` 加上 `itemsJson`；比照 `hasNetworthBreakdownColumn` 檢查欄位是否存在。舊備份沒有 `items` 時寫 `'[]'` |
+| JSON 匯入 | `validatedHistory` 加上 `itemsJson`；比照 `hasNetworthBreakdownColumn` 檢查欄位是否存在。舊備份沒有 `items` 時寫 `'[]'`。回應新增 `itemsIssueMonths: string[]`，列出有項目被略過、或 `checkNetWorthItems` 為 `'mismatch'` 的月份 |
 | 淨值歷史 CSV 匯入 | 不用改。CSV 沒有明細，覆蓋同月份時明細會清空，與現在的 `breakdown_json` 相同 |
 
-`JSON 匯入`的 `h.items` 是使用者提供的資料，必須經過 `parseNetWorthItems`。畫面一律用 `textContent` 顯示。
+`JSON 匯入`的 `h.items` 是使用者提供的資料，必須經過 `parseNetWorthItems`。畫面一律用 `textContent` 顯示。`itemsIssueMonths` 不是空的時，還原完成的訊息加上：「有 N 個月的快照明細不完整，合計與分類不受影響。」
+
+### 3.7 還原大型備份
+
+`/api/import/json` 的請求上限是 2 MiB（`MAX_SYNC_BODY_BYTES`），超過時整份備份會以 413 拒絕。加上明細後，備份更容易超過上限，所以由**前端分批還原**（`securityUi.ts`），不提高伺服器上限：
+
+1. 整份請求不超過 1.8 MiB（以 UTF-8 位元組計算）時，照現在的方式一次送出。
+2. 超過時，先送出**移除所有 `items`** 的完整備份。這一批仍是原子操作，帳務、快照合計與 `breakdown` 都在這一批還原。
+3. 再把有明細的月份依位元組分批，每批不超過 1.5 MiB，以 `{ mode: 'merge', data: { netWorthHistory: [...] } }` 依序送到同一個端點。每筆都帶完整的合計、`breakdown` 與 `items`，因為寫入方式是整列覆蓋。
+4. 全部完成後才同步並顯示結果；各批的 `itemsIssueMonths` 合併計算。
+
+- 第 2 步失敗：與現在相同，沒有任何資料被改動。
+- 第 3 步失敗：停止後續批次，照常同步，並顯示「帳務與快照合計已還原，但有 N 個月的快照明細沒有還原，請用同一個備份檔再還原一次。」每批都是覆蓋寫入，重做不會產生重複資料。
+- 移除明細後仍超過 2 MiB 的備份，維持現在的 413 錯誤。這是既有限制，與本 Pkg 無關，不在此處理。
+
+伺服器端寫入 `networth_history` 時，目前固定每 200 列（`IMPORT_CHUNK_ROWS`）組成一個 JSON 參數。明細放進 JSON 後引號會再跳脫一次，體積比請求更大，可能超過 D1 單一參數 2 MB 的上限。因此歷史快照改成**同時**依列數與位元組切分，每個參數不超過 500 KB。其他資料表不變。
 
 ## 4. 畫面（經典版與簡潔版共用）
 
@@ -178,10 +202,11 @@ export interface NetWorthSnapshotItem {
 - 所有金額、股數、匯率與損益都遵守隱藏金額（`ctx.state.masked`）。
 - 窄螢幕（360 px）不可橫向捲動，名稱過長時換行，不截斷金額。
 
-### 4.3 沒有明細的快照
+### 4.3 沒有明細或明細不完整的快照
 
 - 有 `breakdown`：顯示各細分類小計，並註明「這個月的快照只記錄到分類，沒有各帳戶與持股明細。」
 - 也沒有 `breakdown`：只顯示合計與收支，註明「這個月的快照只記錄合計。」
+- `checkNetWorthItems` 為 `'mismatch'`：在明細上方顯示警示「這個月的明細不完整，加總與快照合計不符。請以合計與分類金額為準。」上方的合計照常顯示快照原值；有 `breakdown` 時，組標題的小計用 `breakdown` 的金額，沒有剩餘明細的分類也要列出。
 
 ### 4.4 手動快照的確認文字
 
@@ -203,21 +228,23 @@ export interface NetWorthSnapshotItem {
 6. 匯出再匯入後明細相同；舊備份沒有 `items` 時可以匯入。
 7. 只缺 `items_json`、只缺 `breakdown_json`、兩欄都缺的資料庫，都能寫入快照的合計，且存在的那一欄照常寫入。兩欄都缺時，兩種錯誤回報順序都要測。其他錯誤不重試。
 8. 解析：壞 JSON、非陣列、缺欄位。超過 500 筆且超額項目橫跨活存與台股時，總列數不超過 500、各細分類小計與 `breakdown_json` 一致，再解析一次結果不變。
-9. 明細不含銀行代碼、帳號與備註。
+9. 核對：總資產 1,000，明細為 600 與 400，後者缺少 `assetId`。匯入後保留 600 那筆，合計與 `breakdown` 不變，`checkNetWorthItems` 為 `'mismatch'`，回應的 `itemsIssueMonths` 包含該月。`included: false` 的項目缺欄位時，也要出現在 `itemsIssueMonths`。
+10. 大型備份：60 個月、每月 200 筆明細（超過 2 MiB），匯出後分批還原，所有月份的明細、合計與 `breakdown` 都與原本相同，每批請求與每個 D1 參數都在上限內。第 3 步中途失敗時，合計已還原；重做一次後完全一致，且沒有重複資料。
+11. 明細不含銀行代碼、帳號與備註。
 
 **E2E**（`ui-variants.e2e.mjs`，兩版都跑）
 
 - 從列表與走勢圖都能開啟明細，切換月份正常。
 - 360 px 寬時列表看得到總負債與儲蓄率，視窗沒有橫向捲動。
 - 隱藏金額時，視窗內沒有任何數字金額。
-- 沒有明細的舊快照顯示說明文字。
+- 沒有明細的舊快照顯示說明文字；明細不完整的快照顯示警示，合計維持原值。
 
 ## 7. 交付項目
 
 1. `migrations/0044_networth_items.sql`、`DB_SCHEMA_VERSION`、`docs/DATABASE_SCHEMA.md`（欄位說明、遷移表與檔頭）。
 2. `shared/types.ts`、`shared/netWorthItems.ts`。
-3. `worker/automation.ts`、`worker/sync.ts`。
-4. `web/src/ui/networthSnapshotUi.ts`（明細視窗）、`assetsTab.ts`、`networthChart.ts`、`featureEntries.ts`、`helpGuideUi.ts`、`main.ts`、`styles.css`。
+3. `worker/automation.ts`、`worker/sync.ts`（`worker/index.ts` 的匯入端點只需帶出 `itemsIssueMonths`，現行寫法已會帶出）。
+4. `web/src/ui/networthSnapshotUi.ts`（明細視窗）、`assetsTab.ts`、`networthChart.ts`、`featureEntries.ts`、`helpGuideUi.ts`、`main.ts`、`styles.css`，以及 `securityUi.ts`（§3.7 分批還原；分批邏輯抽成純函式以便測試）。
 5. §6 的測試，以及版本號與 `VERSION_HIGHLIGHTS`（註明需要資料庫遷移 `0044`）。
 
 **上線時間**：月底快照在每月最後一天自動執行。要讓 2026-12 有明細，需要在 12/31 的排程前部署；或在 12/31 當天（台灣時間）部署後，手動按一次「記錄快照」。跨到 2027-01 之後就只能寫入 1 月的快照。
