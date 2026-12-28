@@ -337,6 +337,21 @@ describe('AI API', () => {
     expect(JSON.parse(status)).toMatchObject({ available: true, configured: true, keyHint: KEY.slice(-4), usedToday: 0, dailyLimit: 60 });
   });
 
+  it('accepts the newer "AQ." key format, and still rejects an incomplete paste', async () => {
+    const newKey = 'AQ.Ab8TestKey_0123456789-abcdefghijklmnopqrstuvwxyz01';
+    const res = await call('PUT', '/api/ai/key', { apiKey: newKey });
+    expect(res.status).toBe(200);
+    expect(geminiCalls[0].key).toBe(newKey);
+    expect(await (await call('GET', '/api/ai/status')).json()).toMatchObject({ configured: true, keyHint: newKey.slice(-4) });
+
+    for (const bad of ['AQ.short', `${newKey} extra`]) {
+      const rejected = await call('PUT', '/api/ai/key', { apiKey: bad });
+      expect(rejected.status).toBe(400);
+      expect(((await rejected.json()) as { error: string }).error).toContain('不像 Gemini API 金鑰');
+    }
+    expect(geminiCalls).toHaveLength(1);
+  });
+
   it('rejects a key Google says is invalid', async () => {
     vi.stubGlobal('fetch', async () =>
       Response.json({ error: { status: 'INVALID_ARGUMENT', message: 'API key not valid. Please pass a valid API key.' } }, { status: 400 })

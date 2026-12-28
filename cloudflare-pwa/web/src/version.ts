@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 declare const __BUILD_COMMIT__: string | undefined;
 declare const __BUILD_TIME__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.79.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.79.1';
 export const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'local';
 export const DB_SCHEMA_VERSION = '0044';
@@ -10,6 +10,7 @@ export const DB_SCHEMA_VERSION = '0044';
 export const SW_CACHE_VERSION = 'finance-pwa';
 
 export const VERSION_HIGHLIGHTS: string[] = [
+  'v2.79.1：修正無法儲存新版 Gemini API 金鑰的問題。Google AI Studio 新發的金鑰改為「AQ.」開頭，之前會被誤判為「這看起來不像 Gemini API 金鑰」；現在新舊兩種格式都可以使用。經典版與簡潔版都適用。不需要資料庫遷移。',
   'v2.79.0：淨資產快照新增明細紀錄與完整檢視視窗（Pkg NS1）。每次月底自動快照、手動「記錄本月淨值快照」、月結精靈與漏跑補做，現在都會保存當時每個帳戶的餘額、每檔持股的股數／股價／成本與每筆負債（不含銀行代碼、帳號與備註）；不計入淨資產的項目會另外分組顯示，不影響合計。在「資產負債」頁下方「最近 12 個月快照」點選任一月份（手機上不再截斷總負債與儲蓄率），或在走勢圖的「快照明細」點「完整明細」，也可以從「🔍 找功能」搜尋「淨資產歷史快照」。沒有明細的舊快照仍可點開查看已有的合計與分類；大型 JSON 備份還原支援自動分批與中斷續傳。經典版與簡潔版都適用。需執行資料庫遷移 0044（跳過預留的 0042）。',
   'v2.78.0：iPhone 的啟動圖改成開場畫面的底色（Pkg LS3）。之前啟動圖是開場畫面播完的樣子，接上開場動畫時會閃一下、像動畫播了兩次；現在從底色直接淡入，只播一次，也一樣不會閃白畫面。已經加入主畫面的金流嶼要重新加入才會換成新的啟動圖：先確認帳目都已同步（還有待同步的帳目時不要刪除 App），再刪除主畫面的金流嶼，用 Safari 開啟網站、選好主題，確認「iOS 啟動圖」已開啟，重新載入頁面後，再按「分享 → 加入主畫面」。Android 與電腦不受影響。經典版與簡潔版都適用。不需要資料庫遷移。',
   'v2.77.0：iPhone 從主畫面開啟 App 時，不再先閃白畫面，改成先顯示目前主題的開場畫面（Pkg LS2），接著照常播放開場動畫。啟動圖依「加入主畫面」當時的主題與淺色／深色決定；換主題後想讓它跟著換，需要從主畫面刪除金流嶼再重新加入。可在「外觀與個人主題」單獨關閉，不影響開場動畫。Android 與電腦不受影響，也不會多下載任何檔案。經典版與簡潔版都適用。不需要資料庫遷移。',
