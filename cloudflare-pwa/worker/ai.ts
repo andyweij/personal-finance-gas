@@ -55,8 +55,12 @@ export function normalizeModelName(raw: unknown): string {
   return /^[a-z0-9][a-z0-9.\-]{1,62}$/i.test(s) ? s : '';
 }
 
+/**
+ * Catches an incomplete paste only; Google decides whether the key is valid. Newer AI Studio keys start with "AQ."
+ * (older ones with "AIza"), so a dot is allowed and no prefix is required.
+ */
 export function isPlausibleGeminiKey(key: string): boolean {
-  return /^[A-Za-z0-9_\-]{20,128}$/.test(key);
+  return /^[A-Za-z0-9_.\-]{20,256}$/.test(key);
 }
 
 async function encryptionKey(env: AiEnv): Promise<CryptoKey | null> {

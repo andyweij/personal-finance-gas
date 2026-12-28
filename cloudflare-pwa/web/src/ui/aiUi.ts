@@ -320,7 +320,7 @@ export function buildAiSettingsCard(): HTMLDivElement {
     keyInput.type = 'password';
     keyInput.id = 'aiKeyInput';
     keyInput.autocomplete = 'off';
-    keyInput.placeholder = s.configured ? '貼上新的 Gemini API 金鑰' : '貼上 Gemini API 金鑰（AIza…）';
+    keyInput.placeholder = s.configured ? '貼上新的 Gemini API 金鑰' : '貼上 Gemini API 金鑰（AQ. 或 AIza 開頭）';
     keyInput.setAttribute('aria-label', 'Gemini API 金鑰');
     const modelInput = document.createElement('input');
     modelInput.type = 'text';
